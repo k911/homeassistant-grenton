@@ -41,8 +41,9 @@ independently for each VALUE_DOUBLE channel.
 
 Thermostat current temperature, target temperature, minimum and maximum are
 also polled. Schedule data uses the source CLU's polling interval while the
-thermostat is on in Auto. Disable **Automatically sync schedule** in that
-thermostat's configuration to use explicit editor/save reads only. Power, manual/schedule
+thermostat is on in Auto. Disable **Periodically refresh schedule** in that
+thermostat's configuration to use explicit editor/save reads only, including
+while it remains in Schedule (Auto) mode. Power, manual/schedule
 mode, direction and output activity retain realtime subscriptions on capable CLUs.
 Changing the target or operating mode reads the target back immediately; schedule and limit changes
 retain their targeted readback checks.
@@ -320,7 +321,7 @@ Schedule editing reads the configured minimum and maximum from thermostat
 attributes **10** and **11** and accepts **0.5°C** increments within those limits.
 The captured encoding supports nonnegative temperatures. The current schedule
 and limits must have been received from the CLU before an update can be sent.
-Schedule data has **no realtime subscription**. **Automatically sync schedule**
+Schedule data has **no realtime subscription**. **Periodically refresh schedule**
 is enabled by default, including for existing thermostats. It reads the schedule
 at startup and on the source CLU's polling interval only while power is on and
 mode is Auto (2). Manual mode, Off, unknown modes, or disabling the option pause

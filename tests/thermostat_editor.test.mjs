@@ -68,7 +68,7 @@ for (const language of ["en", "pl"]) {
     assert.equal(sync.checked, true);
     assert.ok(!sync.disabled);
     assert.match(descendants(editor.root).map((item) => item.textContent ?? "").join(" "),
-      language === "pl" ? /Automatyczna synchronizacja harmonogramu/ : /Automatically sync schedule/);
+      language === "pl" ? /Okresowe odświeżanie harmonogramu/ : /Periodically refresh schedule/);
     const sections = structuredClone(editor.value.sections);
     sync.checked = false;
     sync.fire("input");

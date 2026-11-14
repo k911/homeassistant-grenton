@@ -960,7 +960,10 @@
           "name": "Enable cooling"
         },
         "schedule_polling_enabled": {
-          "name": "Automatically sync schedule"
+          "name": "Periodically refresh schedule"
+        },
+        "schedule_polling_hint": {
+          "name": "When off, automatic schedule reads stop even in Schedule (Auto) mode. Opening this editor loads fresh data; saving verifies the changes. The CLU continues running its saved schedule."
         },
         "edit_schedule": {
           "name": "Edit weekly schedule"

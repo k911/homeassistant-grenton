@@ -960,7 +960,10 @@
           "name": "Włącz chłodzenie"
         },
         "schedule_polling_enabled": {
-          "name": "Automatyczna synchronizacja harmonogramu"
+          "name": "Okresowe odświeżanie harmonogramu"
+        },
+        "schedule_polling_hint": {
+          "name": "Po wyłączeniu automatyczne odczyty harmonogramu zatrzymują się także w trybie Harmonogram (Auto). Otwarcie tego edytora pobiera aktualne dane, a zapis weryfikuje zmiany. CLU nadal realizuje zapisany harmonogram."
         },
         "edit_schedule": {
           "name": "Edytuj harmonogram tygodniowy"

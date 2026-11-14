@@ -486,7 +486,11 @@ class GrentonThermostatEditor extends GrentonEditor {
     }
     const sync = this._input("schedule_polling_enabled", draft.schedule_polling_enabled,
       (value) => { draft.schedule_polling_enabled = value; }, "checkbox", false);
-    parent.append(this._field(this._label("schedule_polling_enabled", "Automatically sync schedule"), sync));
+    parent.append(this._field(this._label("schedule_polling_enabled", "Periodically refresh schedule"), sync));
+    const syncHint = document.createElement("p");
+    syncHint.className = "hint";
+    syncHint.textContent = this._label("schedule_polling_hint", "When off, automatic schedule reads stop even in Schedule (Auto) mode. Opening this editor loads fresh data; saving verifies the changes. The CLU continues running its saved schedule.");
+    parent.append(syncHint);
     const edit = this._input("edit_schedule", draft.edit_schedule,
       (value) => { draft.edit_schedule = value; this._render(); }, "checkbox", false);
     edit.disabled ||= !settings.schedule_available;
