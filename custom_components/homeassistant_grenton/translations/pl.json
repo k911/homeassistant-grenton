@@ -210,7 +210,23 @@
         "title": "Ustawienia Grenton",
         "menu_options": {
           "entity_list": "Konfiguruj encje",
-          "clu_read_settings": "Konfiguruj CLU"
+          "clu_read_settings": "Konfiguruj CLU",
+          "firmware_checks": "Sprawdzanie aktualizacji"
+        }
+      },
+      "firmware_checks": {
+        "title": "Sprawdzanie aktualizacji",
+        "data": {
+          "catalog_interval": "Sprawdzaj dostępność aktualizacji",
+          "inventory_interval": "Odświeżaj dane sterowników"
+        }
+      },
+      "firmware_check_time": {
+        "title": "Harmonogram odświeżania danych sterowników",
+        "description": "Godziny są podane w strefie czasowej Home Assistant.",
+        "data": {
+          "inventory_day": "Dzień odświeżania danych",
+          "inventory_time": "Godzina odświeżania danych"
         }
       },
       "clu_read_settings": {
@@ -691,6 +707,18 @@
     }
   },
   "selector": {
+    "firmware_catalog_interval": {
+      "options": { "off": "Wyłączone", "8_hours": "Co 8 godzin", "daily": "Co 24 godziny" }
+    },
+    "firmware_inventory_interval": {
+      "options": { "off": "Wyłączone", "daily": "Codziennie", "weekly": "Co tydzień" }
+    },
+    "firmware_inventory_day": {
+      "options": {
+        "monday": "Poniedziałek", "tuesday": "Wtorek", "wednesday": "Środa",
+        "thursday": "Czwartek", "friday": "Piątek", "saturday": "Sobota", "sunday": "Niedziela"
+      }
+    },
     "slider_modes": {
       "options": {
         "auto": "Automatycznie",

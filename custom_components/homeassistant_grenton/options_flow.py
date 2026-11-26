@@ -28,6 +28,17 @@ from .domain.entities.clu_variables import (
     variable_options,
 )
 from .entity_picker import GrentonEntitySelector
+from .firmware_schedule import (
+    CATALOG_INTERVALS,
+    CONF_CATALOG_INTERVAL,
+    CONF_FIRMWARE_SCHEDULE,
+    CONF_INVENTORY_DAY,
+    CONF_INVENTORY_INTERVAL,
+    CONF_INVENTORY_TIME,
+    INVENTORY_INTERVALS,
+    WEEKDAYS,
+    FirmwareSchedule,
+)
 from .frontend import async_register_scene_editor
 from .roller_shutter_options import RollerShutterOptionsMixin
 from .read_policy import (
@@ -72,8 +83,59 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
         # browser actually opens configuration, including after an update.
         await async_register_scene_editor(self.hass, notify_clients=True)
         return self.async_show_menu(
-            step_id="init", menu_options=["clu_read_settings", "entity_list"]
+            step_id="init", menu_options=["clu_read_settings", "entity_list", "firmware_checks"]
         )
+
+    async def async_step_firmware_checks(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        saved = self.config_entry.options.get(CONF_FIRMWARE_SCHEDULE, {})
+        if user_input is not None:
+            self._firmware_schedule = {**saved, **user_input}
+            if user_input[CONF_INVENTORY_INTERVAL] == "off":
+                return self._save_firmware_schedule()
+            return await self.async_step_firmware_check_time()
+        schema = vol.Schema({
+            vol.Required(CONF_CATALOG_INTERVAL, default=saved.get(CONF_CATALOG_INTERVAL, "daily")):
+                selector.SelectSelector(selector.SelectSelectorConfig(
+                    options=list(CATALOG_INTERVALS), translation_key="firmware_catalog_interval",
+                )),
+            vol.Required(CONF_INVENTORY_INTERVAL, default=saved.get(CONF_INVENTORY_INTERVAL, "weekly")):
+                selector.SelectSelector(selector.SelectSelectorConfig(
+                    options=list(INVENTORY_INTERVALS), translation_key="firmware_inventory_interval",
+                )),
+        })
+        return self.async_show_form(step_id="firmware_checks", data_schema=schema)
+
+    async def async_step_firmware_check_time(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        if user_input is not None:
+            self._firmware_schedule.update(user_input)
+            return self._save_firmware_schedule()
+        saved = self._firmware_schedule
+        fields = {
+            vol.Required(CONF_INVENTORY_TIME, default=saved.get(CONF_INVENTORY_TIME, "04:00:00")):
+                selector.TimeSelector(),
+        }
+        if saved[CONF_INVENTORY_INTERVAL] == "weekly":
+            fields = {
+                vol.Required(CONF_INVENTORY_DAY, default=saved.get(CONF_INVENTORY_DAY, "sunday")):
+                    selector.SelectSelector(selector.SelectSelectorConfig(
+                        options=list(WEEKDAYS), translation_key="firmware_inventory_day",
+                    )),
+                **fields,
+            }
+        return self.async_show_form(
+            step_id="firmware_check_time", data_schema=vol.Schema(fields), last_step=True
+        )
+
+    def _save_firmware_schedule(self) -> ConfigFlowResult:
+        options = {**self.config_entry.options, CONF_FIRMWARE_SCHEDULE: self._firmware_schedule}
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        if runtime is not None and runtime.firmware_checks is not None:
+            runtime.firmware_checks.set_schedule(FirmwareSchedule.from_options(options))
+        return self.async_create_entry(title="", data=options)
 
     def _configured_clus(self) -> dict[str, str]:
         """Allow CLU configuration even while the integration is unloaded."""

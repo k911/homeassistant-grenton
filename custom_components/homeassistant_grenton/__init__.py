@@ -20,14 +20,16 @@ from .domain.entities.clu_variables import (
 from .domain.entities.on_off import GrentonEntityOnOff
 from .domain.entities.value_v2 import ValueV2Configuration, configured_value_v2_type
 from .dto.mobile_interface import GrentonMobileInterfaceDto
+from .firmware import FirmwareChecks
 from .frontend import async_register_scene_editor
 from .integration_config import GrentonConfigEntry, GrentonConfigEntryData, RuntimeData
 from .mappers.device_mapper import DeviceMapper
 from .services import async_setup_services
+from .update import GrentonFirmwareUpdate
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.SWITCH, Platform.SENSOR, Platform.LIGHT, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.NUMBER, Platform.COVER, Platform.CAMERA, Platform.CLIMATE]
+PLATFORMS: list[Platform] = [Platform.SWITCH, Platform.SENSOR, Platform.LIGHT, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.NUMBER, Platform.COVER, Platform.CAMERA, Platform.CLIMATE, Platform.UPDATE]
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Make CLU actions available even before a config entry is loaded."""
@@ -67,8 +69,14 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
     clu_entities = [
         entity for clu in clus for entity in create_clu_entities(coordinator, clu)
     ]
+    firmware_checks = FirmwareChecks(hass, config_entry, coordinator, clus, encryption)
+    clu_entities.extend(
+        GrentonFirmwareUpdate(firmware_checks, clu)
+        for clu in firmware_checks.clus.values()
+    )
     config_entry.runtime_data = RuntimeData(
-        coordinator=coordinator, devices=devices, clu_entities=clu_entities
+        coordinator=coordinator, devices=devices, clu_entities=clu_entities,
+        firmware_checks=firmware_checks,
     )
 
     # Drop entities and devices that no longer exist in the freshly fetched interface
@@ -79,6 +87,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
         await coordinator.async_setup()
         await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
     except BaseException:
+        await firmware_checks.async_shutdown()
         await coordinator.async_shutdown()
         raise
 
@@ -170,6 +179,8 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
     # Keep a working coordinator if HA cannot unload one of its platforms.
     unload_ok = await hass.config_entries.async_unload_platforms(config_entry, PLATFORMS)
     if unload_ok:
+        if firmware_checks := config_entry.runtime_data.firmware_checks:
+            await firmware_checks.async_shutdown()
         await coordinator.async_shutdown()
     
     return unload_ok

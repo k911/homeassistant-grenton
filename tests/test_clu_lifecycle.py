@@ -274,11 +274,13 @@ def test_closing_protocol_fails_pending_requests_without_waiting_for_timeout(tmp
 def test_unload_failure_keeps_the_existing_connection_alive(tmp_path, unloaded):
     async def run():
         hass, entry, coord, _ = await fixture(tmp_path)
-        entry.runtime_data = SimpleNamespace(coordinator=coord)
+        firmware_checks = SimpleNamespace(async_shutdown=AsyncMock())
+        entry.runtime_data = SimpleNamespace(coordinator=coord, firmware_checks=firmware_checks)
         hass.config_entries.async_unload_platforms = AsyncMock(return_value=unloaded)
         coord.async_shutdown = AsyncMock()
         assert await async_unload_entry(hass, entry) is unloaded
         assert coord.async_shutdown.await_count == int(unloaded)
+        assert firmware_checks.async_shutdown.await_count == int(unloaded)
         await hass.async_stop()
 
     asyncio.run(run())

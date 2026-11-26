@@ -63,6 +63,12 @@ If you add devices or change bindings in Object Manager later, open the Grenton 
 
 Supported CLUs also expose controller status and diagnostic entities, including uptime, connection status, firmware version and cloud settings. Available diagnostics depend on the controller model.
 
+### Firmware checks
+
+Open **Grenton → Configure → Firmware checks** to choose how often to check Grenton's stable catalog and when to refresh the local controller inventory. The defaults are a daily catalog check and an inventory refresh on Sunday at 04:00 in Home Assistant's time zone. The integration checks the installed version again after a controller restart.
+
+Home Assistant offers firmware only when the installed build is listed for the controller's hardware and a newer compatible build is available. Install the update in Object Manager.
+
 ## Configure entities
 
 Open **Settings → Devices & services → Grenton → Configure → Configure entities**. Select an entity, optionally filtering by type.

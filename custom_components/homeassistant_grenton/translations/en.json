@@ -210,7 +210,23 @@
         "title": "Grenton settings",
         "menu_options": {
           "entity_list": "Configure entities",
-          "clu_read_settings": "Configure CLU"
+          "clu_read_settings": "Configure CLU",
+          "firmware_checks": "Firmware checks"
+        }
+      },
+      "firmware_checks": {
+        "title": "Firmware checks",
+        "data": {
+          "catalog_interval": "Check for available firmware",
+          "inventory_interval": "Refresh controller inventory"
+        }
+      },
+      "firmware_check_time": {
+        "title": "Controller inventory schedule",
+        "description": "Times use the Home Assistant time zone.",
+        "data": {
+          "inventory_day": "Inventory refresh day",
+          "inventory_time": "Inventory refresh time"
         }
       },
       "clu_read_settings": {
@@ -691,6 +707,18 @@
     }
   },
   "selector": {
+    "firmware_catalog_interval": {
+      "options": { "off": "Off", "8_hours": "Every 8 hours", "daily": "Every 24 hours" }
+    },
+    "firmware_inventory_interval": {
+      "options": { "off": "Off", "daily": "Daily", "weekly": "Weekly" }
+    },
+    "firmware_inventory_day": {
+      "options": {
+        "monday": "Monday", "tuesday": "Tuesday", "wednesday": "Wednesday",
+        "thursday": "Thursday", "friday": "Friday", "saturday": "Saturday", "sunday": "Sunday"
+      }
+    },
     "slider_modes": {
       "options": {
         "auto": "Auto",

@@ -1,55 +1,37 @@
 """Compare installed versions with Grenton's stable Object Manager index."""
 
 import re
+import sys
+from pathlib import Path
 
 import aiohttp
 
-FIRMWARE_INDEX_URL = "https://objectmanager.grenton.com/firmware/v5/firmware.list"
-MAX_INDEX_BYTES = 65536
-_RELEASE = r"(\d+)\.(\d+)\.(\d+)"
-_VERSION = rf"{_RELEASE}-(\d{{4,6}})([A-Z]?)"
-_FILE = re.compile(
-    rf"([A-Z0-9_]+)-(\d+)-(\d+)-(\d+)-({_VERSION})\.fw"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "custom_components"))
+
+from homeassistant_grenton.domain.api.firmware_catalog import (
+    FIRMWARE_INDEX_URL,
+    MAX_INDEX_BYTES as MAX_INDEX_BYTES,
+    fetch_versions,
+    parse_versions,
+    version_key,
 )
 
-
-def version_key(value: str) -> tuple[int, int, int, int, str]:
-    """Compare numeric components, preserving a build's letter revision."""
-    match = re.fullmatch(_VERSION, value)
-    if match is None:
-        raise ValueError("Unrecognized installed firmware version")
-    return (*map(int, match.groups()[:4]), match[5])
+_RELEASE = r"(\d+)\.(\d+)\.(\d+)"
 
 
 def parse_catalog(text: str) -> dict[tuple[int, int, int], tuple[str, str]]:
     """Ignore JSON duplicates, shell prompts and unrelated index entries."""
-    catalog = {}
-    for line in text.splitlines():
-        match = _FILE.fullmatch(line.strip())
-        if match is None:
-            continue
-        signature = tuple(map(int, match.group(2, 3, 4)))
-        version = match[5]
-        previous = catalog.get(signature)
-        if previous is None or version_key(version) > version_key(previous[0]):
-            catalog[signature] = (version, match[0])
-    if not catalog:
-        raise ValueError("Firmware index contains no recognized firmware files")
-    return catalog
+    return _latest_releases(parse_versions(text))
+
+
+def _latest_releases(catalog):
+    return {signature: builds[max(builds)] for signature, builds in catalog.items()}
 
 
 async def fetch_catalog(timeout: float) -> dict:
     """Fetch metadata only, with a total deadline and bounded decoded bytes."""
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
-        async with session.get(FIRMWARE_INDEX_URL, allow_redirects=False) as response:
-            if response.status != 200:
-                raise ValueError(f"Firmware index returned HTTP {response.status}")
-            data = bytearray()
-            async for chunk in response.content.iter_chunked(4096):
-                data.extend(chunk)
-                if len(data) > MAX_INDEX_BYTES:
-                    raise ValueError("Firmware index exceeds the 64 KiB metadata limit")
-    return parse_catalog(data.decode("utf-8"))
+        return _latest_releases(await fetch_versions(session, timeout))
 
 
 def compare_device(device: dict, catalog: dict) -> dict:

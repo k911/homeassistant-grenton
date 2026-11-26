@@ -14,6 +14,7 @@ from .domain.api.object_manager import (
     GrentonObjectManagerConnectionError,
     GrentonObjectManagerDataError
 )
+from .firmware_inventory import CONF_CLU_INVENTORY, collect_setup_inventory
 from .options_flow import GrentonOptionsFlow
 
 _LOGGER = logging.getLogger(__name__)
@@ -75,6 +76,9 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(interface_id)
                 self._abort_if_unique_id_configured()
 
+                profiles = await collect_setup_inventory(entry_data["interface"], {})
+                if profiles:
+                    entry_data[CONF_CLU_INVENTORY] = profiles
                 return self.async_create_entry(
                     title=interface_id,
                     data=entry_data,
@@ -109,6 +113,11 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(interface_id)
                 self._abort_if_unique_id_mismatch(reason="wrong_interface")
 
+                profiles = await collect_setup_inventory(
+                    entry_data["interface"], entry.data.get(CONF_CLU_INVENTORY, {})
+                )
+                if profiles:
+                    entry_data[CONF_CLU_INVENTORY] = profiles
                 return self.async_update_reload_and_abort(
                     entry,
                     data=entry_data,
