@@ -1,3 +1,4 @@
+import base64
 import logging
 from typing import Any
 
@@ -8,13 +9,18 @@ from homeassistant.const import (CONF_IP_ADDRESS, CONF_PORT, CONF_PIN)
 from homeassistant.core import callback
 
 from .const import DOMAIN
+from .coordinator import GrentonCoordinator
 from .domain.api.object_manager import (
     GrentonObjectManagerApi,
     GrentonObjectManagerAuthError,
     GrentonObjectManagerConnectionError,
     GrentonObjectManagerDataError
 )
+from .domain.clu import GrentonClu
+from .domain.encryption import GrentonEncryption
+from .dto.mobile_interface import GrentonMobileInterfaceDto
 from .firmware_inventory import CONF_CLU_INVENTORY, collect_setup_inventory
+from .mappers.device_mapper import DeviceMapper
 from .options_flow import GrentonOptionsFlow
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,7 +42,9 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
         """Get the options flow for this handler."""
         return GrentonOptionsFlow()
     
-    async def _validate_and_fetch(self, user_input: dict[str, Any]) -> dict[str, Any]:
+    async def _validate_and_fetch(
+        self, user_input: dict[str, Any], entry: ConfigEntry | None = None
+    ) -> dict[str, Any]:
         ip_address = user_input[CONF_IP_ADDRESS]
         port = user_input[CONF_PORT]
         pin = "".join(user_input[CONF_PIN].split())
@@ -54,6 +62,29 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
             raise CannotConnect()
         except GrentonObjectManagerDataError:
             raise InvalidData()
+        try:
+            candidate = GrentonMobileInterfaceDto.model_validate(
+                interface, context={"validate_widgets": True}
+            )
+            if (
+                len(base64.b64decode(candidate.encryption.key)) not in (16, 24, 32)
+                or len(base64.b64decode(candidate.encryption.iv)) != 16
+            ):
+                raise ValueError("Invalid interface encryption")
+            if entry is not None:
+                coordinator = GrentonCoordinator(
+                    self.hass,
+                    entry,
+                    [GrentonClu.from_dto(clu) for clu in candidate.clus],
+                    GrentonEncryption.from_dto(candidate.encryption),
+                    preflight=True,
+                )
+                devices = DeviceMapper.from_mobile_interface(candidate, coordinator)
+                if any(not device.entities for device in devices):
+                    raise ValueError("A supported widget has no entities")
+        except (ValueError, TypeError, IndexError, KeyError) as error:
+            _LOGGER.debug("Rejected invalid Grenton interface (%s)", type(error).__name__)
+            raise InvalidData() from None
         return {**user_input, CONF_PIN: pin, "interface": interface}
         
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -97,7 +128,7 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input:
             try:
-                entry_data = await self._validate_and_fetch(user_input)
+                entry_data = await self._validate_and_fetch(user_input, entry)
             except InvalidAuth:
                 errors["base"] = "invalid_auth"
             except InvalidData:

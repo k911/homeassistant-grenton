@@ -20,6 +20,9 @@ device names, network details, variable values or secrets. Inspect and redact
 them before sharing. Automatic diagnostic capture is opt-in, stores files outside
 the public `www` directory, and keeps up to five 4 MiB files per controller.
 Telnet capture is opt-in and uses Home Assistant's log retention.
+Ordinary UDP debug logs record message types and sizes. Scene and method
+arguments can appear in entity attributes, which Home Assistant may record.
+Keep credentials out of scene arguments and Grenton variables exposed as entities.
 
 Interface downloads are capped at 32 MiB and the extracted interface JSON at
 16 MiB. Only `mygrenton/data.json` is read from the ZIP; archive paths are not

@@ -2,12 +2,11 @@
 
 import asyncio
 
-import pytest
 from test_clu_shared_listener import Harness, keys
 
 from custom_components.homeassistant_grenton.domain.api.clu import MAX_STATE_REQUEST_BYTES
 from custom_components.homeassistant_grenton.domain.api.clu_messages import GrentonCluApiClientRegisterRequest
-from custom_components.homeassistant_grenton.state import GrentonCluStateVariableKey
+from custom_components.homeassistant_grenton.state import MISSING_STATE, GrentonCluStateVariableKey
 
 
 def test_long_unicode_keys_split_before_thirty_and_remain_under_encrypted_budget():
@@ -34,8 +33,7 @@ def test_exact_padding_boundary_and_single_key_overflow():
             assert api.state_read_batches([key]) == [[key]]
             last = size
         else:
-            with pytest.raises(ValueError, match="byte budget"):
-                api.state_read_batches([key])
+            assert api.state_read_batches([key]) == []
     assert last is not None
 
 
@@ -48,7 +46,7 @@ def test_ordinary_keys_keep_thirty_key_cap_and_large_values_are_singletons():
     assert batches[-1] == [requested[2]]
 
 
-def test_invalid_new_mapping_preserves_existing_subscriptions():
+def test_oversized_binding_is_isolated_from_subscription_and_polling():
     async def run():
         harness = Harness()
         api = harness.api
@@ -58,12 +56,14 @@ def test_invalid_new_mapping_preserves_existing_subscriptions():
             await api.register_component_states(requested)
             groups, listener = api._groups.copy(), api.report_protocol
             sent = len(harness.sent)
-            with pytest.raises(ValueError, match="byte budget"):
-                await api.register_component_states([
-                    *requested, GrentonCluStateVariableKey("v" * 1200),
-                ])
+            oversized = GrentonCluStateVariableKey("v" * 1200)
+            mixed = [requested[0], oversized, requested[1]]
+            assert await api.register_component_states(mixed) == [1, MISSING_STATE, 1]
             assert api._groups == groups
             assert api.report_protocol is listener
-            assert len(harness.sent) == sent
+            assert len(harness.sent) == sent + 1
+            assert await api.fetch_component_states(mixed) == [1, MISSING_STATE, 1]
+            assert await api.register_component_states(mixed) == [1, MISSING_STATE, 1]
+            assert api._groups == groups
             await api.disconnect()
     asyncio.run(run())

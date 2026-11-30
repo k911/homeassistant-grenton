@@ -360,7 +360,7 @@ def test_use_cloud_writes_boolean_to_correct_clu_and_reads_back_without_assuming
         assert entity.is_on is False
         api.execute_action.return_value = False
         read.reset_mock()
-        with pytest.raises(HomeAssistantError, match="rejected"):
+        with pytest.raises(HomeAssistantError, match="did not confirm"):
             await entity.async_turn_on()
         read.assert_not_awaited()
         api.register_component_states.assert_not_awaited()

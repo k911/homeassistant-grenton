@@ -20,13 +20,12 @@ from .clu_settings import (
     validate_registration_interval, validate_subscription_id,
 )
 from .const import DOMAIN
-from .domain.action import GrentonAction, GrentonActionAttribute
+from .domain.action import GrentonAction, GrentonActionAttribute, GrentonActionVariable
 from .domain.api.clu import GrentonCluApi
 from .domain.api.clu_health import (
     KEEPALIVE_INTERVAL,
     CluConnectionHealth,
 )
-from .domain.api.clu_messages import GrentonCluApiActionRequest
 from .domain.clu import GrentonClu
 from .domain.device_types import CLU_GATE_HTTP, CLU_Z_WAVE, attribute_index
 from .domain.encryption import GrentonEncryption
@@ -47,6 +46,8 @@ from .state import (
     GrentonState,
     GrentonValue,
     MissingState,
+    PreservedTextValue,
+    cast_string_to_grenton_value,
 )
 from .telnet_logging import CluTelnetLogging
 
@@ -70,12 +71,14 @@ class GrentonCoordinator(DataUpdateCoordinator):
         config_entry: ConfigEntry,
         clus: list[GrentonClu],
         encryption: GrentonEncryption,
+        *,
+        preflight: bool = False,
     ):
         super().__init__(
             hass,
             _LOGGER,
             name=DOMAIN,
-            config_entry=config_entry,
+            config_entry=None if preflight else config_entry,
         )
 
         self.config_entry = config_entry
@@ -86,6 +89,7 @@ class GrentonCoordinator(DataUpdateCoordinator):
         # Map CLU IDs to their API instances
         self._apis: dict[str, GrentonCluApi] = {}
         self._read_locks = {clu.id: asyncio.Lock() for clu in clus}
+        self._light_command_locks: dict[tuple[str, str, str], asyncio.Lock] = {}
         self._registration_waiters = dict.fromkeys(self._read_locks, 0)
         self._registrations_idle = {
             clu_id: asyncio.Event() for clu_id in self._read_locks
@@ -381,7 +385,7 @@ class GrentonCoordinator(DataUpdateCoordinator):
         )
 
     async def execute_action(
-        self, action: GrentonAction, *, raise_on_error: bool = False
+        self, action: GrentonAction, *, raise_on_error: bool = True
     ) -> None:
         if self._stopping:
             if raise_on_error:
@@ -398,22 +402,32 @@ class GrentonCoordinator(DataUpdateCoordinator):
 
         try:
             success = await api.execute_action(action)
-            if not success:
-                if raise_on_error:
-                    raise HomeAssistantError(f"CLU {action.clu_id} rejected the action")
-                _LOGGER.warning(
-                    "[%s] Action execution failed for payload: %s",
-                    action.clu_id,
-                    GrentonCluApiActionRequest.from_action(action).payload,
-                )
-        except Exception as e:
+        except Exception as error:
             if raise_on_error:
                 raise HomeAssistantError(
-                    f"Could not execute action on CLU {action.clu_id}: {e}"
-                ) from e
-            _LOGGER.error("[%s] Error executing action: %s", action.clu_id, e)
+                    f"Could not execute action on CLU {action.clu_id}"
+                ) from None
+            _LOGGER.error(
+                "[%s] Error executing action (%s)", action.clu_id, type(error).__name__
+            )
+        else:
+            if not success:
+                if raise_on_error:
+                    raise HomeAssistantError(f"CLU {action.clu_id} did not confirm the action")
+                _LOGGER.warning("[%s] Action execution failed", action.clu_id)
         finally:
             self._publish_clu_update(action.clu_id)
+
+    def light_command_lock(self, action: GrentonAction) -> asyncio.Lock:
+        """Serialize LED writes for widgets controlling the same target."""
+        key = (
+            (action.clu_id, "variable", action.index)
+            if isinstance(action, GrentonActionVariable)
+            else (action.clu_id, "object", action.object_name)
+        )
+        if key not in self._light_command_locks:
+            self._light_command_locks[key] = asyncio.Lock()
+        return self._light_command_locks[key]
 
     async def async_enable_debug_logging(self, clu_id: str) -> None:
         """Enable native DEBUG output and confirm only its model-specific attribute."""
@@ -496,8 +510,11 @@ class GrentonCoordinator(DataUpdateCoordinator):
             self._slow_conditions[state.clu_id].setdefault(key, []).append(
                 poll_condition
             )
-        if large_value and (api := self._apis.get(state.clu_id)) is not None:
-            api.large_value_keys.add(self._state_key(state))
+        if (api := self._apis.get(state.clu_id)) is not None:
+            if large_value:
+                api.large_value_keys.add(key)
+            if state.preserve_text:
+                api.text_value_keys.add(key)
 
     async def async_refresh_clu_state(
         self, clu_id: str, *, required_states: list[GrentonStateObject] | None = None
@@ -815,4 +832,9 @@ class GrentonCoordinator(DataUpdateCoordinator):
         """Get the value for a component from the state."""
         if not self.is_state_fresh(state):
             return None
-        return self.state.get_value_for_component(state)
+        value = self.state.get_value_for_component(state)
+        if isinstance(value, PreservedTextValue):
+            return str(value) if state.preserve_text else cast_string_to_grenton_value(
+                value, preserve_string_whitespace=True
+            )
+        return value

@@ -174,7 +174,7 @@ def test_startup_retries_small_reads_then_loads_active_auto_schedule(tmp_path):
         entry = make_entry()
         hass = await make_hass(tmp_path, [entry])
         coord = coordinator(hass, entry, [make_clu("clu1")])
-        entity = DeviceMapper.to_domain(widget(), coord).entities[0]
+        entity = DeviceMapper.to_domain(widget(with_direction=True), coord).entities[0]
         keys = [
             key
             for key in coord.state.clus["clu1"].get_subscription_order()

@@ -19,14 +19,14 @@ from grenton_api import GrentonManager
 class ManagementReportTests(unittest.IsolatedAsyncioTestCase):
     def fixture(self, kind="diagnostics", *, reply=True, extra_replies=()):
         clu = SimpleNamespace(
-            ip="192.0.2.10", port=1234, serial_number="221003443",
-            id="CLU828599", name="Main",
+            ip="192.0.2.10", port=1234, serial_number="221000001",
+            id="CLU1", name="Main",
         )
-        report = {"sn": 221003443, "fwVer": "5.15.24-2635"}
+        report = {"sn": 221000001, "fwVer": "5.15.24-2635"}
         if kind == "diagnostics":
-            report.update(tfbusDiagnostic=[{"sn": 261005031, "fails": 428}], zwaveDiagnostic=[])
+            report.update(tfbusDiagnostic=[{"sn": 261000002, "fails": 428}], zwaveDiagnostic=[])
         else:
-            report.update(tfbusDevices=[{"sn": 261005031, "fwVer": "1.2.7"}], zwaveDevices=[])
+            report.update(tfbusDevices=[{"sn": 261000002, "fwVer": "1.2.7"}], zwaveDevices=[])
         fixture = SimpleNamespace(clu=clu, report=report, sent=[], protocol=None)
         transport = SimpleNamespace(
             close=Mock(), is_closing=Mock(return_value=False),
@@ -164,8 +164,8 @@ class ManagementReportTests(unittest.IsolatedAsyncioTestCase):
     async def test_malformed_or_incomplete_exports_are_rejected_after_cleanup(self):
         invalid = [
             b"not-json", b"[]", b"null",
-            b'{"sn":221003443,"fwVer":"1","tfbusDiagnostic":[],"zwaveDiagnostic":null}',
-            b'{"sn":221003443,"tfbusDiagnostic":[],"zwaveDiagnostic":[]}',
+            b'{"sn":221000001,"fwVer":"1","tfbusDiagnostic":[],"zwaveDiagnostic":null}',
+            b'{"sn":221000001,"tfbusDiagnostic":[],"zwaveDiagnostic":[]}',
             b'{"sn":123,"fwVer":"1","tfbusDiagnostic":[],"zwaveDiagnostic":[]}',
         ]
         for contents in invalid:
@@ -178,12 +178,12 @@ class ManagementReportTests(unittest.IsolatedAsyncioTestCase):
 class ReportFormattingTests(unittest.TestCase):
     def report(self, kind="diagnostics"):
         report = {
-            "sn": 221003443, "fwVer": "5.15.24-2635", "status": "LOGGING",
+            "sn": 221000001, "fwVer": "5.15.24-2635", "status": "LOGGING",
             "voltage": 24.2, "cloudConn": False,
             "vendorExtra": {"value": "żółć"},
         }
         device = {
-            "sn": 261005031, "fwVer": "1.2.7", "status": "OK",
+            "sn": 261000002, "fwVer": "1.2.7", "status": "OK",
             "voltage": 0, "fails": 428, "banned": False,
         }
         if kind == "diagnostics":
@@ -200,8 +200,8 @@ class ReportFormattingTests(unittest.TestCase):
 
     def test_diagnostic_table_includes_clu_device_failures_and_zero_voltage(self):
         output = format_report(self.report(), "diagnostics", "text")
-        self.assertIn("221003443", output)
-        self.assertIn("261005031", output)
+        self.assertIn("221000001", output)
+        self.assertIn("261000002", output)
         self.assertIn("5.15.24-2635", output)
         self.assertIn("1.2.7", output)
         self.assertIn("428", output)
@@ -210,7 +210,7 @@ class ReportFormattingTests(unittest.TestCase):
         self.assertIn("Z-Wave devices: 0", output)
         self.assertIn("Cloud connected: False", output)
         self.assertIn("time window is unspecified", output)
-        device_line = next(line for line in output.splitlines() if "261005031" in line)
+        device_line = next(line for line in output.splitlines() if "261000002" in line)
         self.assertIn("0", device_line.split())
 
     def test_firmware_table_is_inventory_without_failure_counter_claims(self):

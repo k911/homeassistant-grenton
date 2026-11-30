@@ -806,7 +806,9 @@ class GrentonShutterTimings extends GrentonEditor {
         }
       }, "number");
       input.min = "1";
-      input.max = key === "total_ms" ? "1200000" : "600000";
+      input.max = {
+        total_ms: "660000", travel_ms: "600000", lamel_move_timeout: "60000",
+      }[key];
       input.step = "1";
       input.readOnly = key === "total_ms" && value.keep_total === false;
       controls[key] = input;

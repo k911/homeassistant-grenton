@@ -319,10 +319,12 @@ def test_setup_failure_closes_the_coordinator(tmp_path, stage):
                 "custom_components.homeassistant_grenton.GrentonCoordinator",
                 return_value=coord,
             ),
+            patch("custom_components.homeassistant_grenton._cleanup_orphans") as cleanup,
             pytest.raises(HomeAssistantError, match="setup failed"),
         ):
             await async_setup_entry(hass, entry)
         coord.async_shutdown.assert_awaited_once()
+        cleanup.assert_not_called()
         await hass.async_stop()
 
     asyncio.run(run())

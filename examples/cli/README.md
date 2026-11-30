@@ -295,10 +295,10 @@ CLU attributes use the same command. For example, watch **uptime (0)** and the
 
 ```bash
 python3 main.py watch-attribute --clu CLU_Z_WAVE_1 \
-  --attribute CLU828599.0 --attribute CLU828599.1
+  --attribute CLU1.0 --attribute CLU1.1
 ```
 
-`--clu` is the configured controller name; `CLU828599` is its imported Lua object
+`--clu` is the configured controller name; `CLU1` is its imported Lua object
 ID. Use the actual object ID from your configuration, not the controller's
 friendly name. The command prints the initial values, then changed values until
 Ctrl+C; it does not write the attributes. `--output json` emits timestamped JSON
@@ -306,7 +306,7 @@ lines and preserves the complete log text, including embedded newlines:
 
 ```bash
 python3 main.py watch-attribute --clu CLU_Z_WAVE_1 \
-  --attribute CLU828599.0 --attribute CLU828599.1 --output json
+  --attribute CLU1.0 --attribute CLU1.1 --output json
 ```
 
 The watcher uses realtime subscriptions. Uptime changes every second and can
@@ -339,15 +339,15 @@ one control socket. It creates no realtime subscriptions and sends no writes.
 
 ```bash
 python3 main.py fetch-values --clu CLU_Z_WAVE_1 \
-  --attribute CLU828599.0 --attribute THERMOSTAT1.14 --variable Counter
+  --attribute CLU1.0 --attribute THERMOSTAT1.14 --variable Counter
 ```
 
 Read the supported native diagnostic values without opening subscriptions:
 
 ```bash
 python3 main.py fetch-values --clu CLU_Z_WAVE_1 \
-  --attribute CLU828599.0 --attribute CLU828599.1 \
-  --attribute CLU828599.2 --attribute CLU828599.31 --output json
+  --attribute CLU1.0 --attribute CLU1.1 \
+  --attribute CLU1.2 --attribute CLU1.31 --output json
 
 python3 main.py fetch-values --clu CLU_GATE_HTTP_1 \
   --attribute CLU521000922.0 --attribute CLU521000922.23 \

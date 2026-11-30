@@ -228,12 +228,12 @@ manual operation (Grenton mode 0), **Auto** enables the weekly schedule (mode 2)
 **Off** disables the thermostat. The separate turn-on action preserves the current
 Grenton mode. Schedule runs on the CLU, including while Home Assistant is offline.
 
-Cooling defaults to disabled unless the interface supplies both `controlDirection`
-and `setControlDirectionAction` (also accepted as `setControlDirection`). To override
-this, open **Grenton → Configure**, select the thermostat and toggle **Enable cooling**.
-The choice persists across reloads and interface refreshes. Missing direction
-bindings use thermostat attribute **7** on the imported thermostat object.
-**Heat** selects direction 0; **Cool** selects direction 1. **Auto** preserves that
+Cooling requires the interface to supply both `controlDirection` and
+`setControlDirectionAction` (also accepted as `setControlDirection`). When these
+bindings are available, open **Grenton → Configure**, select the thermostat and
+toggle **Enable cooling**. The choice persists across reloads and interface refreshes.
+With an explicit direction action, **Heat** selects direction 0 and **Cool** selects
+direction 1. **Auto** preserves that
 direction. The popup's **Control direction** field changes heating/cooling
 independently of manual/schedule mode, so an Auto thermostat can switch to cooling
 and remain Auto. By default it keeps the current direction. While following a
@@ -436,7 +436,7 @@ values which changed, with readback confirmation:
 
 | Setting | Native attribute | Range |
 | --- | --- | --- |
-| Slat movement time (shown when tilt is enabled) | 10 | Positive whole milliseconds, up to 600000 |
+| Slat movement time (shown when tilt is enabled) | 10 | Positive whole milliseconds, up to 60000 |
 | Reverse position | 13 | Boolean, written as numeric 0/1 |
 | Motor startup compensation | 16 | 0–1000 ms |
 | Full opening time | 14 | 0–600000 ms |
@@ -493,7 +493,8 @@ After saving a slat calibration, optional controls let you test native
 angles from 0° (open) to 90° (closed), then adjust the travel and slat timeouts and
 test again. These controls appear only with slat support enabled. Testing waits
 for any ongoing calibration to finish; Finish closes the wizard immediately.
-Cancel discards the result; it never sends a motor Stop command. Background
+Cancel discards the result. Home Assistant reports an error if you request Cover
+Stop during calibration, when the module controls the motor. Background
 observation waits for state 0 and a stable end position. Temporary timing is
 restored after completion unless a new result has already been saved. No new
 calibration can start while the preceding movement is still active.
@@ -648,7 +649,7 @@ For example, from `examples/cli`:
 
 ```bash
 python3 main.py watch-attribute --clu CLU_Z_WAVE_1 \
-  --attribute CLU828599.0 --attribute CLU828599.1 --output json
+  --attribute CLU1.0 --attribute CLU1.1 --output json
 ```
 
 This watches uptime and internal-log changes through subscriptions; it is

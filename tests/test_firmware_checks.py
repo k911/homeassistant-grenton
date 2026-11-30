@@ -155,6 +155,37 @@ def test_weekly_refresh_defers_offline_clus_and_coalesces_with_restart():
     asyncio.run(run())
 
 
+def test_fresh_post_boot_sample_unblocks_recovery_before_version_retry():
+    async def run():
+        checks, clu = checks_for("5.15.24-2635")
+        coord = checks.coordinator
+        boot = datetime(2026, 11, 29, 4, tzinfo=UTC)
+        coord.restarts.records[clu.id].detected_at = boot
+        coord.async_refresh_clu_state.return_value = False
+        with (
+            patch.object(firmware, "monotonic", return_value=100) as clock,
+            patch.object(firmware, "read_clu_profile", AsyncMock()) as read,
+            patch.object(firmware, "async_dispatcher_send"),
+        ):
+            checks._observe(clu.id)
+            clock.return_value += firmware.RESTART_DELAY
+            await checks._refresh_inventory()
+            assert checks.latest(clu.id) is None
+            assert clu.id not in checks._retry_at
+            await checks._refresh_inventory()
+            coord.async_refresh_clu_state.assert_awaited_once()
+
+            clock.return_value += 1
+            coord.last_polled.return_value = boot.isoformat()
+            checks._observe(clu.id)
+            await checks._refresh_inventory()
+            assert checks.latest(clu.id) == "5.15.24-2635"
+            coord.async_refresh_clu_state.assert_awaited_once()
+            read.assert_not_awaited()
+
+    asyncio.run(run())
+
+
 def test_catalog_cache_shares_requests_and_records_failures():
     async def run():
         cache = firmware.CatalogCache()

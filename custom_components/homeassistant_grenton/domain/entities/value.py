@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from math import isfinite
 from typing import Any
@@ -175,11 +175,15 @@ class GrentonEntityValue(  # pyright: ignore[reportIncompatibleVariableOverride]
         ConfigurableEntity.__init__(self)
         SensorEntity.__init__(self)
 
-        self.state_object = state_object
+        self.state_object = (
+            replace(state_object, preserve_text=True)
+            if value_type == GrentonValueType.STRING
+            else state_object
+        )
         self.value_type = value_type
 
         # Register state with coordinator
-        self._register_state(state_object)
+        self._register_state(self.state_object)
 
     @property
     def native_value(self):  # pyright: ignore[reportIncompatibleVariableOverride]

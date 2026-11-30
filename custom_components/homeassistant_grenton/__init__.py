@@ -42,7 +42,10 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
     
     config_data: GrentonConfigEntryData = config_entry.data # type: ignore
 
-    mobile_interface_dto = GrentonMobileInterfaceDto(**config_data["interface"])
+    validation: dict[str, bool] = {}
+    mobile_interface_dto = GrentonMobileInterfaceDto.model_validate(
+        config_data["interface"], context=validation
+    )
     
     # Create coordinator first (before devices need it)
     encryption = GrentonEncryption.from_dto(mobile_interface_dto.encryption)
@@ -79,9 +82,6 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
         firmware_checks=firmware_checks,
     )
 
-    # Drop entities and devices that no longer exist in the freshly fetched interface
-    _cleanup_orphans(hass, config_entry, devices, clu_entities)
-
     # Setup the coordinator
     try:
         await coordinator.async_setup()
@@ -90,6 +90,9 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
         await firmware_checks.async_shutdown()
         await coordinator.async_shutdown()
         raise
+
+    if not validation.get("has_invalid_widgets") and all(device.entities for device in devices):
+        _cleanup_orphans(hass, config_entry, devices, clu_entities)
 
     return True
 

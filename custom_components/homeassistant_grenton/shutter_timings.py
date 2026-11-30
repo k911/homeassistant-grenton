@@ -5,7 +5,13 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.helpers import selector
 
-from .domain.entities.roller_shutter_configuration import milliseconds
+from .domain.entities.roller_shutter_configuration import SETTING_LIMITS, milliseconds
+
+TIMING_LIMITS = {
+    'total_ms': SETTING_LIMITS['blinds_up_max_time'] + SETTING_LIMITS['lamel_move_timeout'],
+    'travel_ms': SETTING_LIMITS['blinds_up_max_time'],
+    'lamel_move_timeout': SETTING_LIMITS['lamel_move_timeout'],
+}
 
 
 @selector.SELECTORS.register('grenton_shutter_timings')
@@ -29,7 +35,7 @@ class ShutterTimingsSelector(selector.Selector):
 
     @staticmethod
     def validate(value: Any) -> dict[str, int | bool]:
-        keys = {'total_ms', 'travel_ms', 'lamel_move_timeout'}
+        keys = TIMING_LIMITS.keys()
         if not isinstance(value, dict) or not keys <= value.keys() or value.keys() - keys - {'keep_total', 'adapt_opposite'}:
             raise vol.Invalid('Provide total, travel and slat times')
         keep_total = value.get('keep_total', True)
@@ -38,8 +44,7 @@ class ShutterTimingsSelector(selector.Selector):
         adapt_opposite = value.get('adapt_opposite', False)
         if not isinstance(adapt_opposite, bool):
             raise vol.Invalid('Choose whether to adjust the opposite direction')
-        values = {key: milliseconds(value[key], 1200000 if key == 'total_ms' else 600000)
-                  for key in keys}
+        values = {key: milliseconds(value[key], limit) for key, limit in TIMING_LIMITS.items()}
         if any(time <= 0 for time in values.values()):
             raise vol.Invalid('Movement times must be positive')
         if values['travel_ms'] + values['lamel_move_timeout'] != values['total_ms']:

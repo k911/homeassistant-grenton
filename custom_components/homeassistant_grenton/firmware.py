@@ -45,6 +45,7 @@ if TYPE_CHECKING:
 _CATALOG_CACHE = f"{DOMAIN}_firmware_catalog"
 _LOGGER = logging.getLogger(__name__)
 RESTART_DELAY = 120
+VERSION_RETRY_DELAY = 300
 INVENTORY_RETRY_DELAY = 86400
 CATALOG_TIMER_SLACK = 30
 
@@ -105,6 +106,7 @@ class FirmwareChecks:
         self._confirmed_offers: dict[str, tuple[HardwareSignature, VersionKey]] = {}
         self._restarts: dict[str, datetime] = {}
         self._recovery_at: dict[str, float] = {}
+        self._version_retry_at: dict[str, float] = {}
         self._retry_at: dict[str, float] = {}
         self._scheduled: set[str] = set()
         self._listeners = []
@@ -227,6 +229,7 @@ class FirmwareChecks:
         if detected is not None and detected != self._restarts.get(clu_id):
             self._restarts[clu_id] = detected
             self._recovery_at[clu_id] = monotonic() + RESTART_DELAY
+            self._version_retry_at.pop(clu_id, None)
             self._retry_at.pop(clu_id, None)
             changed = True
         if (version := self._version_sample(clu_id)) and version != self._versions.get(clu_id):
@@ -249,12 +252,24 @@ class FirmwareChecks:
         )
 
     def _ready(self, clu_id: str) -> bool:
-        return (
-            self.coordinator.connection_health[clu_id].connected is True
-            and self.coordinator.restarts.records[clu_id].capture_status != "pending"
-            and monotonic() >= self._recovery_at.get(clu_id, 0)
-            and monotonic() >= self._retry_at.get(clu_id, 0)
-        )
+        now = monotonic()
+        if (
+            self.coordinator.connection_health[clu_id].connected is not True
+            or self.coordinator.restarts.records[clu_id].capture_status == "pending"
+            or now < self._recovery_at.get(clu_id, 0)
+        ):
+            return False
+        if clu_id in self._recovery_at:
+            return now >= self._version_retry_at.get(
+                clu_id, 0
+            ) or self._post_boot_version(clu_id, self._restarts[clu_id]) is not None
+        return now >= self._retry_at.get(clu_id, 0)
+
+    def _post_boot_version(self, clu_id: str, boot: datetime | None) -> str | None:
+        stamp = self.coordinator.last_polled(self.states[clu_id])
+        if stamp and boot and datetime.fromisoformat(stamp) >= boot:
+            return self._version_sample(clu_id)
+        return None
 
     @callback
     def _start_inventory(self) -> None:
@@ -293,19 +308,16 @@ class FirmwareChecks:
 
     async def _refresh_clu(self, clu_id: str, clu: GrentonClu, boot: datetime | None) -> None:
         if clu_id in self._recovery_at:
-            stamp = self.coordinator.last_polled(self.states[clu_id])
-            version = self._version_sample(clu_id) if stamp and boot and (
-                datetime.fromisoformat(stamp) >= boot
-            ) else None
-            version = version or await self._read_version(clu_id)
+            version = self._post_boot_version(clu_id, boot) or await self._read_version(clu_id)
             if boot != self._restarts.get(clu_id):
                 return
             if version is None:
-                self._retry_at[clu_id] = monotonic() + INVENTORY_RETRY_DELAY
+                self._version_retry_at[clu_id] = monotonic() + VERSION_RETRY_DELAY
                 return
             self._versions[clu_id] = version
             self._recovery_at.pop(clu_id, None)
-        if not self._needs_inventory(clu_id):
+            self._version_retry_at.pop(clu_id, None)
+        if monotonic() < self._retry_at.get(clu_id, 0) or not self._needs_inventory(clu_id):
             return
 
         self._scheduled.discard(clu_id)

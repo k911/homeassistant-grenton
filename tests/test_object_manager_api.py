@@ -1,6 +1,7 @@
 """Object Manager import stays bounded, typed and safe to close on failures."""
 
 import asyncio
+import base64
 import io
 import json
 import threading
@@ -59,6 +60,25 @@ def http_session(status=200, data=b""):
     return session, response
 
 
+def import_interface(widgets=()):
+    return {
+        "id": "home",
+        "version": 1,
+        "name": "Home",
+        "icon": "home",
+        "theme": "GRENTON",
+        "encryption": {
+            "key": base64.b64encode(b"a" * 16).decode(),
+            "iv": base64.b64encode(b"b" * 16).decode(),
+        },
+        "clus": [],
+        "pages": [
+            {"name": "Home", "icon": "", "isFullscreenWidget": False, "widgets": list(widgets)}
+        ],
+        "pushNotifications": [],
+    }
+
+
 @pytest.mark.parametrize("step_id", ["user", "reconfigure"])
 @pytest.mark.parametrize(
     ("pin", "expected"),
@@ -72,11 +92,12 @@ def http_session(status=200, data=b""):
 )
 def test_setup_and_reconfigure_accept_grouped_numeric_pins(step_id, pin, expected):
     async def run():
-        interface = {"id": "home"}
+        interface = import_interface([{"id": "future", "type": "UNSUPPORTED_WIDGET"}])
         entry = SimpleNamespace(
             entry_id="home-entry",
             unique_id="home",
             data={CONF_IP_ADDRESS: "192.0.2.1", CONF_PORT: "9998"},
+            options={},
             update_listeners=[],
         )
         entries = SimpleNamespace(
@@ -115,6 +136,40 @@ def test_setup_and_reconfigure_accept_grouped_numeric_pins(step_id, pin, expecte
             entries.async_schedule_reload.assert_called_once_with(entry.entry_id)
             saved = entries.async_update_entry.call_args.kwargs["data"]
         assert saved == {**inputs, CONF_PIN: expected, "interface": interface}
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "widget",
+    [
+        {"id": "existing", "type": "THERMOSTAT_V2"},
+        {"id": "existing", "type": "LED", "label": "Light", "icon": "", "components": []},
+    ],
+)
+def test_reconfigure_keeps_existing_entry_when_widget_cannot_be_mapped(widget):
+    async def run():
+        entry = SimpleNamespace(
+            entry_id="test", unique_id="home", options={}, data={"interface": import_interface()}
+        )
+        entries = SimpleNamespace(
+            async_get_known_entry=Mock(return_value=entry),
+            async_update_entry=Mock(),
+            async_schedule_reload=Mock(),
+        )
+        flow = GrentonConfigFlow()
+        flow.hass = SimpleNamespace(config_entries=entries)
+        flow.handler = DOMAIN
+        flow.flow_id = "reconfigure-test"
+        flow.context = {"source": "reconfigure", "entry_id": entry.entry_id}
+        session, _ = http_session(data=interface_zip(json.dumps(import_interface([widget]))))
+        with patch("aiohttp.ClientSession", return_value=session):
+            result = await flow.async_step_reconfigure(
+                {CONF_IP_ADDRESS: "192.0.2.1", CONF_PORT: "9998", CONF_PIN: "1234"}
+            )
+        assert result["errors"] == {"base": "invalid_data"}
+        entries.async_update_entry.assert_not_called()
+        entries.async_schedule_reload.assert_not_called()
 
     asyncio.run(run())
 

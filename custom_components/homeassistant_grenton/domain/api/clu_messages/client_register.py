@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Set
 from ipaddress import IPv4Address
 
 from ....state import (
@@ -9,13 +10,14 @@ from ....state import (
 )
 from ...clu import GrentonClu
 from .base import GrentonCluApiNotification, GrentonCluApiRequest, GrentonCluApiResponse
-from .state_values import format_state_keys, parse_state_values
+from .state_values import StateKey, format_state_keys, parse_state_values
 
 
 def _parse_client_report(
     payload: str,
     keys: list[GrentonCluStateVariableKey | GrentonCluStateAttributeKey] | None = None,
     clu: GrentonClu | None = None,
+    text_keys: Set[StateKey] = frozenset(),
 ) -> tuple[int, list[GrentonValue]]:
     """Parse a clientReport payload into (subscription_id, values).
 
@@ -39,7 +41,7 @@ def _parse_client_report(
     if session_id < 0:
         raise ValueError("Invalid clientReport session")
 
-    return session_id, parse_state_values(parts[2], keys, clu)
+    return session_id, parse_state_values(parts[2], keys, clu, text_keys)
 
 
 class GrentonCluApiClientRegisterRequest(GrentonCluApiRequest):
@@ -102,13 +104,14 @@ class GrentonCluApiClientRegisterResponse(GrentonCluApiResponse):
         keys: list[GrentonCluStateVariableKey | GrentonCluStateAttributeKey]
         | None = None,
         clu: GrentonClu | None = None,
+        text_keys: Set[StateKey] = frozenset(),
     ):
         """Initialize from wire format message and parse values."""
         try:
             super().__init__(wire_message)
         except ValueError:
             raise ValueError("Invalid clientRegister response envelope") from None
-        self.session_id, self.values = _parse_client_report(self.payload, keys, clu)
+        self.session_id, self.values = _parse_client_report(self.payload, keys, clu, text_keys)
 
 
 class GrentonCluApiClientReportNotification(GrentonCluApiNotification):
@@ -123,7 +126,8 @@ class GrentonCluApiClientReportNotification(GrentonCluApiNotification):
         keys: list[GrentonCluStateVariableKey | GrentonCluStateAttributeKey]
         | None = None,
         clu: GrentonClu | None = None,
+        text_keys: Set[StateKey] = frozenset(),
     ):
         """Initialize from wire format message and parse values."""
         super().__init__(wire_message)
-        self.session_id, self.values = _parse_client_report(self.payload, keys, clu)
+        self.session_id, self.values = _parse_client_report(self.payload, keys, clu, text_keys)

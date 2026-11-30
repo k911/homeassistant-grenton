@@ -86,14 +86,18 @@ def test_complete_import_enables_cooling_and_accepts_both_action_names(alias):
     assert entity.hvac_action == HVACAction.COOLING
 
 
-def test_partial_import_keeps_cooling_disabled_and_uses_attribute_seven_fallback():
+def test_partial_import_keeps_cooling_disabled_without_inferred_write():
     dto = widget().model_dump()
     dto["object"]["controlDirection"] = {**dto["object"]["mode"], "index": "7"}
+    coord = coordinator()
     entity = DeviceMapper.to_domain(
-        GrentonWidgetThermostatV2Dto.model_validate(dto), coordinator()
+        GrentonWidgetThermostatV2Dto.model_validate(dto), coord
     ).entities[0]
     assert not entity.cooling_enabled
-    assert entity.actions["setControlDirectionAction"].index == "7"
+    assert "setControlDirectionAction" not in entity.actions
+    coord.async_refresh_clu_state = AsyncMock(return_value=True)
+    asyncio.run(entity.async_set_hvac_mode(HVACMode.HEAT))
+    assert payloads(coord) == ['THERMOSTAT1:set(8,"0")', 'THERMOSTAT1:set(6,"1")']
 
 
 @pytest.mark.parametrize("saved", [None, True, False])
@@ -143,20 +147,20 @@ def test_popup_can_disable_polling_without_schedule_feedback_or_clu_writes():
     asyncio.run(run())
 
 
-def test_saved_false_overrides_import_and_saved_true_enables_omitted_bindings():
+def test_saved_preference_cannot_enable_cooling_without_direction_bindings():
     key = "thermostat1_climate"
     entity, _ = thermostat(
         imported=True, options={"entities": {key: {"cooling_enabled": False}}}
     )
     assert HVACMode.COOL not in entity.hvac_modes
     entity, coord = thermostat(options={"entities": {key: {"cooling_enabled": True}}})
-    assert entity.cooling_enabled
-    asyncio.run(entity.async_set_hvac_mode(HVACMode.COOL))
-    assert payloads(coord) == [
-        'THERMOSTAT1:set(7,"1")',
-        'THERMOSTAT1:set(8,"0")',
-        'THERMOSTAT1:set(6,"1")',
-    ]
+    assert not entity.cooling_enabled
+    result = entity._get_schema_instance()._build({"cooling_enabled": True}, {})
+    field = ui_fields({"data_schema": result.schema})["thermostat"]
+    assert field["description"]["suggested_value"]["cooling_enabled"] is False
+    with pytest.raises(ServiceValidationError):
+        asyncio.run(entity.async_set_hvac_mode(HVACMode.COOL))
+    coord.execute_action.assert_not_awaited()
 
 
 def test_mode_commands_select_direction_only_for_manual_heat_or_cool():
@@ -182,7 +186,7 @@ def test_mode_commands_select_direction_only_for_manual_heat_or_cool():
 
 @pytest.mark.parametrize("direction, value", [("heating", "0"), ("cooling", "1")])
 def test_popup_direction_change_preserves_auto_mode_and_power(direction, value):
-    entity, coord = thermostat(values={"8": 2})
+    entity, coord = thermostat(imported=True, values={"8": 2})
     selector = GrentonThermostatSelector(entity._get_schema_instance().settings)
     config = selector.configuration(
         {"cooling_enabled": True, "control_direction": direction}
@@ -306,7 +310,7 @@ def test_seven_sections_with_96_periods_each_round_trip_through_grouping():
 
 
 def test_popup_prefills_groups_and_saves_one_complete_week_without_changing_mode():
-    entity, coord = thermostat(values={"7": 1, "8": 2})
+    entity, coord = thermostat(imported=True, values={"7": 1, "8": 2})
     flow, entry_patch = make_flow(coord, entity)
 
     async def run():
@@ -358,7 +362,7 @@ def test_native_options_manager_sends_the_schedule_after_its_schema_validation(
     """HA validates the selector before the integration's generic flow does."""
 
     async def run():
-        entity, coord = thermostat(values={"8": 2, "7": 1})
+        entity, coord = thermostat(imported=True, values={"8": 2, "7": 1})
         flow, entry_patch = make_flow(coord, entity)
         entry = coord.config_entry
         entry.entry_id = "interface1"
@@ -405,7 +409,9 @@ def test_native_options_manager_sends_the_schedule_after_its_schema_validation(
 
 
 def test_failed_schedule_save_keeps_draft_popup_open_and_does_not_save_cooling():
-    entity, coord = thermostat()
+    entity, coord = thermostat(
+        imported=True, options={"entities": {"thermostat1_climate": {"cooling_enabled": False}}}
+    )
     flow, entry_patch = make_flow(coord, entity)
     draft = {"cooling_enabled": True, "edit_schedule": True, "sections": sections()}
     coord.execute_action.side_effect = HomeAssistantError("CLU offline")
@@ -434,7 +440,7 @@ def test_failed_schedule_save_keeps_draft_popup_open_and_does_not_save_cooling()
 
 
 def test_cooling_configuration_without_schedule_feedback_never_writes_the_clu():
-    entity, coord = thermostat(values={"9": None, "10": None})
+    entity, coord = thermostat(imported=True, values={"9": None, "10": None})
     schema = entity._get_schema_instance()
     assert not schema.settings["schedule_available"]
     selector = GrentonThermostatSelector(schema.settings)
