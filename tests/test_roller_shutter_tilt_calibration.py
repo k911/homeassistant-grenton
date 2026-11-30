@@ -546,7 +546,7 @@ def test_summary_does_not_present_cached_settings_as_current_after_failed_read(t
     (True, 24321, 3468, 24400, 3500),
     (True, 24400, 3500, 24400, 3500),
     (True, 1, 1, 100, 100),
-    (True, 599999, 599999, 600000, 600000),
+    (True, 599999, 59999, 600000, 60000),
 ])
 def test_summary_rounds_only_editable_defaults_up_to_100_ms(
     tmp_path, enabled, travel, lamel, rounded_travel, rounded_lamel,

@@ -1,20 +1,151 @@
 """Protocol regressions for reconnect races, report validation and batching."""
 
 import asyncio
+import logging
+from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from homeassistant.exceptions import HomeAssistantError
 from test_clu_lifecycle import fixture
 from test_clu_protocol_lifecycle import socket_factory, tick
 
+from custom_components.homeassistant_grenton.domain.action import GrentonActionAttribute, GrentonActionScript
 from custom_components.homeassistant_grenton.domain.api.clu import GrentonCluApiProtocol
 from custom_components.homeassistant_grenton.domain.api.clu_messages import (
+    GrentonCluApiActionRequest,
+    GrentonCluApiClientReportNotification,
     GrentonCluApiPingRequest,
 )
+from custom_components.homeassistant_grenton.domain.enums import GrentonActionEventType
+from custom_components.homeassistant_grenton.domain.entities.led import GrentonEntityLed
+from custom_components.homeassistant_grenton.domain.state_object import GrentonAttributeValueObject, GrentonVariableValueObject
 from custom_components.homeassistant_grenton.state import (
     MISSING_STATE,
     GrentonCluStateVariableKey,
 )
+
+
+def test_debug_logging_omits_request_and_reply_payloads(tmp_path, caplog):
+    async def run():
+        hass, _, coord, api = await fixture(tmp_path)
+        sockets = []
+        try:
+            with socket_factory(api, sockets, reply=False):
+                assert await api.connect()
+                request = GrentonCluApiActionRequest('Example("private-write")')
+                protocol = api.protocol
+                task = asyncio.create_task(protocol.send_request(request))
+                await tick()
+                assert sockets[0].sent[0][0] == request.raw
+                response = f"resp:192.0.2.1:{request.msg_id}:private-reply"
+                protocol._process_response(response)
+                assert await task == response
+        finally:
+            await coord.async_shutdown()
+            await hass.async_stop()
+
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(run())
+    assert "Sent GrentonCluApiActionRequest" in caplog.text
+    assert "Received CLU reply" in caplog.text
+    assert "private-write" not in caplog.text
+    assert "private-reply" not in caplog.text
+
+
+def test_failed_action_omits_arguments_and_exception_text(tmp_path, caplog):
+    async def run():
+        hass, _, coord, api = await fixture(tmp_path)
+        action = GrentonActionScript(
+            "clu1", "Example", GrentonActionEventType.ON, '"private-argument"'
+        )
+        try:
+            with patch.object(api, "execute_action", return_value=False):
+                await coord.execute_action(action, raise_on_error=False)
+            with patch.object(
+                api, "execute_action", side_effect=ValueError("private-error")
+            ):
+                await coord.execute_action(action, raise_on_error=False)
+                with pytest.raises(
+                    HomeAssistantError, match="Could not execute action"
+                ) as failure:
+                    await coord.execute_action(action)
+            assert "private-error" not in str(failure.value)
+            assert failure.value.__suppress_context__
+        finally:
+            await coord.async_shutdown()
+            await hass.async_stop()
+
+    asyncio.run(run())
+    assert "Action execution failed" in caplog.text
+    assert "Error executing action (ValueError)" in caplog.text
+    assert "private-argument" not in caplog.text
+    assert "private-error" not in caplog.text
+
+
+def test_led_widgets_sharing_a_target_serialize_writes(tmp_path):
+    async def run():
+        hass, _, coord, api = await fixture(tmp_path)
+        state = GrentonAttributeValueObject("clu1", "LED1", "0")
+        power_on = GrentonActionAttribute("clu1", "LED1", GrentonActionEventType.ON, "1", "0")
+        hue, saturation, brightness = [replace(power_on, index=str(i)) for i in range(1, 4)]
+        args = (
+            "LED", state, power_on, replace(power_on, value="0"),
+            hue, replace(state, index="1"), (0, 360),
+            saturation, replace(state, index="2"), (0, 100),
+            brightness, replace(state, index="3"), (0, 255),
+        )
+        first = GrentonEntityLed(coord, "first", *args)
+        second = GrentonEntityLed(coord, "second", *args)
+        sent = []
+
+        async def send(action):
+            sent.append((action.index, action.value))
+            await asyncio.sleep(0)
+            return True
+
+        try:
+            with patch.object(api, "execute_action", side_effect=send):
+                turn_on = asyncio.create_task(first.async_turn_on(hs_color=(45, 50)))
+                await tick()
+                await asyncio.gather(turn_on, second.async_turn_off())
+            assert sent == [("1", "45.0"), ("2", "50.0"), ("0", "1"), ("0", "0")]
+            assert hue.value == saturation.value == "1"
+            with (
+                patch.object(api, "execute_action", return_value=False) as send,
+                pytest.raises(HomeAssistantError, match="did not confirm"),
+            ):
+                await first.async_turn_on(hs_color=(45, 50))
+            send.assert_awaited_once()
+        finally:
+            await coord.async_shutdown()
+            await hass.async_stop()
+
+    asyncio.run(run())
+
+
+def test_quoted_text_and_nil_are_distinct_for_a_shared_binding(tmp_path):
+    async def run():
+        hass, _, coord, api = await fixture(tmp_path)
+        scalar = GrentonVariableValueObject("clu1", "", "sample")
+        text = replace(scalar, preserve_text=True)
+        coord.register_component_state(scalar)
+        coord.register_component_state(text)
+        keys = [GrentonCluStateVariableKey("sample")]
+        try:
+            for token, expected_text, expected_scalar in (
+                ('"00123"', "00123", 123), ('"nil"', "nil", None), ("nil", None, None),
+            ):
+                wire = f"resp:192.0.2.1:00000000:clientReport:1:{{{token}}}"
+                report = GrentonCluApiClientReportNotification(wire, keys, api.clu, api.text_value_keys)
+                await coord._process_report("clu1", keys, report.values)
+                assert coord.get_value_for_component(text) == expected_text
+                assert coord.get_value_for_component(scalar) == expected_scalar
+        finally:
+            await coord.async_shutdown()
+            await hass.async_stop()
+
+    asyncio.run(run())
 
 
 def test_disconnect_detaches_old_sockets_before_waiting_for_callbacks(tmp_path):

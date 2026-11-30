@@ -1,5 +1,5 @@
 from abc import ABC
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from ..dto.value import GrentonValueUnionDto, GrentonValueAttributeDto, GrentonValueVariableDto
@@ -9,6 +9,7 @@ class GrentonStateObject(ABC):
     clu_id: str
     object_name: str
     index: str
+    preserve_text: bool = field(default=False, kw_only=True, compare=False)
 
     @property
     def source_attributes(self) -> dict[str, str]:

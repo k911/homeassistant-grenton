@@ -250,7 +250,7 @@ def test_debug_switch_writes_numeric_level_and_uses_targeted_confirmed_readback(
 
             api.execute_action.return_value = False
             api.poll_component_states.reset_mock()
-            with pytest.raises(HomeAssistantError, match="rejected"):
+            with pytest.raises(HomeAssistantError, match="did not confirm"):
                 await switch.async_turn_on()
             api.poll_component_states.assert_not_awaited()
             assert switch.is_on is False

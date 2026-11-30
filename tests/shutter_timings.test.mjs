@@ -111,7 +111,7 @@ test("invalid drafts stay editable without silently clamping values", () => {
   assert.equal(view.emitted.travel_ms, 24000);
   assert.equal(view.field("lamel_move_timeout"), input);
   assert.equal(input.min, "1");
-  assert.equal(input.max, "600000");
+  assert.equal(input.max, "60000");
   assert.equal(input.step, "1");
 });
 

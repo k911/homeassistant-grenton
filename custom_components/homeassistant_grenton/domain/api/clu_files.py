@@ -5,7 +5,10 @@ import json
 import secrets
 
 from ..cipher import GrentonCipher
+from ..device_types import CLU_GATE_HTTP, clu_device_type
 from .tftp import read_tftp
+
+INVENTORY_REFRESH = "inventory_refresh"
 
 
 class ManagementProtocol(asyncio.DatagramProtocol):
@@ -35,14 +38,18 @@ class ManagementProtocol(asyncio.DatagramProtocol):
         self.error_received(exc or ConnectionError("CLU management socket closed"))
 
 
-async def _prepare_download(clu, encryption, *, timeout: float, kind: str | None = None) -> None:
-    """Optionally refresh an export, then activate the CLU's TFTP service."""
+async def _prepare_download(
+    clu, encryption, *, timeout: float, kind: str | None = None,
+    allow_cached_firmware: bool = False,
+) -> str | None:
+    """Activate TFTP and return a refresh timeout if the caller permits fallback."""
     if not 0 < timeout <= 300:
         raise ValueError("Select a timeout in (0, 300]")
     cipher = GrentonCipher(encryption)
     peer = (clu.ip, clu.port)
     protocol = ManagementProtocol(cipher, peer)
     transport = None
+    refresh_error = None
 
     async def request(payload: bytes, accepts) -> bytes:
         # Every operation has its own deadline; unrelated messages cannot extend it.
@@ -82,12 +89,18 @@ async def _prepare_download(clu, encryption, *, timeout: float, kind: str | None
             prefix = b"resp_refresh_config:" + clu.ip.encode("ascii") + b":00000000:"
             # Captured response has binary f8 ff after this header. Do not decode
             # it as UTF-8 or assign unproven success/error semantics to those bytes.
-            await request(b"req_refresh_config", lambda response: response.startswith(prefix))
+            try:
+                await request(b"req_refresh_config", lambda response: response.startswith(prefix))
+            except TimeoutError as error:
+                if not allow_cached_firmware:
+                    raise
+                refresh_error = str(error)
         await request(b"req_start_ftp", lambda response: response == b"resp:OK")
     finally:
         owned = transport if transport is not None else protocol.transport
         if owned is not None:
             owned.close()
+    return refresh_error
 
 
 async def download_file(
@@ -106,11 +119,17 @@ async def download_file(
     return await read_tftp(clu.ip, path, timeout=min(timeout, 3), max_bytes=max_bytes)
 
 
-async def fetch_report(clu, encryption, kind: str, *, timeout: float = 10) -> dict:
+async def fetch_report(
+    clu, encryption, kind: str, *, timeout: float = 10, allow_cached_firmware: bool = False,
+) -> dict:
     """Refresh an export and download its JSON without changing firmware/source."""
     if kind not in ("diagnostics", "firmware"):
         raise ValueError("Select diagnostics or firmware")
-    await _prepare_download(clu, encryption, timeout=timeout, kind=kind)
+    gate_http = clu_device_type(str(clu.serial_number)) == CLU_GATE_HTTP
+    refresh_error = await _prepare_download(
+        clu, encryption, timeout=timeout, kind=kind,
+        allow_cached_firmware=gate_http and allow_cached_firmware,
+    )
     path = "m:\\DIAGNOSTIC_PACK.JSON" if kind == "diagnostics" else "a:\\CONFIG.JSON"
     payload = await read_tftp(clu.ip, path, timeout=min(timeout, 3))
     try:
@@ -123,12 +142,19 @@ async def fetch_report(clu, encryption, kind: str, *, timeout: float = 10) -> di
         ("tfbusDiagnostic", "zwaveDiagnostic")
         if kind == "diagnostics" else ("tfbusDevices", "zwaveDevices")
     )
+    if str(result.get("sn")) != str(clu.serial_number):
+        raise ValueError("CLU export serial does not match the selected controller")
     if not isinstance(result.get("fwVer"), str) or any(
         not isinstance(result.get(key), list)
         or any(not isinstance(device, dict) for device in result[key])
         for key in arrays
+        if not gate_http or key in result
     ):
         raise ValueError("CLU export is missing firmware or device inventory fields")
-    if str(result.get("sn")) != str(clu.serial_number):
-        raise ValueError("CLU export serial does not match the selected controller")
+    if refresh_error is not None:
+        result[INVENTORY_REFRESH] = {
+            "status": "unconfirmed",
+            "source": "existing_config_json",
+            "error": refresh_error,
+        }
     return result

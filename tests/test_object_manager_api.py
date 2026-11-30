@@ -1,16 +1,21 @@
 """Object Manager import stays bounded, typed and safe to close on failures."""
 
 import asyncio
+import base64
 import io
 import json
 import threading
 import traceback
 import zipfile
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
 import pytest
+from homeassistant.const import CONF_IP_ADDRESS, CONF_PIN, CONF_PORT
 
+from custom_components.homeassistant_grenton.config_flow import GrentonConfigFlow
+from custom_components.homeassistant_grenton.const import DOMAIN
 from custom_components.homeassistant_grenton.domain.api.object_manager import (
     INTERFACE_REQUEST_TIMEOUT,
     GrentonObjectManagerApi,
@@ -53,6 +58,120 @@ def http_session(status=200, data=b""):
     session = Mock(closed=False, close=AsyncMock())
     session.get.return_value = context
     return session, response
+
+
+def import_interface(widgets=()):
+    return {
+        "id": "home",
+        "version": 1,
+        "name": "Home",
+        "icon": "home",
+        "theme": "GRENTON",
+        "encryption": {
+            "key": base64.b64encode(b"a" * 16).decode(),
+            "iv": base64.b64encode(b"b" * 16).decode(),
+        },
+        "clus": [],
+        "pages": [
+            {"name": "Home", "icon": "", "isFullscreenWidget": False, "widgets": list(widgets)}
+        ],
+        "pushNotifications": [],
+    }
+
+
+@pytest.mark.parametrize("step_id", ["user", "reconfigure"])
+@pytest.mark.parametrize(
+    ("pin", "expected"),
+    [
+        ("001234", "001234"),
+        (" 00 12\u00a034\n", "001234"),
+        (" \t\u00a0", None),
+        ("00-1234", None),
+        ("00a1234", None),
+    ],
+)
+def test_setup_and_reconfigure_accept_grouped_numeric_pins(step_id, pin, expected):
+    async def run():
+        interface = import_interface([{"id": "future", "type": "UNSUPPORTED_WIDGET"}])
+        entry = SimpleNamespace(
+            entry_id="home-entry",
+            unique_id="home",
+            data={CONF_IP_ADDRESS: "192.0.2.1", CONF_PORT: "9998"},
+            options={},
+            update_listeners=[],
+        )
+        entries = SimpleNamespace(
+            flow=SimpleNamespace(async_progress_by_handler=Mock(return_value=[])),
+            async_entry_for_domain_unique_id=Mock(
+                return_value=entry if step_id == "reconfigure" else None
+            ),
+            async_get_known_entry=Mock(return_value=entry),
+            async_update_entry=Mock(return_value=True),
+            async_schedule_reload=Mock(),
+        )
+        flow = GrentonConfigFlow()
+        flow.hass = SimpleNamespace(config_entries=entries)
+        flow.handler = DOMAIN
+        flow.flow_id = "pin-test"
+        flow.context = {"source": step_id, "entry_id": entry.entry_id}
+        inputs = {CONF_IP_ADDRESS: "192.0.2.1", CONF_PORT: "9998", CONF_PIN: pin}
+        session, _ = http_session(data=interface_zip(json.dumps(interface)))
+        with patch("aiohttp.ClientSession", return_value=session) as factory:
+            result = await getattr(flow, f"async_step_{step_id}")(inputs)
+        if expected is None:
+            assert result["type"] == "form"
+            assert result["errors"] == {"base": "invalid_auth"}
+            factory.assert_not_called()
+            entries.async_update_entry.assert_not_called()
+            return
+
+        session.get.assert_called_once_with(
+            f"http://192.0.2.1:9998/api/v1/interface/hash/{expected}"
+        )
+        if step_id == "user":
+            assert result["type"] == "create_entry"
+            saved = result["data"]
+        else:
+            assert result["reason"] == "reconfigure_successful"
+            entries.async_schedule_reload.assert_called_once_with(entry.entry_id)
+            saved = entries.async_update_entry.call_args.kwargs["data"]
+        assert saved == {**inputs, CONF_PIN: expected, "interface": interface}
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "widget",
+    [
+        {"id": "existing", "type": "THERMOSTAT_V2"},
+        {"id": "existing", "type": "LED", "label": "Light", "icon": "", "components": []},
+    ],
+)
+def test_reconfigure_keeps_existing_entry_when_widget_cannot_be_mapped(widget):
+    async def run():
+        entry = SimpleNamespace(
+            entry_id="test", unique_id="home", options={}, data={"interface": import_interface()}
+        )
+        entries = SimpleNamespace(
+            async_get_known_entry=Mock(return_value=entry),
+            async_update_entry=Mock(),
+            async_schedule_reload=Mock(),
+        )
+        flow = GrentonConfigFlow()
+        flow.hass = SimpleNamespace(config_entries=entries)
+        flow.handler = DOMAIN
+        flow.flow_id = "reconfigure-test"
+        flow.context = {"source": "reconfigure", "entry_id": entry.entry_id}
+        session, _ = http_session(data=interface_zip(json.dumps(import_interface([widget]))))
+        with patch("aiohttp.ClientSession", return_value=session):
+            result = await flow.async_step_reconfigure(
+                {CONF_IP_ADDRESS: "192.0.2.1", CONF_PORT: "9998", CONF_PIN: "1234"}
+            )
+        assert result["errors"] == {"base": "invalid_data"}
+        entries.async_update_entry.assert_not_called()
+        entries.async_schedule_reload.assert_not_called()
+
+    asyncio.run(run())
 
 
 def test_context_closes_session_and_import_parses_outside_event_loop():

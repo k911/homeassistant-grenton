@@ -6,6 +6,7 @@ import json
 import logging
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -144,6 +145,15 @@ def test_disabled_tilt_cannot_be_called_and_command_errors_reach_caller():
     coord.execute_action.side_effect = HomeAssistantError('timeout')
     with pytest.raises(HomeAssistantError, match='timeout'):
         asyncio.run(entity.async_close_cover())
+
+
+def test_stop_during_calibration_reports_failure_without_cancelling_measurement():
+    entity, coord, _ = shutter()
+    session = entity._calibration = SimpleNamespace(running=True, abort=AsyncMock())
+    with pytest.raises(ServiceValidationError, match="cannot stop the shutter"):
+        asyncio.run(entity.async_stop_cover())
+    session.abort.assert_not_awaited()
+    coord.execute_action.assert_not_awaited()
 
 
 def test_script_position_template_preserves_fixed_arguments():

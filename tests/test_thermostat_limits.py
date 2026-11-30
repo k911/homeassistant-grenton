@@ -95,7 +95,7 @@ def test_invalid_limits_are_rejected_before_writes(minimum, maximum):
 
 
 def test_changing_maximum_preserves_targets_and_reencodes_metadata_from_captures():
-    entity, coord = thermostat(values={"8": 2, "7": 1})
+    entity, coord = thermostat(imported=True, values={"8": 2, "7": 1})
     options = asyncio.run(
         entity.apply_configuration(
             {"cooling_enabled": True, "limits": {"minimum": 10, "maximum": 33}}
@@ -147,7 +147,7 @@ def test_range_change_cannot_silently_clamp_saved_schedule_or_manual_target(
 
 
 def test_new_schedule_and_disjoint_limits_use_safe_order_and_keep_cooling_auto():
-    entity, coord = thermostat(values={"8": 2, "7": 1})
+    entity, coord = thermostat(imported=True, values={"8": 2, "7": 1})
     asyncio.run(
         entity.apply_configuration(
             {

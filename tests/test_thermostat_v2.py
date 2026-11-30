@@ -33,7 +33,7 @@ from custom_components.homeassistant_grenton.dto.widgets.thermostat_v2 import (
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
 
 
-def widget():
+def widget(*, with_direction=False):
     """Public test fixture with the same indexes as the supplied widget."""
     bindings = {}
     for name, index in {
@@ -60,12 +60,15 @@ def widget():
                 "event": "CLICK",
                 "index": "3" if name == "targetTemperature" else str(index),
             }
+    if with_direction:
+        bindings["controlDirection"] = {**bindings["mode"], "index": "7"}
+        bindings["setControlDirectionAction"] = {**bindings["setModeAction"], "index": "7"}
     return GrentonWidgetThermostatV2Dto(
         id="thermostat1", label="Living room", icon="temperature", object=bindings
     )
 
 
-def thermostat(**values):
+def thermostat(*, with_direction=False, **values):
     coord = coordinator()
     values = {"8": 0, **values}
     coord.get_value_for_component.side_effect = lambda state: values.get(state.index)
@@ -84,7 +87,7 @@ def thermostat(**values):
 
     coord.execute_action.side_effect = write
     coord.async_refresh_clu_state = AsyncMock(side_effect=refresh)
-    device = DeviceMapper.to_domain(widget(), coord)
+    device = DeviceMapper.to_domain(widget(with_direction=with_direction), coord)
     return device.entities[0], coord
 
 
@@ -114,7 +117,6 @@ def test_page_discovers_thermostat_and_registers_all_heating_feedback():
         call.args[0].index for call in coord.register_component_state.call_args_list
     } == {
         "6",
-        "7",
         "8",
         "9",
         "10",
@@ -190,7 +192,6 @@ def test_power_preserves_mode_and_explicit_heat_and_auto_select_the_mode():
     assert payloads(coord) == [
         'THERMOSTAT1:set(6,"1")',
         'THERMOSTAT1:set(6,"0")',
-        'THERMOSTAT1:set(7,"0")',
         'THERMOSTAT1:set(8,"0")',
         'THERMOSTAT1:set(6,"1")',
         'THERMOSTAT1:set(8,"2")',
@@ -265,7 +266,7 @@ def test_setting_temperature_and_hvac_mode_sets_manual_target_before_power(mode,
     assert payloads(coord) == (
         ['THERMOSTAT1:set(3,"23.0")']
         + (
-            ['THERMOSTAT1:set(7,"0")', 'THERMOSTAT1:set(8,"0")']
+            ['THERMOSTAT1:set(8,"0")']
             if mode == HVACMode.HEAT
             else []
         )
@@ -307,7 +308,6 @@ def test_temperature_calls_without_a_target_can_change_only_power():
     asyncio.run(entity.async_set_temperature(hvac_mode=HVACMode.HEAT))
     asyncio.run(entity.async_set_temperature())
     assert payloads(coord) == [
-        'THERMOSTAT1:set(7,"0")',
         'THERMOSTAT1:set(8,"0")',
         'THERMOSTAT1:set(6,"1")',
     ]
@@ -332,7 +332,6 @@ def test_concurrent_temperature_changes_keep_their_commands_together():
         'THERMOSTAT1:set(3,"21.0")',
         'THERMOSTAT1:set(6,"0")',
         'THERMOSTAT1:set(3,"24.0")',
-        'THERMOSTAT1:set(7,"0")',
         'THERMOSTAT1:set(8,"0")',
         'THERMOSTAT1:set(6,"1")',
     ]
@@ -379,7 +378,9 @@ def test_native_climate_entity_registration_and_state(
         await asyncio.gather(
             dr.async_load(hass, load_empty=True), er.async_load(hass, load_empty=True)
         )
-        entity, coord = thermostat(**{"6": 1, "8": 2, "13": 0, "14": 21.2, "12": 23.5})
+        entity, coord = thermostat(
+            with_direction=True, **{"6": 1, "8": 2, "13": 0, "14": 21.2, "12": 23.5}
+        )
         coord.config_entry = entry
         platform = EntityPlatform(
             hass=hass,

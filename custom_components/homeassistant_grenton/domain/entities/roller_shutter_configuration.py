@@ -10,7 +10,7 @@ from homeassistant.helpers import selector
 from .configurable import BaseGrentonEntityConfigurationSchema, StepDefinition, StepResult
 
 SETTING_LIMITS = {
-    'lamel_move_timeout': 600000,
+    'lamel_move_timeout': 60000,
     'mechanical_offset': 1000,
     'blinds_up_max_time': 600000,
     'blinds_down_max_time': 600000,

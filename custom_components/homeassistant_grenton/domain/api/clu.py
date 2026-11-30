@@ -42,6 +42,8 @@ _LOGGER = logging.getLogger(__name__)
 
 # A conservative key budget, not a firmware limit on UDP datagram size.
 MAX_KEYS_PER_REGISTER = 30
+# Client policy, not a firmware maximum; AES-CBC always adds PKCS#7 padding.
+MAX_STATE_REQUEST_BYTES = 1200
 MIN_SEND_INTERVAL = 0.02
 SUBSCRIPTION_CLEANUP_TIMEOUT = 2.0
 MAX_SUBSCRIPTION_ID = 65535
@@ -145,6 +147,8 @@ class GrentonCluApi:
         self._generation = 0
         self._opening_protocols: set[GrentonCluApiProtocol] = set()
         self.large_value_keys: set[StateKey] = set()
+        self.text_value_keys: set[StateKey] = set()
+        self._oversized_state_keys: set[StateKey] = set()
         self._closed = False
         self._closing = False
         self._closing_callbacks: set[asyncio.Task] = set()
@@ -504,13 +508,55 @@ class GrentonCluApi:
         raise RuntimeError("No unused subscription IDs remain on this listener")
 
     def state_read_batches(self, keys: list[StateKey]) -> list[list[StateKey]]:
-        """Deduplicate ordinary reads in groups of 30 and isolate large values."""
-        unique = list(dict.fromkeys(keys))
+        """Bound UTF-8 request bytes as well as key count; isolate large values.
+
+        Budget the larger registration envelope with maximum IPv4/port/ID
+        widths. Returned value sizes are unknown here, so this does not bound
+        replies. Known long values still need singleton/on-demand reads.
+        """
+        unique = [
+            key for key in dict.fromkeys(keys) if key not in self._oversized_state_keys
+        ]
         ordinary = [key for key in unique if key not in self.large_value_keys]
-        return [
-            ordinary[offset : offset + MAX_KEYS_PER_REGISTER]
-            for offset in range(0, len(ordinary), MAX_KEYS_PER_REGISTER)
-        ] + [[key] for key in unique if key in self.large_value_keys]
+        batches: list[list[StateKey]] = []
+        batch: list[StateKey] = []
+
+        def fits(candidate: list[StateKey]) -> bool:
+            request = GrentonCluApiClientRegisterRequest(
+                candidate, 65535, "00000000", subscription_id=65535,
+                report_ip="255.255.255.255",
+            )
+            plaintext_bytes = len(request.raw.encode("utf-8"))
+            return 16 * (plaintext_bytes // 16 + 1) <= MAX_STATE_REQUEST_BYTES
+
+        def reject(key: StateKey) -> None:
+            self._oversized_state_keys.add(key)
+            _LOGGER.warning(
+                "[%s] Skipping state binding that exceeds the encrypted request byte budget",
+                self.log_identity,
+            )
+
+        for key in ordinary:
+            if (
+                batch and len(batch) < MAX_KEYS_PER_REGISTER and fits([*batch, key])
+            ):
+                batch.append(key)
+                continue
+            if not fits([key]):
+                reject(key)
+                continue
+            if batch:
+                batches.append(batch)
+            batch = [key]
+        if batch:
+            batches.append(batch)
+        for key in unique:
+            if key in self.large_value_keys:
+                if not fits([key]):
+                    reject(key)
+                    continue
+                batches.append([key])
+        return batches
 
     async def register_component_states(
         self, keys: list[StateKey], *, required_keys: set[StateKey] | None = None
@@ -523,10 +569,11 @@ class GrentonCluApi:
             async with self._registration_lock:
                 if not self._current(generation):
                     return None
-                if not keys:
+                eligible = set(keys) - self._oversized_state_keys
+                if not eligible:
                     self._retire_groups()
                     await self._cleanup_retired_groups()
-                    return []
+                    return [MISSING_STATE] * len(keys)
                 if not await self._ensure_report_listener() or not self._current(
                     generation
                 ):
@@ -539,7 +586,7 @@ class GrentonCluApi:
                 )
                 rebuild = (
                     rebase
-                    or subscribed != set(keys)
+                    or subscribed != eligible
                     or any(
                         len(group.keys) > 1
                         and not self.large_value_keys.isdisjoint(group.keys)
@@ -547,12 +594,16 @@ class GrentonCluApi:
                     )
                 )
                 if rebuild:
+                    # Validate the new mapping before removing working groups.
+                    chunks = self.state_read_batches(keys)
+                    if not rebase and [group.keys for group in self._groups] == chunks:
+                        rebuild = False
+                if rebuild:
                     self._retire_groups()
                     if not await self._cleanup_retired_groups() or not self._current(
                         generation
                     ):
                         return [MISSING_STATE] * len(keys)
-                    chunks = self.state_read_batches(keys)
                     if rebase:
                         # Reusing a previous base requires a new listener lifetime.
                         if self.subscription_id in self._used_subscription_ids:
@@ -628,7 +679,9 @@ class GrentonCluApi:
         ):
             return [MISSING_STATE] * len(group.keys)
         try:
-            response = GrentonCluApiClientRegisterResponse(wire, group.keys, self.clu)
+            response = GrentonCluApiClientRegisterResponse(
+                wire, group.keys, self.clu, self.text_value_keys
+            )
             if response.session_id != group.subscription_id:
                 raise ValueError("Unexpected subscription ID")
             if len(response.values) != len(group.keys):
@@ -714,7 +767,7 @@ class GrentonCluApi:
                                 )
                                 if isinstance(request, GrentonCluApiGetValueRequest)
                                 else GrentonCluApiFetchValuesResponse(
-                                    wire, chunk, self.clu
+                                    wire, chunk, self.clu, self.text_value_keys
                                 )
                             )
                             values = list(response.values)
@@ -887,7 +940,7 @@ class GrentonCluApiProtocol(asyncio.DatagramProtocol):
 
     def _report_values(self, wire_message: str) -> list[GrentonValue]:
         notification = GrentonCluApiClientReportNotification(
-            wire_message, self.subscription_keys, self.api.clu
+            wire_message, self.subscription_keys, self.api.clu, self.api.text_value_keys
         )
         if self.subscription_keys is not None and len(notification.values) != len(
             self.subscription_keys
@@ -925,7 +978,10 @@ class GrentonCluApiProtocol(asyncio.DatagramProtocol):
             return
         message_id = response.msg_id
         _LOGGER.debug(
-            "[%s][%s] Received: %s", self.api.clu.name, message_id, wire_message
+            "[%s] Received CLU %s (%d characters)",
+            self.api.clu.name,
+            "report" if response.is_client_report else "reply",
+            len(wire_message),
         )
         future = self._pending.pop(message_id, None)
         if future is not None and not future.done():
@@ -954,7 +1010,7 @@ class GrentonCluApiProtocol(asyncio.DatagramProtocol):
                     self._discarded_packets[reason] += 1
                     return
                 notification = GrentonCluApiClientReportNotification(
-                    wire_message, group.keys, self.api.clu
+                    wire_message, group.keys, self.api.clu, self.api.text_value_keys
                 )
                 values = notification.values
                 if len(values) != len(group.keys):
@@ -1057,7 +1113,13 @@ class GrentonCluApiProtocol(asyncio.DatagramProtocol):
                 self._sent_requests += 1
                 sent_at = loop.time()
                 self.api._next_send_at = loop.time() + MIN_SEND_INTERVAL
-            _LOGGER.debug("[%s][%s] Sent: %s", self.api.clu.name, msg_id, request.raw)
+            _LOGGER.debug(
+                "[%s][%s] Sent %s (%d bytes)",
+                self.api.clu.name,
+                msg_id,
+                type(request).__name__,
+                len(encrypted),
+            )
             return await asyncio.wait_for(future, timeout=self._response_timeout)
         except TimeoutError:
             self.api.health.request_timeouts += 1

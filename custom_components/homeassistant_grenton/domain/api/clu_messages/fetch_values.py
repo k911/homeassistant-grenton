@@ -1,5 +1,7 @@
 """One-off state reads used by the official myGrenton application."""
 
+from collections.abc import Set
+
 from ...clu import GrentonClu
 from .base import GrentonCluApiRequest, GrentonCluApiResponse
 from .state_values import StateKey, format_state_keys, parse_state_values
@@ -23,6 +25,7 @@ class GrentonCluApiFetchValuesResponse(GrentonCluApiResponse):
         wire_message: str,
         keys: list[StateKey],
         clu: GrentonClu | None = None,
+        text_keys: Set[StateKey] = frozenset(),
     ):
         try:
             super().__init__(wire_message)
@@ -31,4 +34,4 @@ class GrentonCluApiFetchValuesResponse(GrentonCluApiResponse):
             raise ValueError("Invalid fetchValues response envelope") from None
         if not self.payload.startswith("values:"):
             raise ValueError("Expected a values response")
-        self.values = parse_state_values(self.payload[len("values:") :], keys, clu)
+        self.values = parse_state_values(self.payload[len("values:") :], keys, clu, text_keys)

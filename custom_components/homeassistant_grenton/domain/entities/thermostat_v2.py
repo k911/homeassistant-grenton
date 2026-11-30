@@ -195,8 +195,15 @@ class GrentonEntityThermostatV2(
         return None
 
     @property
+    def cooling_available(self) -> bool:
+        return "controlDirection" in self.states and "setControlDirectionAction" in self.actions
+
+    @property
     def cooling_enabled(self) -> bool:
-        return self._config.get("cooling_enabled", self._cooling_detected) is True
+        return (
+            self.cooling_available
+            and self._config.get("cooling_enabled", self._cooling_detected) is True
+        )
 
     @property
     def schedule_polling_enabled(self) -> bool:
@@ -223,8 +230,7 @@ class GrentonEntityThermostatV2(
             self._number("maxTemperature"),
         )
         settings: dict[str, Any] = {
-            "cooling_available": "controlDirection" in self.states
-            and "setControlDirectionAction" in self.actions,
+            "cooling_available": self.cooling_available,
             "schedule_available": False,
         }
         sections: list[dict[str, Any]] = []
@@ -251,13 +257,13 @@ class GrentonEntityThermostatV2(
 
     async def apply_configuration(self, user_input: dict[str, Any]) -> dict[str, Any]:
         # Keep the CLU authoritative: do not persist a second copy of its schedule.
+        if user_input["cooling_enabled"] and not self.cooling_available:
+            raise ServiceValidationError("Cooling requires explicit direction bindings")
         direction = user_input.get("control_direction")
         if direction is not None and (
             direction not in ("heating", "cooling") or not user_input["cooling_enabled"]
         ):
-            raise ServiceValidationError(
-                "Enable cooling before selecting its direction"
-            )
+            raise ServiceValidationError("Enable cooling before selecting its direction")
         async with self._command_lock:
             if "schedule" in user_input or "limits" in user_input:
                 await self._set_schedule_and_limits(

@@ -1,3 +1,4 @@
+import base64
 import logging
 from typing import Any
 
@@ -8,12 +9,18 @@ from homeassistant.const import (CONF_IP_ADDRESS, CONF_PORT, CONF_PIN)
 from homeassistant.core import callback
 
 from .const import DOMAIN
+from .coordinator import GrentonCoordinator
 from .domain.api.object_manager import (
     GrentonObjectManagerApi,
     GrentonObjectManagerAuthError,
     GrentonObjectManagerConnectionError,
     GrentonObjectManagerDataError
 )
+from .domain.clu import GrentonClu
+from .domain.encryption import GrentonEncryption
+from .dto.mobile_interface import GrentonMobileInterfaceDto
+from .firmware_inventory import CONF_CLU_INVENTORY, collect_setup_inventory
+from .mappers.device_mapper import DeviceMapper
 from .options_flow import GrentonOptionsFlow
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,28 +42,56 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
         """Get the options flow for this handler."""
         return GrentonOptionsFlow()
     
-    async def _validate_and_fetch(self, user_input: dict[str, Any]):
+    async def _validate_and_fetch(
+        self, user_input: dict[str, Any], entry: ConfigEntry | None = None
+    ) -> dict[str, Any]:
         ip_address = user_input[CONF_IP_ADDRESS]
         port = user_input[CONF_PORT]
-        pin = user_input[CONF_PIN]
+        pin = "".join(user_input[CONF_PIN].split())
+        if not pin.isascii() or not pin.isdecimal():
+            raise InvalidAuth()
         
         base_url = f"http://{ip_address}:{port}"
         
         try:
             async with GrentonObjectManagerApi(base_url) as api:
-                return await api.fetch_mobile_interface(pin)
+                interface = await api.fetch_mobile_interface(pin)
         except GrentonObjectManagerAuthError:
             raise InvalidAuth()
         except GrentonObjectManagerConnectionError:
             raise CannotConnect()
         except GrentonObjectManagerDataError:
             raise InvalidData()
+        try:
+            candidate = GrentonMobileInterfaceDto.model_validate(
+                interface, context={"validate_widgets": True}
+            )
+            if (
+                len(base64.b64decode(candidate.encryption.key)) not in (16, 24, 32)
+                or len(base64.b64decode(candidate.encryption.iv)) != 16
+            ):
+                raise ValueError("Invalid interface encryption")
+            if entry is not None:
+                coordinator = GrentonCoordinator(
+                    self.hass,
+                    entry,
+                    [GrentonClu.from_dto(clu) for clu in candidate.clus],
+                    GrentonEncryption.from_dto(candidate.encryption),
+                    preflight=True,
+                )
+                devices = DeviceMapper.from_mobile_interface(candidate, coordinator)
+                if any(not device.entities for device in devices):
+                    raise ValueError("A supported widget has no entities")
+        except (ValueError, TypeError, IndexError, KeyError) as error:
+            _LOGGER.debug("Rejected invalid Grenton interface (%s)", type(error).__name__)
+            raise InvalidData() from None
+        return {**user_input, CONF_PIN: pin, "interface": interface}
         
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input:
             try:
-                data = await self._validate_and_fetch(user_input)
+                entry_data = await self._validate_and_fetch(user_input)
             except InvalidAuth:
                 errors["base"] = "invalid_auth"
             except InvalidData:
@@ -67,17 +102,17 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected exception: %s", e)
                 errors["base"] = "unknown"
             else:
-                interface_id = str(data.get("id"))
+                interface_id = str(entry_data["interface"].get("id"))
 
                 await self.async_set_unique_id(interface_id)
                 self._abort_if_unique_id_configured()
 
+                profiles = await collect_setup_inventory(entry_data["interface"], {})
+                if profiles:
+                    entry_data[CONF_CLU_INVENTORY] = profiles
                 return self.async_create_entry(
                     title=interface_id,
-                    data={
-                        **user_input,
-                        "interface": data
-                    }
+                    data=entry_data,
                 )
 
         return self.async_show_form(
@@ -93,7 +128,7 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input:
             try:
-                data = await self._validate_and_fetch(user_input)
+                entry_data = await self._validate_and_fetch(user_input, entry)
             except InvalidAuth:
                 errors["base"] = "invalid_auth"
             except InvalidData:
@@ -104,14 +139,19 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected exception: %s", e)
                 errors["base"] = "unknown"
             else:
-                interface_id = str(data.get("id"))
+                interface_id = str(entry_data["interface"].get("id"))
 
                 await self.async_set_unique_id(interface_id)
                 self._abort_if_unique_id_mismatch(reason="wrong_interface")
 
+                profiles = await collect_setup_inventory(
+                    entry_data["interface"], entry.data.get(CONF_CLU_INVENTORY, {})
+                )
+                if profiles:
+                    entry_data[CONF_CLU_INVENTORY] = profiles
                 return self.async_update_reload_and_abort(
                     entry,
-                    data={**user_input, "interface": data},
+                    data=entry_data,
                 )
 
         return self.async_show_form(

@@ -1,9 +1,12 @@
 """Shared key encoding and value decoding for CLU state reads."""
 
+from collections.abc import Set
+
 from ....state import (
     GrentonCluStateAttributeKey,
     GrentonCluStateVariableKey,
     GrentonValue,
+    PreservedTextValue,
     cast_string_to_grenton_value,
 )
 from ...clu import GrentonClu
@@ -32,6 +35,7 @@ def parse_state_values(
     payload: str,
     keys: list[StateKey] | None = None,
     clu: GrentonClu | None = None,
+    text_keys: Set[StateKey] = frozenset(),
 ) -> list[GrentonValue]:
     """Decode a value table while preserving schedules and firmware strings."""
     if not (payload.startswith("{") and payload.endswith("}")):
@@ -54,7 +58,9 @@ def parse_state_values(
             and key.name == attribute_index(clu.device_type, "FirmwareVersion")
         ):
             # Versions are identifiers even when they look like numbers (1.20).
-            values.append(None if value == "nil" else value)
+            values.append(None if not quoted and value == "nil" else value)
+        elif key in text_keys and quoted:
+            values.append(PreservedTextValue(value))
         else:
             values.append(
                 cast_string_to_grenton_value(value, preserve_string_whitespace=quoted)
