@@ -46,7 +46,7 @@ def checks_for(version):
     coord = SimpleNamespace(
         connection_health={clu.id: SimpleNamespace(connected=True)},
         restarts=SimpleNamespace(records={
-            clu.id: SimpleNamespace(detected_at=None, capture_status="disabled"),
+            clu.id: SimpleNamespace(detected_at=None),
         }),
         get_value_for_component=Mock(return_value=version),
         last_polled=Mock(return_value=None),
@@ -226,20 +226,60 @@ def test_setup_inventory_refreshes_fields_and_preserves_matching_cached_profiles
     async def run():
         interface = {
             "encryption": {"key": "00" * 16, "iv": "00" * 16},
-            "clus": [{
-                "id": "CLU1", "serialNumber": "221000001", "name": "Test CLU",
-                "ip": "192.0.2.1", "port": 1234, "connectionType": "LOCAL_ONLY",
-            }],
+            "clus": [
+                {
+                    "id": "CLU1", "serialNumber": "221000001", "name": "Test CLU",
+                    "ip": "192.0.2.1", "port": 1234, "connectionType": "LOCAL_ONLY",
+                },
+                {
+                    "id": "GATE", "serialNumber": "521000001", "name": "Gate",
+                    "ip": "192.0.2.2", "port": 1234, "connectionType": "LOCAL_ONLY",
+                },
+            ],
         }
         new = profile("5.15.32-2647")
+        previous_gate = {**profile("1.4.2-2346"), "sn": "521000001", "hwType": 18}
         with patch(
             "custom_components.homeassistant_grenton.firmware_inventory.read_clu_profile",
             AsyncMock(side_effect=[new, None]),
-        ):
+        ) as read:
             assert await collect_setup_inventory(interface, {}) == {"CLU1": new}
             assert await collect_setup_inventory(
-                interface, {"CLU1": new, "removed": new},
+                interface, {"CLU1": new, "GATE": previous_gate, "removed": new},
             ) == {"CLU1": new}
+            assert [call.args[0].id for call in read.await_args_list] == ["CLU1", "CLU1"]
+
+    asyncio.run(run())
+
+
+def test_gate_only_entry_has_no_firmware_inventory_checks_or_menu():
+    async def run():
+        gate = GrentonClu("GATE", "521000001", "Gate", "192.0.2.2", 1234)
+        entry = SimpleNamespace(
+            data={"interface": {"clus": [{"id": gate.id, "serialNumber": gate.serial_number}]}},
+            options={}, entry_id="test",
+        )
+        checks = firmware.FirmwareChecks(SimpleNamespace(), entry, object(), [gate], object())
+        checks.start()
+        assert not checks.clus and not checks._started
+        with patch(
+            "custom_components.homeassistant_grenton.firmware_inventory.fetch_report",
+            new_callable=AsyncMock,
+        ) as fetch:
+            assert await read_clu_profile(gate, object()) is None
+            fetch.assert_not_awaited()
+
+        flow = GrentonOptionsFlow()
+        flow.hass = SimpleNamespace()
+        flow.flow_id = "gate-options"
+        flow.handler = "grenton"
+        flow.context = {}
+        with (
+            patch.object(GrentonOptionsFlow, "config_entry", new_callable=PropertyMock, return_value=entry),
+            patch("custom_components.homeassistant_grenton.options_flow.async_register_scene_editor", new_callable=AsyncMock),
+        ):
+            menu = await flow.async_step_init()
+        assert menu["menu_options"] == ["clu_read_settings", "entity_list"]
 
     asyncio.run(run())
 

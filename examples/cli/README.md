@@ -186,8 +186,8 @@ compatibility check for a complete CLU/module upgrade bundle. No firmware binary
 is downloaded. An unreachable/blocked repository reports **unavailable** while
 preserving the local diagnostics and a successful exit status. The index request
 has a separate deadline of at most 10 seconds and a 64 KiB decoded size limit.
-Use `--skip-firmware-check` for local inventory only, including the original
-unmodified JSON export shape.
+Use `--skip-firmware-check` for local inventory only. JSON preserves the native
+export fields and includes refresh status when falling back to an existing file.
 
 Both commands select the CLU by its name in the saved configuration. They accept
 `--config /path/to/config.yaml`, `--output text|json` (also `--format`), and
@@ -198,6 +198,13 @@ requests `req_refresh_config`. Each then activates the transfer service with
 fixed-port TFTP protocol on UDP/69. TFTP preserves raw bytes and retries lost
 blocks, with a 60-second transfer deadline and a 4 MiB size limit. Management
 messages use the configured encrypted UDP connection, normally port 1234.
+
+On Gate HTTP, a firmware refresh can time out even when the controller has a
+readable `CONFIG.JSON`. The CLI reads that existing file, verifies its
+controller serial, and reports **Inventory freshness unknown**. JSON includes
+`inventory_refresh.status: unconfirmed`. A cached export is excluded from
+stable catalog comparison. Gate HTTP reports the controller firmware itself.
+Its bus arrays can be absent or empty, and the text output omits empty bus summaries.
 
 These commands read installed versions and check available stable releases.
 They fail with exit code 1 on CLU management request,

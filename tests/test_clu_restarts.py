@@ -1,9 +1,8 @@
-"""Restart observations and opt-in dump collection, without any live CLU traffic."""
+"""Uptime-based restart observations without live CLU traffic."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from test_clu_scripts import make_entry, make_hass
@@ -11,32 +10,22 @@ from test_clu_state import coordinator, make_clu
 from test_clu_variables import set_options
 
 from custom_components.homeassistant_grenton.domain.entities.clu_diagnostics import (
-    CluDebugCapture,
     CluLastRestart,
+    connection_diagnostics,
 )
 from custom_components.homeassistant_grenton.domain.entities.clu_state import (
     GrentonCluUptime,
 )
-from custom_components.homeassistant_grenton.restarts import (
-    CONF_DEBUG_CAPTURE,
-    CluRestartMonitor,
-    _save_dump,
-)
+from custom_components.homeassistant_grenton.restarts import CluRestartMonitor
 from custom_components.homeassistant_grenton.state import (
     MISSING_STATE,
     GrentonCluStateAttributeKey,
 )
 
 
-async def fixture(tmp_path, enabled=False, interval=60):
+async def fixture(tmp_path, interval=60):
     entry = make_entry()
-    set_options(
-        entry, {CONF_DEBUG_CAPTURE: {"clu1": enabled}, "other_option": "preserve"}
-    )
     hass = await make_hass(tmp_path, [entry])
-    hass.config_entries.async_update_entry = Mock(
-        side_effect=lambda entry, options: set_options(entry, options)
-    )
     clu = make_clu("clu1")
     coord = coordinator(hass, entry, [clu])
     coord._slow_read_intervals[clu.id] = interval
@@ -128,184 +117,54 @@ def test_poll_and_push_share_baseline_ignore_unrelated_objects(tmp_path, caplog)
     asyncio.run(run())
 
 
-@pytest.mark.parametrize(
-    "results,success",
-    [
-        ([OSError("absent"), b"dump"], True),
-        ([b"", b""], False),
-        ([OSError("one"), OSError("two")], False),
-    ],
-)
-def test_exactly_two_attempts_and_final_warning(tmp_path, caplog, results, success):
+def test_legacy_capture_setting_only_records_restart_evidence(tmp_path, caplog):
     async def run():
-        hass, _entry, clu, coord = await fixture(tmp_path, True)
+        hass, entry, clu, coord = await fixture(tmp_path)
+        set_options(entry, {"clu_debug_capture": {clu.id: True}})
+        GrentonCluUptime(coord, clu)
         key = GrentonCluStateAttributeKey(clu.id, "0")
         with (
             patch(
-                "custom_components.homeassistant_grenton.restarts.download_file",
-                AsyncMock(side_effect=results),
+                "custom_components.homeassistant_grenton.domain.api.clu_files._prepare_download",
+                new_callable=AsyncMock,
             ) as download,
-            patch(
-                "custom_components.homeassistant_grenton.restarts.CAPTURE_RETRY_DELAY",
-                0,
-            ),
+            patch.object(coord.telnet_logs, "async_start") as start_telnet,
         ):
-            coord.restarts.observe(clu.id, [key], [5])
-            await coord.restarts._captures[clu.id]
-        assert download.await_count == 2
-        assert all(call.args[2] == r"a:\debug.bin" for call in download.await_args_list)
-        record = coord.restarts.records[clu.id]
-        assert record.capture_status == ("saved" if success else "failed")
-        assert sum(
-            "both download attempts" in r.message for r in caplog.records
-        ) == int(not success)
-        if success:
-            assert Path(hass.config.path(record.capture_file)).read_bytes() == b"dump"
-        else:
-            assert not list(tmp_path.rglob("*.bin"))
-        await coord.async_shutdown()
-        await hass.async_stop()
-
-    asyncio.run(run())
-
-
-def test_default_disabled_and_independent_persistent_switch(tmp_path):
-    async def run():
-        hass, entry, clu, coord = await fixture(tmp_path)
-        switch = CluDebugCapture(coord, clu, "clu_debug_capture")
-        api = coord._apis[clu.id]
-        api.execute_action = AsyncMock()
-        assert switch.is_on is False
-        with patch(
-            "custom_components.homeassistant_grenton.restarts.download_file",
-            AsyncMock(),
-        ) as download:
-            coord.restarts.observe(
-                clu.id, [GrentonCluStateAttributeKey(clu.id, "0")], [5]
-            )
+            await coord._process_report(clu.id, [key], [1000])
+            await coord._process_report(clu.id, [key], [5])
             await asyncio.sleep(0)
-            download.assert_not_awaited()
-        await switch.async_turn_on()
-        assert switch.is_on is True and entry.options["other_option"] == "preserve"
-        api.execute_action.assert_not_awaited()
-        restored = CluRestartMonitor(
-            hass, entry, [clu], coord.encryption, coord._slow_read_intervals, Mock()
-        )
-        assert restored.capture_enabled(clu.id) is True
-        assert restored.last_uptime == {}  # Preference persists; detection does not.
-        await switch.async_turn_off()
-        assert switch.is_on is False
+        download.assert_not_awaited()
+        start_telnet.assert_not_called()
+        assert "CLU restart" in caplog.text
+
+        entities = connection_diagnostics(coord, clu)
+        assert f"clu_{clu.id}_debug_capture" not in {e.unique_id for e in entities}
+        sensor = next(entity for entity in entities if isinstance(entity, CluLastRestart))
+        assert sensor.extra_state_attributes == {
+            "detected_at": coord.restarts.records[clu.id].detected_at.isoformat(),
+            "previous_uptime": 1000,
+            "uptime_at_detection": 5,
+        }
         await coord.async_shutdown()
         await hass.async_stop()
 
     asyncio.run(run())
 
 
-def test_success_first_attempt_no_retry_and_shutdown_cancels_download(tmp_path):
-    async def run():
-        hass, _entry, clu, coord = await fixture(tmp_path, True)
-        key = GrentonCluStateAttributeKey(clu.id, "0")
-        with patch(
-            "custom_components.homeassistant_grenton.restarts.download_file",
-            AsyncMock(return_value=b"dump"),
-        ) as download:
-            coord.restarts.observe(clu.id, [key], [20])
-            await coord.restarts._captures[clu.id]
-            download.assert_awaited_once()
-        started = asyncio.Event()
-
-        async def blocked(*args, **kwargs):
-            started.set()
-            await asyncio.Future()
-
-        with patch(
-            "custom_components.homeassistant_grenton.restarts.download_file",
-            side_effect=blocked,
-        ) as download:
-            coord.restarts.observe(clu.id, [key], [0])
-            await started.wait()
-            await coord.async_shutdown()
-            download.assert_awaited_once()
-            assert not coord.restarts._tasks
-        await hass.async_stop()
-
-    asyncio.run(run())
-
-
-def test_dump_retention_only_removes_old_successful_dumps(tmp_path):
-    for i in range(7):
-        _save_dump(tmp_path, f"debug-{i:02d}.bin", bytes([i]))
-    assert [p.name for p in sorted(tmp_path.glob("*.bin"))] == [
-        f"debug-{i:02d}.bin" for i in range(2, 7)
-    ]
-    (tmp_path / "unrelated.bin").write_bytes(b"keep")
-    with (
-        patch(
-            "custom_components.homeassistant_grenton.restarts.os.replace",
-            side_effect=OSError("disk"),
-        ),
-        pytest.raises(OSError),
-    ):
-        _save_dump(tmp_path, "debug-99.bin", b"new")
-    assert (tmp_path / "unrelated.bin").read_bytes() == b"keep"
-    assert len(list(tmp_path.glob("debug-*.bin"))) == 5
-    assert not list(tmp_path.glob(".debug-*"))
-
-
-def test_turning_off_capture_cancels_retry_without_touching_log_level(tmp_path):
-    async def run():
-        hass, _entry, clu, coord = await fixture(tmp_path, True)
-        started = asyncio.Event()
-
-        async def blocked(*args, **kwargs):
-            started.set()
-            await asyncio.Future()
-
-        with patch(
-            "custom_components.homeassistant_grenton.restarts.download_file",
-            side_effect=blocked,
-        ) as download:
-            coord.restarts.observe(
-                clu.id, [GrentonCluStateAttributeKey(clu.id, "0")], [5]
-            )
-            await started.wait()
-            switch = CluDebugCapture(coord, clu, "clu_debug_capture")
-            await switch.async_turn_off()
-            assert switch.is_on is False
-            assert coord.restarts.records[clu.id].capture_status == "disabled"
-            assert coord.restarts._captures[clu.id].done()
-            download.assert_awaited_once()
-        await coord.async_shutdown()
-        await hass.async_stop()
-
-    asyncio.run(run())
-
-
-def test_runtime_interval_change_and_controller_identity_are_respected(tmp_path):
-    async def run():
-        hass, entry, clu, coord = await fixture(tmp_path)
-        second = make_clu("clu2", prefix="521")
-        intervals = {clu.id: 60, second.id: 10}
-        monitor = CluRestartMonitor(
-            hass, entry, [clu, second], coord.encryption, intervals, Mock()
-        )
-        monitor.observe(clu.id, [GrentonCluStateAttributeKey(clu.id, "0")], [66])
-        monitor.observe(second.id, [GrentonCluStateAttributeKey(second.id, "0")], [16])
-        assert all(r.detected_at is None for r in monitor.records.values())
-        assert monitor.last_uptime == {clu.id: 66, second.id: 16}
-        monitor.observe(second.id, [GrentonCluStateAttributeKey(clu.id, "0")], [0])
-        assert monitor.last_uptime[second.id] == 16
-        # A replacement coordinator uses the current interval, no restored uptime.
-        intervals[clu.id] = 120
-        fresh = CluRestartMonitor(
-            hass, entry, [clu, second], coord.encryption, intervals, Mock()
-        )
-        fresh.observe(clu.id, [GrentonCluStateAttributeKey(clu.id, "0")], [66])
-        assert fresh.records[clu.id].detected_at is not None
-        assert fresh.records[second.id].boot_time is None
-        await monitor.async_shutdown()
-        await fresh.async_shutdown()
-        await coord.async_shutdown()
-        await hass.async_stop()
-
-    asyncio.run(run())
+def test_runtime_interval_change_and_controller_identity_are_respected():
+    clu = make_clu("clu1")
+    second = make_clu("clu2", prefix="521")
+    intervals = {clu.id: 60, second.id: 10}
+    monitor = CluRestartMonitor([clu, second], intervals)
+    monitor.observe(clu.id, [GrentonCluStateAttributeKey(clu.id, "0")], [66])
+    monitor.observe(second.id, [GrentonCluStateAttributeKey(second.id, "0")], [16])
+    assert all(r.detected_at is None for r in monitor.records.values())
+    assert monitor.last_uptime == {clu.id: 66, second.id: 16}
+    monitor.observe(second.id, [GrentonCluStateAttributeKey(clu.id, "0")], [0])
+    assert monitor.last_uptime[second.id] == 16
+    # A replacement coordinator uses the current interval with a new baseline.
+    intervals[clu.id] = 120
+    fresh = CluRestartMonitor([clu, second], intervals)
+    fresh.observe(clu.id, [GrentonCluStateAttributeKey(clu.id, "0")], [66])
+    assert fresh.records[clu.id].detected_at is not None
+    assert fresh.records[second.id].boot_time is None

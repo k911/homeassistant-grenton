@@ -326,8 +326,14 @@ def test_setup_discovers_all_imported_clus_without_any_widgets(tmp_path):
             "clu1",
             "clu2",
         ]
-        assert len(entry.runtime_data.clu_entities) == 31
-        assert entry.runtime_data.firmware_checks.clus.keys() == {"clu1", "clu2"}
+        entities = {entity.unique_id for entity in entry.runtime_data.clu_entities}
+        assert len(entry.runtime_data.clu_entities) == 28
+        assert entry.runtime_data.firmware_checks.clus.keys() == {"clu1"}
+        assert "clu_clu1_firmware_update" in entities
+        assert "clu_clu2_firmware_update" not in entities
+        assert "clu_clu2_firmware_version" in entities
+        assert "clu_clu1_debug_capture" not in entities
+        assert "clu_clu2_debug_capture" not in entities
         coordinator.async_setup.assert_awaited_once()
         hass.config_entries.async_forward_entry_setups.assert_awaited_once()
 

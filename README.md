@@ -65,9 +65,11 @@ Supported CLUs also expose controller status and diagnostic entities, including 
 
 ### Firmware checks
 
-Open **Grenton → Configure → Firmware checks** to choose how often to check Grenton's stable catalog and when to refresh the local controller inventory. The defaults are a daily catalog check and an inventory refresh on Sunday at 04:00 in Home Assistant's time zone. The integration checks the installed version again after a controller restart.
+For CLU Z-Wave, open **Grenton → Configure → Firmware checks** to choose how often to check Grenton's stable catalog and when to refresh the local controller inventory. The defaults are a daily catalog check and an inventory refresh on Sunday at 04:00 in Home Assistant's time zone. The integration checks the installed version again after a controller restart.
 
 Home Assistant offers firmware only when the installed build is listed for the controller's hardware and a newer compatible build is available. Install the update in Object Manager.
+
+For Gate HTTP inventory, use Object Manager or the [CLI firmware command](examples/cli/README.md#read-clu-diagnostics-and-installed-firmware-versions).
 
 ## Configure entities
 
@@ -127,11 +129,10 @@ For troubleshooting, supported controllers provide these optional switches:
 | --- | --- |
 | **Debug mode** | Enables native DEBUG logging; turning it off disables native logging. |
 | **Debug log capture** | Enables DEBUG logging and streams CLU output into Home Assistant's full logs. |
-| **Diagnostic file capture** | Attempts to save a diagnostic file after a detected restart. |
 
 Only one Telnet client can listen to a CLU at a time. Close Object Manager's or the CLI's log listener before enabling **Debug log capture**. Capture starts off after every Home Assistant restart or integration reload. Turning it off closes the stream but leaves native DEBUG enabled; turn off **Debug mode** separately when finished.
 
-Diagnostic file capture defaults to off. It retains up to five files per controller under `/config/grenton/debug/`; the **Last restart** sensor shows the saved file path or capture error. Files are limited to 4 MiB each. Some restarts produce no diagnostic file.
+Home Assistant logs an uptime-based warning when it detects a restart. The **Last restart** sensor includes the detection time and observed uptime.
 
 ## Troubleshooting
 

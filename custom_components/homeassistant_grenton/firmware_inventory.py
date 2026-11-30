@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from .domain.api.clu_files import fetch_report
 from .domain.api.firmware_catalog import HardwareSignature, version_key
 from .domain.clu import GrentonClu
-from .domain.device_types import attribute_index
+from .domain.device_types import CLU_Z_WAVE, attribute_index
 from .domain.encryption import GrentonEncryption
 from .dto.clu import GrentonCluDto
 from .dto.encryption import GrentonEncryptionDto
@@ -30,6 +30,13 @@ class CluProfile(TypedDict):
     read_at: str
 
 
+def firmware_check_index(device_type: str | None) -> str | None:
+    """Return the version index for CLUs with reliable inventory refreshes."""
+    if device_type == CLU_Z_WAVE:
+        return attribute_index(device_type, "FirmwareVersion")
+    return None
+
+
 def profile_signature(profile: CluProfile) -> HardwareSignature:
     return profile["hwType"], profile["hwVer"], profile["fwType"]
 
@@ -45,6 +52,8 @@ async def read_clu_profile(
     clu: GrentonClu, encryption: GrentonEncryption
 ) -> CluProfile | None:
     """Return only validated controller metadata from a fresh CONFIG.JSON."""
+    if firmware_check_index(clu.device_type) is None:
+        return None
     try:
         async with asyncio.timeout(INVENTORY_TIMEOUT):
             report = await fetch_report(clu, encryption, "firmware", timeout=4)
@@ -88,6 +97,7 @@ async def collect_setup_inventory(
         ]
     except ValidationError:
         return {}
+    clus = [clu for clu in clus if firmware_check_index(clu.device_type) is not None]
     profiles = {
         clu.id: profile
         for clu in clus
@@ -96,9 +106,8 @@ async def collect_setup_inventory(
     try:
         async with asyncio.timeout(12):
             for clu in clus:
-                if attribute_index(clu.device_type, "FirmwareVersion") is not None:
-                    if profile := await read_clu_profile(clu, encryption):
-                        profiles[clu.id] = profile
+                if profile := await read_clu_profile(clu, encryption):
+                    profiles[clu.id] = profile
     except TimeoutError:
         # Missing profiles are filled after the integration has loaded.
         pass

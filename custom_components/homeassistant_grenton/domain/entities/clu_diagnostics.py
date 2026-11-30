@@ -99,31 +99,11 @@ class CluLastRestart(CluConnectionDiagnostic, SensorEntity):
             "detected_at": record.detected_at.isoformat() if record.detected_at else None,
             "previous_uptime": record.previous_uptime,
             "uptime_at_detection": record.uptime,
-            "debug_capture_status": record.capture_status,
-            "debug_capture_error": record.capture_error,
-            "debug_capture_file": record.capture_file,
         }
 
 
-class CluDebugCapture(CluConnectionDiagnostic, SwitchEntity):
-    """Local automatic dump preference; never changes native verbosity."""
-
-    _attr_entity_category = EntityCategory.CONFIG
-    _attr_icon = "mdi:bug-check-outline"
-
-    @property
-    def is_on(self) -> bool:
-        return self.coordinator.restarts.capture_enabled(self.clu.id)
-
-    async def async_turn_on(self, **kwargs) -> None:
-        await self.coordinator.restarts.async_set_capture(self.clu.id, True)
-
-    async def async_turn_off(self, **kwargs) -> None:
-        await self.coordinator.restarts.async_set_capture(self.clu.id, False)
-
-
 class CluTelnetLoggingSwitch(CluConnectionDiagnostic, SwitchEntity):
-    """Own a Telnet stream independently from native verbosity and file capture."""
+    """Control the CLU log stream that writes to Home Assistant's logs."""
 
     _attr_entity_category = EntityCategory.CONFIG
     _attr_icon = "mdi:console-network-outline"
@@ -151,10 +131,7 @@ def connection_diagnostics(
         )
     ]
     if attribute_index(clu.device_type, "Uptime") is not None:
-        entities.extend([
-            CluLastRestart(coordinator, clu, "clu_last_restart"),
-            CluDebugCapture(coordinator, clu, "clu_debug_capture"),
-        ])
+        entities.append(CluLastRestart(coordinator, clu, "clu_last_restart"))
     if attribute_index(clu.device_type, "TelnetLogLevel") is not None:
         entities.append(CluTelnetLoggingSwitch(coordinator, clu, "clu_telnet_logging"))
     return entities

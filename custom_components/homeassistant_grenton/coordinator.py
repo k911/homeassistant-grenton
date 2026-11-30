@@ -132,10 +132,7 @@ class GrentonCoordinator(DataUpdateCoordinator):
         }
         self._availability_signatures: dict[str, tuple[bool, frozenset[StateKey]]] = {}
         self._health_signal_prefix = f"grenton_health_{config_entry.entry_id}_"
-        self.restarts = CluRestartMonitor(
-            hass, config_entry, clus, encryption, self._slow_read_intervals,
-            self._publish_clu_update,
-        )
+        self.restarts = CluRestartMonitor(clus, self._slow_read_intervals)
         self.telnet_logs = CluTelnetLogging(
             clus, self.async_enable_debug_logging, self._publish_clu_update,
         )
@@ -813,7 +810,6 @@ class GrentonCoordinator(DataUpdateCoordinator):
                 await asyncio.gather(*tasks, return_exceptions=True)
             self._slow_tasks.clear()
             await self.telnet_logs.async_shutdown()
-            await self.restarts.async_shutdown()
             # The API attempts bounded remote removal before local UDP close.
             await asyncio.gather(
                 *(self._disconnect_api(api) for api in self._apis.values()),

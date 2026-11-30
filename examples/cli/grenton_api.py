@@ -120,7 +120,10 @@ class GrentonManager:
             sys.exit(1)
         _LOGGER.info("Refreshing %s for CLU '%s'", kind, clu.name)
         try:
-            return await fetch_report(clu, config.encryption, kind, timeout=timeout)
+            return await fetch_report(
+                clu, config.encryption, kind, timeout=timeout,
+                allow_cached_firmware=kind == "firmware",
+            )
         except (OSError, TimeoutError, ValueError) as error:
             _LOGGER.error("Failed to read CLU %s: %s", kind, error)
             sys.exit(1)

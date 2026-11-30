@@ -61,7 +61,10 @@ def test_configuration_registers_selectors_if_frontend_was_unavailable_at_startu
         hass.config.components.add("frontend")
         flow = GrentonOptionsFlow()
         flow.hass = hass
-        with patch.object(components, "frontend", frontend, create=True):
+        with (
+            patch.object(components, "frontend", frontend, create=True),
+            patch.object(GrentonOptionsFlow, "config_entry", SimpleNamespace(data={})),
+        ):
             result = await flow.async_step_init()
         assert result["type"] == "menu"
         assert "scene_editor_url" in hass.data["grenton"]
@@ -106,7 +109,10 @@ def test_opening_configuration_reannounces_assets_to_existing_browser_tabs():
     )
 
     async def run():
-        with patch.object(components, "frontend", frontend, create=True):
+        with (
+            patch.object(components, "frontend", frontend, create=True),
+            patch.object(GrentonOptionsFlow, "config_entry", SimpleNamespace(data={})),
+        ):
             await async_register_scene_editor(hass)
             flow = GrentonOptionsFlow()
             flow.hass = hass

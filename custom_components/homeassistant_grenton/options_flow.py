@@ -28,6 +28,7 @@ from .domain.entities.clu_variables import (
     variable_options,
 )
 from .entity_picker import GrentonEntitySelector
+from .firmware_inventory import firmware_check_index
 from .firmware_schedule import (
     CATALOG_INTERVALS,
     CONF_CATALOG_INTERVAL,
@@ -82,9 +83,13 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
         # Startup can precede frontend setup. Ensure selectors exist when a
         # browser actually opens configuration, including after an update.
         await async_register_scene_editor(self.hass, notify_clients=True)
-        return self.async_show_menu(
-            step_id="init", menu_options=["clu_read_settings", "entity_list", "firmware_checks"]
-        )
+        menu = ["clu_read_settings", "entity_list"]
+        if any(
+            firmware_check_index(clu_device_type(str(clu.get("serialNumber", "")))) is not None
+            for clu in self.config_entry.data.get("interface", {}).get("clus", [])
+        ):
+            menu.append("firmware_checks")
+        return self.async_show_menu(step_id="init", menu_options=menu)
 
     async def async_step_firmware_checks(
         self, user_input: dict[str, Any] | None = None

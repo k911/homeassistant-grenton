@@ -690,9 +690,6 @@
       "clu_telnet_logging": {
         "name": "Debug log capture"
       },
-      "clu_debug_capture": {
-        "name": "Diagnostic file capture"
-      },
       "clu_debug_logging": {
         "name": "Debug mode"
       },

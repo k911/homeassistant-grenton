@@ -25,11 +25,11 @@ from .domain.api.firmware_catalog import (
     fetch_versions,
     version_key,
 )
-from .domain.device_types import attribute_index
 from .domain.state_object import GrentonAttributeValueObject
 from .firmware_inventory import (
     CONF_CLU_INVENTORY,
     CluProfile,
+    firmware_check_index,
     profile_signature,
     read_clu_profile,
     same_version,
@@ -91,7 +91,7 @@ class FirmwareChecks:
         self.states = {
             clu.id: GrentonAttributeValueObject(clu.id, clu.object_name, index)
             for clu in clus
-            if (index := attribute_index(clu.device_type, "FirmwareVersion")) is not None
+            if (index := firmware_check_index(clu.device_type)) is not None
         }
         self.clus = {clu.id: clu for clu in clus if clu.id in self.states}
         self.profiles: dict[str, CluProfile] = {
@@ -255,7 +255,6 @@ class FirmwareChecks:
         now = monotonic()
         if (
             self.coordinator.connection_health[clu_id].connected is not True
-            or self.coordinator.restarts.records[clu_id].capture_status == "pending"
             or now < self._recovery_at.get(clu_id, 0)
         ):
             return False

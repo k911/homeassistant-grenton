@@ -8,6 +8,8 @@ import math
 from config import get_config_path
 from grenton_api import GrentonManager
 from firmware_catalog import check_firmware
+from homeassistant_grenton.domain.api.clu_files import INVENTORY_REFRESH
+from homeassistant_grenton.domain.device_types import CLU_GATE_HTTP, clu_device_type
 
 
 def report_timeout(value: str) -> float:
@@ -36,6 +38,11 @@ def format_report(report: dict, kind: str, output: str) -> str:
     else:
         arrays = (("TF-bus", "tfbusDevices"), ("Z-Wave", "zwaveDevices"))
     rows = [["CLU", *[str(report.get(key, "-")) for _, key in fields]]]
+    gate_http = clu_device_type(str(report.get("sn", ""))) == CLU_GATE_HTTP
+    arrays = [
+        (bus, key) for bus, key in arrays
+        if key in report and (not gate_http or report[key])
+    ]
     for bus, key in arrays:
         rows.extend([bus, *[str(device.get(field, "-")) for _, field in fields]]
                     for device in report[key])
@@ -44,11 +51,14 @@ def format_report(report: dict, kind: str, output: str) -> str:
     lines = ["  ".join(value.ljust(width) for value, width in zip(row, widths)).rstrip()
              for row in [headers, *rows]]
     lines.extend(f"{bus} devices: {len(report[key])}" for bus, key in arrays)
+    if refresh := report.get(INVENTORY_REFRESH):
+        lines.append(f"Inventory freshness unknown (existing CONFIG.JSON). {refresh['error']}")
     if kind == "diagnostics":
         lines.extend(f"{label}: {report[key]}" for label, key in (
             ("CLU address", "ipAddress"), ("Cloud connected", "cloudConn"),
         ) if key in report)
-        lines.append("Fails are reported device counters; their time window is unspecified.")
+        if arrays:
+            lines.append("Fails are reported device counters; their time window is unspecified.")
     if check := report.get("firmware_check"):
         def describe(item):
             status = item["status"].replace("_", " ")
@@ -72,7 +82,7 @@ def diagnostics_command(args: argparse.Namespace) -> None:
     method = manager.diagnostics if args.report_kind == "diagnostics" else manager.firmware
     async def collect():
         report = await method(get_config_path(args.config), args.clu, timeout=args.timeout)
-        if not args.skip_firmware_check:
+        if not args.skip_firmware_check and INVENTORY_REFRESH not in report:
             report = {**report, "firmware_check": await check_firmware(
                 report, args.report_kind, timeout=min(args.timeout, 10)
             )}

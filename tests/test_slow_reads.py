@@ -440,7 +440,10 @@ def test_clu_flow_preserves_options_and_changes_only_selected_clu_timer(tmp_path
     async def run():
         entry = make_entry(
             interface={
-                "clus": [{"id": "clu1", "name": "Main"}, {"id": "clu2", "name": "Gate"}]
+                "clus": [
+                    {"id": "clu1", "name": "Main", "serialNumber": "221000001"},
+                    {"id": "clu2", "name": "Gate", "serialNumber": "521000001"},
+                ]
             }
         )
         original = {
@@ -494,7 +497,10 @@ def test_clu_flow_preserves_options_and_changes_only_selected_clu_timer(tmp_path
             **original,
             "clu_read_settings": {
                 **original["clu_read_settings"],
-                "clu1": {"slow_read_interval": 120, "subscription_id": 1},
+                "clu1": {
+                    "slow_read_interval": 120, "subscription_id": 1,
+                    "registration_interval": 45,
+                },
             },
         }
         assert coord._slow_read_intervals == {"clu1": 120, "clu2": 5}

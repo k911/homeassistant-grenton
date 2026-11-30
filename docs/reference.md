@@ -543,32 +543,10 @@ outage can be missed once uptime exceeds that startup window.
 Each supported CLU has a **Last restart** timestamp sensor, estimated from the
 first uptime sample and updated when a new reset is detected. It represents the
 approximate boot time, not the cause or the exact time HA noticed it. Its
-attributes include detection time, old/new uptime and debug-capture outcome.
+attributes include detection time and old/new uptime.
 An initial old uptime still provides an estimated boot timestamp without a warning.
-
-The separate **Diagnostic file capture** configuration switch defaults to off. Its
-preference persists per CLU; the uptime baseline does not. When enabled at the
-time a restart is detected, the integration tries to download `a:\debug.bin` in
-the background, with **two attempts maximum** and a five-second pause after the
-first failure. Success stops
-the retry. Empty files and transfer errors count as unsuccessful attempts; after
-both fail, one warning explains that no debug file could be captured. A regular
-restart or disabled native debugging may leave no file available.
-
-Diagnostic file capture never reads or changes Telnet log level, opens Telnet, or enables
-the independent **Debug mode** switch. Normal CLU polling continues during
-downloads. Disabling capture, detecting a newer restart on that CLU, or unloading
-the integration cancels the superseded work.
-The existing transfer deadlines and 4 MiB size limit bound each attempt.
-
-Successful nonempty dumps are saved atomically under
-`<HA config>/grenton/debug/<entry>/<controller>/` (directory IDs are hashed),
-keeping the five newest dumps per controller. Failed or empty downloads do not
-evict previous dumps. The sensor's `debug_capture_file` attribute gives the
-config-relative filename. Files are not placed in the public `www` directory.
-Capture status/error metadata remains available on the Last restart sensor even
-when no binary file can be retrieved. A reboot warning is independent of whether
-capture is enabled or succeeds.
+Look in **Settings → System → Logs** for restart warnings and any CLU log lines
+that Home Assistant received while **Debug log capture** was active.
 
 ### Debug log capture in Home Assistant
 
@@ -600,9 +578,8 @@ Log retention follows Home Assistant's logging configuration.
 Turning the switch off or unloading the integration closes the socket and stops
 its keepalive task, releasing the single Telnet slot. Native verbosity remains
 at the last setting, including when a connection attempt fails after DEBUG was
-enabled; use **Debug mode** to turn it off. **Diagnostic file capture**
-remains independent. Partial lines and fragmented UTF-8 are handled across TCP
-reads, with bounded line buffers for malformed or unterminated output.
+enabled. Use **Debug mode** to turn it off. Partial lines and fragmented UTF-8
+are handled across TCP reads, with bounded buffers for unterminated output.
 
 The CLU type is detected from its serial number: `221…` is `CLU_Z_WAVE`,
 and `521…` is `CLU_GATE_HTTP`. The detected type is shown as the device model.
