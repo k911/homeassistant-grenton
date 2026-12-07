@@ -2,7 +2,6 @@
 
 <img src="custom_components/homeassistant_grenton/brand/icon.png" alt="Grenton integration icon" width="80" height="80">
 
-[![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg?style=for-the-badge)](https://github.com/hacs/integration)
 [![GitHub release](https://img.shields.io/github/v/release/k911/homeassistant-grenton?style=for-the-badge)](https://github.com/k911/homeassistant-grenton/releases)
 
 Control Grenton lights, switches, shutters, thermostats and other devices in Home Assistant. Import a mobile interface from Grenton Object Manager, then customize entities through the integration's configuration dialogs. The interface supplies device bindings; Home Assistant communicates with the CLUs for control and state updates.
@@ -11,21 +10,20 @@ Control Grenton lights, switches, shutters, thermostats and other devices in Hom
 
 ## Requirements
 
-- **Home Assistant 2026.11.0 or newer**; tested with **2026.11.1**.
-- **HACS 2.0.5 or newer** for installation through HACS.
+- **Home Assistant 2026.11.0 or newer**. Tested with **2026.11.1**.
 - A Grenton mobile interface available in Object Manager, its PIN, and network access from Home Assistant to Object Manager and the CLUs.
 
 ## Installation
 
-### HACS
+### Home Assistant Marketplace
 
-1. Open **HACS → ⋮ → Custom repositories**.
-2. Add `https://github.com/k911/homeassistant-grenton` with category **Integration**.
-3. Find **Grenton**, download it, and restart Home Assistant.
+1. Go to **Settings → Marketplace** and search for **Grenton**.
+2. If the repository is missing, choose **Add from link** and enter `https://github.com/k911/homeassistant-grenton`. Connect GitHub if prompted. If the Marketplace asks for a type, choose **Integration**.
+3. Open **Grenton**, install it, and restart Home Assistant when prompted.
 
-[![Open this repository in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=k911&repository=homeassistant-grenton&category=integration)
+[![Open Grenton in the Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=k911&repository=homeassistant-grenton&category=integration)
 
-When switching from another Grenton fork, keep only one Grenton repository in HACS and retain the existing entry under **Settings → Devices & services**. This integration uses the `grenton` domain.
+Grenton forks share the `grenton` integration domain. When switching forks, keep only one Grenton repository in the Marketplace and retain your existing entry under **Settings → Devices & services**.
 
 ### Manual installation
 
@@ -33,11 +31,11 @@ When switching from another Grenton fork, keep only one Grenton repository in HA
 2. Copy the contents of `custom_components/homeassistant_grenton/` into `/config/custom_components/grenton/`.
 3. Restart Home Assistant.
 
-HACS and manual installation use the same destination folder. After updating integration files, restart Home Assistant and refresh the browser to load updated configuration controls.
+After an update, restart Home Assistant and refresh the browser to load the updated configuration controls.
 
 ## Setup
 
-1. Open **Settings → Devices & services → Add integration** and search for **Grenton**.
+1. If setup did not open after installation, go to **Settings → Devices & services → Add integration** and search for **Grenton**.
 2. Enter the Object Manager IP address, port (default **9998**), and mobile-interface PIN.
 3. Confirm the import. Supported widgets and CLU controllers appear as Home Assistant devices.
 
@@ -150,7 +148,7 @@ Keep Object Manager and CLU services on a trusted local network; do not expose t
 ## Advanced use and development
 
 - [Device and protocol reference](docs/reference.md): detailed behavior, attribute bindings, schedule encoding and automation examples for `grenton.run_script`, `grenton.run_scene`, and `grenton.set_thermostat_schedule`.
-- [CLI guide](examples/cli/README.md): standalone diagnostics, attribute/variable inspection and file downloads. The CLI is a separate developer tool and is not installed by HACS.
+- [CLI guide](examples/cli/README.md) for running standalone diagnostics, inspecting attributes and variables, and downloading files.
 - [Contributing](CONTRIBUTING.md): development setup and test commands.
 - [Release notes](CHANGELOG.md).
 
