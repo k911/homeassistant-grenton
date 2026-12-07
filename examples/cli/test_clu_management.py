@@ -17,16 +17,22 @@ from grenton_api import GrentonManager
 
 
 class ManagementReportTests(unittest.IsolatedAsyncioTestCase):
-    def fixture(self, kind="diagnostics", *, reply=True, extra_replies=()):
+    def fixture(
+        self, kind="diagnostics", *, reply=True, extra_replies=(),
+        gate_http=False, refresh_reply=True,
+    ):
+        serial = 521000001 if gate_http else 221000001
         clu = SimpleNamespace(
-            ip="192.0.2.10", port=1234, serial_number="221003443",
-            id="CLU828599", name="Main",
+            ip="192.0.2.10", port=1234, serial_number=str(serial),
+            id="CLU1", name="Main",
         )
-        report = {"sn": 221003443, "fwVer": "5.15.24-2635"}
-        if kind == "diagnostics":
-            report.update(tfbusDiagnostic=[{"sn": 261005031, "fails": 428}], zwaveDiagnostic=[])
+        report = {"sn": serial, "fwVer": "1.4.2-2346" if gate_http else "5.15.24-2635"}
+        if gate_http:
+            report.update(hwType=18, hwVer=2, fwType=3, fwApiVer=1400)
+        elif kind == "diagnostics":
+            report.update(tfbusDiagnostic=[{"sn": 261000002, "fails": 428}], zwaveDiagnostic=[])
         else:
-            report.update(tfbusDevices=[{"sn": 261005031, "fwVer": "1.2.7"}], zwaveDevices=[])
+            report.update(tfbusDevices=[{"sn": 261000002, "fwVer": "1.2.7"}], zwaveDevices=[])
         fixture = SimpleNamespace(clu=clu, report=report, sent=[], protocol=None)
         transport = SimpleNamespace(
             close=Mock(), is_closing=Mock(return_value=False),
@@ -44,6 +50,8 @@ class ManagementReportTests(unittest.IsolatedAsyncioTestCase):
                 message_id = payload.rsplit(b":", 1)[1]
                 response = b"resp_diagnostic_refresh:" + message_id + b":SUCCESS"
             elif payload == b"req_refresh_config":
+                if not refresh_reply:
+                    return
                 response = b"resp_refresh_config:192.0.2.10:00000000:\xf8\xff"
             elif payload == b"req_start_ftp":
                 response = b"resp:OK"
@@ -63,7 +71,10 @@ class ManagementReportTests(unittest.IsolatedAsyncioTestCase):
         fixture.cipher = SimpleNamespace(encrypt=lambda value: value, decrypt=lambda value: value)
         return fixture
 
-    async def execute(self, fixture, kind="diagnostics", *, contents=None, error=None, timeout=0.1):
+    async def execute(
+        self, fixture, kind="diagnostics", *, contents=None, error=None,
+        timeout=0.1, allow_cached_firmware=False,
+    ):
         if contents is None:
             contents = json.dumps(fixture.report).encode()
         tftp = AsyncMock(return_value=contents, side_effect=error)
@@ -72,7 +83,10 @@ class ManagementReportTests(unittest.IsolatedAsyncioTestCase):
             patch.object(asyncio.get_running_loop(), "create_datagram_endpoint", side_effect=fixture.endpoint),
             patch("homeassistant_grenton.domain.api.clu_files.read_tftp", tftp),
         ):
-            result = await fetch_report(fixture.clu, object(), kind, timeout=timeout)
+            result = await fetch_report(
+                fixture.clu, object(), kind, timeout=timeout,
+                allow_cached_firmware=allow_cached_firmware,
+            )
         return result, tftp
 
     async def test_diagnostics_uses_target_ip_and_matching_id_before_read(self):
@@ -91,6 +105,63 @@ class ManagementReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fixture.sent, [b"req_refresh_config", b"req_start_ftp"])
         self.assertEqual(tftp.await_args.args[:2], ("192.0.2.10", "a:\\CONFIG.JSON"))
         fixture.transport.close.assert_called_once()
+
+    async def test_gate_http_exports_can_omit_both_bus_arrays(self):
+        for kind in ("firmware", "diagnostics"):
+            fixture = self.fixture(kind, gate_http=True)
+            with self.subTest(kind=kind):
+                result, _ = await self.execute(fixture, kind)
+                self.assertEqual(result, fixture.report)
+                output = format_report(result, kind, "text")
+                self.assertIn(fixture.report["fwVer"], output)
+                self.assertNotIn("TF-bus devices", output)
+                self.assertNotIn("Z-Wave devices", output)
+
+    async def test_gate_http_preserves_empty_bus_arrays_from_config_in_json(self):
+        fixture = self.fixture("firmware", gate_http=True)
+        fixture.report.update(tfbusDevices=[], zwaveDevices=[])
+        result, _ = await self.execute(fixture, "firmware")
+        self.assertEqual(result, fixture.report)
+        output = format_report(result, "firmware", "text")
+        self.assertNotIn("TF-bus devices", output)
+        self.assertNotIn("Z-Wave devices", output)
+
+    async def test_gate_http_firmware_timeout_reads_existing_file_and_marks_freshness(self):
+        fixture = self.fixture("firmware", gate_http=True, refresh_reply=False)
+        result, tftp = await self.execute(
+            fixture, "firmware", timeout=0.01, allow_cached_firmware=True,
+        )
+        self.assertEqual(fixture.sent, [b"req_refresh_config", b"req_start_ftp"])
+        tftp.assert_awaited_once()
+        self.assertEqual(tftp.await_args.args[:2], ("192.0.2.10", "a:\\CONFIG.JSON"))
+        self.assertEqual(result["inventory_refresh"], {
+            "status": "unconfirmed",
+            "source": "existing_config_json",
+            "error": "CLU req_refresh_config timed out after 0.01s",
+        })
+        self.assertNotIn("tfbusDevices", result)
+        self.assertIn("Inventory freshness unknown", format_report(result, "firmware", "text"))
+        fixture.transport.close.assert_called_once()
+
+    async def test_firmware_fallback_requires_opt_in_and_matching_family(self):
+        for gate_http, allow_cached_firmware in ((True, False), (False, True)):
+            fixture = self.fixture("firmware", gate_http=gate_http, refresh_reply=False)
+            with self.subTest(gate_http=gate_http), self.assertRaises(TimeoutError):
+                await self.execute(
+                    fixture, "firmware", timeout=0.01, allow_cached_firmware=allow_cached_firmware,
+                )
+            self.assertEqual(fixture.sent, [b"req_refresh_config"])
+            fixture.transport.close.assert_called_once()
+
+    async def test_gate_http_rejects_malformed_bus_array_or_mismatched_fallback_serial(self):
+        for override in ({"tfbusDevices": None}, {"sn": 521000002}):
+            fixture = self.fixture("firmware", gate_http=True, refresh_reply=False)
+            contents = json.dumps({**fixture.report, **override}).encode()
+            with self.subTest(override=override), self.assertRaises(ValueError):
+                await self.execute(
+                    fixture, "firmware", contents=contents, timeout=0.01,
+                    allow_cached_firmware=True,
+                )
 
     async def test_wrong_peer_and_unmatched_response_do_not_satisfy_refresh(self):
         fixture = self.fixture(extra_replies=(
@@ -164,8 +235,8 @@ class ManagementReportTests(unittest.IsolatedAsyncioTestCase):
     async def test_malformed_or_incomplete_exports_are_rejected_after_cleanup(self):
         invalid = [
             b"not-json", b"[]", b"null",
-            b'{"sn":221003443,"fwVer":"1","tfbusDiagnostic":[],"zwaveDiagnostic":null}',
-            b'{"sn":221003443,"tfbusDiagnostic":[],"zwaveDiagnostic":[]}',
+            b'{"sn":221000001,"fwVer":"1","tfbusDiagnostic":[],"zwaveDiagnostic":null}',
+            b'{"sn":221000001,"tfbusDiagnostic":[],"zwaveDiagnostic":[]}',
             b'{"sn":123,"fwVer":"1","tfbusDiagnostic":[],"zwaveDiagnostic":[]}',
         ]
         for contents in invalid:
@@ -178,12 +249,12 @@ class ManagementReportTests(unittest.IsolatedAsyncioTestCase):
 class ReportFormattingTests(unittest.TestCase):
     def report(self, kind="diagnostics"):
         report = {
-            "sn": 221003443, "fwVer": "5.15.24-2635", "status": "LOGGING",
+            "sn": 221000001, "fwVer": "5.15.24-2635", "status": "LOGGING",
             "voltage": 24.2, "cloudConn": False,
             "vendorExtra": {"value": "żółć"},
         }
         device = {
-            "sn": 261005031, "fwVer": "1.2.7", "status": "OK",
+            "sn": 261000002, "fwVer": "1.2.7", "status": "OK",
             "voltage": 0, "fails": 428, "banned": False,
         }
         if kind == "diagnostics":
@@ -200,8 +271,8 @@ class ReportFormattingTests(unittest.TestCase):
 
     def test_diagnostic_table_includes_clu_device_failures_and_zero_voltage(self):
         output = format_report(self.report(), "diagnostics", "text")
-        self.assertIn("221003443", output)
-        self.assertIn("261005031", output)
+        self.assertIn("221000001", output)
+        self.assertIn("261000002", output)
         self.assertIn("5.15.24-2635", output)
         self.assertIn("1.2.7", output)
         self.assertIn("428", output)
@@ -210,7 +281,7 @@ class ReportFormattingTests(unittest.TestCase):
         self.assertIn("Z-Wave devices: 0", output)
         self.assertIn("Cloud connected: False", output)
         self.assertIn("time window is unspecified", output)
-        device_line = next(line for line in output.splitlines() if "261005031" in line)
+        device_line = next(line for line in output.splitlines() if "261000002" in line)
         self.assertIn("0", device_line.split())
 
     def test_firmware_table_is_inventory_without_failure_counter_claims(self):
@@ -226,6 +297,7 @@ class ReportFormattingTests(unittest.TestCase):
             args = create_parser().parse_args([
                 kind, "--clu", "Main", "--config", "/tmp/example.yaml",
                 "--output", "json", "--timeout", "12.5",
+                "--skip-firmware-check",
             ])
             manager = SimpleNamespace(diagnostics=AsyncMock(return_value=report), firmware=AsyncMock(return_value=report))
             output = io.StringIO()
@@ -238,6 +310,25 @@ class ReportFormattingTests(unittest.TestCase):
             getattr(manager, kind).assert_awaited_once_with(Path("/tmp/example.yaml"), "Main", timeout=12.5)
             other = "firmware" if kind == "diagnostics" else "diagnostics"
             getattr(manager, other).assert_not_awaited()
+
+    def test_existing_inventory_is_not_compared_against_stable_catalog(self):
+        report = {
+            "sn": 521000001, "fwVer": "1.4.2-2346",
+            "inventory_refresh": {
+                "status": "unconfirmed", "source": "existing_config_json", "error": "timeout",
+            },
+        }
+        args = create_parser().parse_args(["firmware", "--output", "json"])
+        output = io.StringIO()
+        with (
+            patch("commands.diagnostics.GrentonManager") as manager,
+            patch("commands.diagnostics.check_firmware", AsyncMock()) as compare,
+            contextlib.redirect_stdout(output),
+        ):
+            manager.return_value.firmware = AsyncMock(return_value=report)
+            args.handler(args)
+        compare.assert_not_awaited()
+        self.assertEqual(json.loads(output.getvalue()), report)
 
     def test_invalid_deadlines_are_rejected_before_network_access(self):
         for kind in ("diagnostics", "firmware"):

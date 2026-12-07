@@ -21,14 +21,14 @@ class WatchAttributeCommandTests(unittest.TestCase):
     def test_zero_and_one_attribute_arguments_reach_the_watcher_once(self):
         args = commands.create_parser().parse_args([
             "watch-attribute", "--clu", "CLU_Z_WAVE_1", "--config", "unused.yaml",
-            "--attribute", "CLU828599.0", "--attribute", "CLU828599.1",
-            "--attribute", "CLU828599.0", "--output", "json",
+            "--attribute", "CLU1.0", "--attribute", "CLU1.1",
+            "--attribute", "CLU1.0", "--output", "json",
         ])
         manager = SimpleNamespace(watch_attributes=AsyncMock())
         with patch("commands.watch_attribute.GrentonManager", return_value=manager):
             args.handler(args)
         manager.watch_attributes.assert_awaited_once_with(
-            Path("unused.yaml"), "CLU_Z_WAVE_1", [("CLU828599", "0"), ("CLU828599", "1")],
+            Path("unused.yaml"), "CLU_Z_WAVE_1", [("CLU1", "0"), ("CLU1", "1")],
             "json", 45,
         )
 
@@ -63,16 +63,16 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
             self.assertRaises(asyncio.CancelledError),
         ):
             await GrentonManager().watch_attributes(
-                Path("unused"), "Main", [("CLU828599", "0"), ("CLU828599", "1")], "json"
+                Path("unused"), "Main", [("CLU1", "0"), ("CLU1", "1")], "json"
             )
         keys = api.register_component_states.await_args.args[0]
         self.assertEqual(
             GrentonCluApiClientRegisterRequest(keys, 0, "1234abcd").payload,
-            "SYSTEM:clientRegister(0,0,1,{{CLU828599,0},{CLU828599,1}})",
+            "SYSTEM:clientRegister(0,0,1,{{CLU1,0},{CLU1,1}})",
         )
         records = [json.loads(line) for line in output.getvalue().splitlines()]
         self.assertEqual([(r["attribute"], r["value"]) for r in records], [
-            ("CLU828599.0", 0), ("CLU828599.1", internal_log),
+            ("CLU1.0", 0), ("CLU1.1", internal_log),
         ])
         api.disconnect.assert_awaited_once()
 

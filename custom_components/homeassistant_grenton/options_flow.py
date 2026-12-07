@@ -9,12 +9,18 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 
 from .clu_settings import (
+    CONF_REGISTRATION_INTERVAL,
     CONF_SUBSCRIPTION_ID,
+    MAX_REGISTRATION_INTERVAL,
     MAX_SUBSCRIPTION_ID,
     MIN_SUBSCRIPTION_ID,
+    MIN_REGISTRATION_INTERVAL,
+    registration_interval,
     subscription_id,
     validate_subscription_id,
+    validate_registration_interval,
 )
+from .domain.device_types import CLU_Z_WAVE, clu_device_type
 from .domain.entities.clu_variables import (
     CluVariableConfigurationSchema,
     normalize_variable,
@@ -22,6 +28,18 @@ from .domain.entities.clu_variables import (
     variable_options,
 )
 from .entity_picker import GrentonEntitySelector
+from .firmware_inventory import firmware_check_index
+from .firmware_schedule import (
+    CATALOG_INTERVALS,
+    CONF_CATALOG_INTERVAL,
+    CONF_FIRMWARE_SCHEDULE,
+    CONF_INVENTORY_DAY,
+    CONF_INVENTORY_INTERVAL,
+    CONF_INVENTORY_TIME,
+    INVENTORY_INTERVALS,
+    WEEKDAYS,
+    FirmwareSchedule,
+)
 from .frontend import async_register_scene_editor
 from .roller_shutter_options import RollerShutterOptionsMixin
 from .read_policy import (
@@ -65,9 +83,64 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
         # Startup can precede frontend setup. Ensure selectors exist when a
         # browser actually opens configuration, including after an update.
         await async_register_scene_editor(self.hass, notify_clients=True)
-        return self.async_show_menu(
-            step_id="init", menu_options=["clu_read_settings", "entity_list"]
+        menu = ["clu_read_settings", "entity_list"]
+        if any(
+            firmware_check_index(clu_device_type(str(clu.get("serialNumber", "")))) is not None
+            for clu in self.config_entry.data.get("interface", {}).get("clus", [])
+        ):
+            menu.append("firmware_checks")
+        return self.async_show_menu(step_id="init", menu_options=menu)
+
+    async def async_step_firmware_checks(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        saved = self.config_entry.options.get(CONF_FIRMWARE_SCHEDULE, {})
+        if user_input is not None:
+            self._firmware_schedule = {**saved, **user_input}
+            if user_input[CONF_INVENTORY_INTERVAL] == "off":
+                return self._save_firmware_schedule()
+            return await self.async_step_firmware_check_time()
+        schema = vol.Schema({
+            vol.Required(CONF_CATALOG_INTERVAL, default=saved.get(CONF_CATALOG_INTERVAL, "daily")):
+                selector.SelectSelector(selector.SelectSelectorConfig(
+                    options=list(CATALOG_INTERVALS), translation_key="firmware_catalog_interval",
+                )),
+            vol.Required(CONF_INVENTORY_INTERVAL, default=saved.get(CONF_INVENTORY_INTERVAL, "weekly")):
+                selector.SelectSelector(selector.SelectSelectorConfig(
+                    options=list(INVENTORY_INTERVALS), translation_key="firmware_inventory_interval",
+                )),
+        })
+        return self.async_show_form(step_id="firmware_checks", data_schema=schema)
+
+    async def async_step_firmware_check_time(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        if user_input is not None:
+            self._firmware_schedule.update(user_input)
+            return self._save_firmware_schedule()
+        saved = self._firmware_schedule
+        fields = {
+            vol.Required(CONF_INVENTORY_TIME, default=saved.get(CONF_INVENTORY_TIME, "04:00:00")):
+                selector.TimeSelector(),
+        }
+        if saved[CONF_INVENTORY_INTERVAL] == "weekly":
+            fields = {
+                vol.Required(CONF_INVENTORY_DAY, default=saved.get(CONF_INVENTORY_DAY, "sunday")):
+                    selector.SelectSelector(selector.SelectSelectorConfig(
+                        options=list(WEEKDAYS), translation_key="firmware_inventory_day",
+                    )),
+                **fields,
+            }
+        return self.async_show_form(
+            step_id="firmware_check_time", data_schema=vol.Schema(fields), last_step=True
         )
+
+    def _save_firmware_schedule(self) -> ConfigFlowResult:
+        options = {**self.config_entry.options, CONF_FIRMWARE_SCHEDULE: self._firmware_schedule}
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        if runtime is not None and runtime.firmware_checks is not None:
+            runtime.firmware_checks.set_schedule(FirmwareSchedule.from_options(options))
+        return self.async_create_entry(title="", data=options)
 
     def _configured_clus(self) -> dict[str, str]:
         """Allow CLU configuration even while the integration is unloaded."""
@@ -119,6 +192,12 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
         interval = slow_read_interval(self.config_entry.options, self._clu_id)
         saved_subscription_id = subscription_id(self.config_entry.options, self._clu_id)
         selected_subscription_id = saved_subscription_id
+        zwave = any(
+            clu["id"] == self._clu_id
+            and clu_device_type(str(clu.get("serialNumber", ""))) == CLU_Z_WAVE
+            for clu in self.config_entry.data.get("interface", {}).get("clus", [])
+        )
+        renewal = registration_interval(self.config_entry.options, self._clu_id)
         if user_input is not None:
             try:
                 interval = validate_slow_read_interval(
@@ -132,6 +211,13 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
                 )
             except vol.Invalid:
                 errors[CONF_SUBSCRIPTION_ID] = "invalid_configuration"
+            if zwave:
+                try:
+                    renewal = validate_registration_interval(
+                        user_input.get(CONF_REGISTRATION_INTERVAL, renewal)
+                    )
+                except vol.Invalid:
+                    errors[CONF_REGISTRATION_INTERVAL] = "invalid_configuration"
             if not errors:
                 options = dict(self.config_entry.options)
                 settings = dict(options.get(CONF_CLU_READ_SETTINGS, {}))
@@ -141,12 +227,18 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
                     CONF_SUBSCRIPTION_ID: selected_subscription_id,
                 }
                 options[CONF_CLU_READ_SETTINGS] = settings
+                if zwave:
+                    settings[self._clu_id][CONF_REGISTRATION_INTERVAL] = renewal
                 runtime = getattr(self.config_entry, "runtime_data", None)
                 try:
                     if runtime is not None:
                         await runtime.coordinator.async_set_subscription_id(
                             self._clu_id, selected_subscription_id
                         )
+                        if zwave:
+                            await runtime.coordinator.async_set_registration_interval(
+                                self._clu_id, renewal
+                            )
                         if interval != slow_read_interval(
                             self.config_entry.options, self._clu_id
                         ):
@@ -188,6 +280,19 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
                             mode=selector.NumberSelectorMode.BOX,
                         )
                     ),
+                    **({
+                        vol.Required(
+                            CONF_REGISTRATION_INTERVAL, default=renewal
+                        ): selector.NumberSelector(
+                            selector.NumberSelectorConfig(
+                                min=MIN_REGISTRATION_INTERVAL,
+                                max=MAX_REGISTRATION_INTERVAL,
+                                step=1,
+                                mode=selector.NumberSelectorMode.BOX,
+                                unit_of_measurement="s",
+                            )
+                        ),
+                    } if zwave else {}),
                 }
             ),
         )

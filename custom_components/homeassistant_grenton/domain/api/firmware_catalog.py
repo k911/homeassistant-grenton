@@ -1,0 +1,75 @@
+"""Read Grenton's stable firmware metadata without downloading images."""
+
+import re
+
+import aiohttp
+
+FIRMWARE_INDEX_URL = "https://objectmanager.grenton.com/firmware/v5/firmware.list"
+MAX_INDEX_BYTES = 65536
+_RELEASE = r"(\d+)\.(\d+)\.(\d+)"
+_VERSION = rf"{_RELEASE}-(\d{{4,6}})([A-Z]?)"
+_FILE = re.compile(rf"([A-Z0-9_]+)-(\d+)-(\d+)-(\d+)-({_VERSION})\.fw")
+
+type HardwareSignature = tuple[int, int, int]
+type VersionKey = tuple[int, int, int, int, str]
+type FirmwareCatalog = dict[HardwareSignature, dict[VersionKey, tuple[str, str]]]
+
+
+def version_key(value: str) -> VersionKey:
+    """Compare numeric components and preserve the build's letter revision."""
+    match = re.fullmatch(_VERSION, value)
+    if match is None:
+        raise ValueError("Unrecognized installed firmware version")
+    return (*map(int, match.groups()[:4]), match[5])
+
+
+def parse_versions(text: str) -> FirmwareCatalog:
+    """Keep the recognized versions for each hardware and firmware type."""
+    versions: FirmwareCatalog = {}
+    for line in text.splitlines():
+        if match := _FILE.fullmatch(line.strip()):
+            signature = tuple(map(int, match.group(2, 3, 4)))
+            version = match[5]
+            versions.setdefault(signature, {}).setdefault(
+                version_key(version), (version, match[0])
+            )
+    if not versions:
+        raise ValueError("Firmware index contains no recognized firmware files")
+    return versions
+
+
+async def fetch_versions(
+    session: aiohttp.ClientSession, timeout: float
+) -> FirmwareCatalog:
+    """Fetch a bounded index using the caller's HTTP session."""
+    async with session.get(
+        FIRMWARE_INDEX_URL,
+        allow_redirects=False,
+        timeout=aiohttp.ClientTimeout(total=timeout),
+    ) as response:
+        if response.status != 200:
+            raise ValueError(f"Firmware index returned HTTP {response.status}")
+        data = bytearray()
+        async for chunk in response.content.iter_chunked(4096):
+            data.extend(chunk)
+            if len(data) > MAX_INDEX_BYTES:
+                raise ValueError("Firmware index exceeds the 64 KiB metadata limit")
+    return parse_versions(data.decode("utf-8"))
+
+
+def compatible_release(
+    catalog: FirmwareCatalog,
+    signature: HardwareSignature,
+    installed: str,
+) -> str | None:
+    """Compare only installed builds listed for this exact hardware signature."""
+    versions = catalog.get(signature)
+    if not versions:
+        return None
+    try:
+        key = version_key(installed)
+    except ValueError:
+        return None
+    if key not in versions:
+        return None
+    return versions[max(versions)][0]

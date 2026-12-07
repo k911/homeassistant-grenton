@@ -7,7 +7,12 @@ from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 
-from .domain.entities.roller_shutter_configuration import OppositeTimingAdjustment, milliseconds, number_selector
+from .domain.entities.roller_shutter_configuration import (
+    SETTING_LIMITS,
+    OppositeTimingAdjustment,
+    milliseconds,
+    number_selector,
+)
 from .shutter_measurement import ShutterMeasurementSelector
 from .shutter_timings import ShutterTimingsSelector
 
@@ -87,7 +92,8 @@ class RollerShutterOptionsMixin:
                         if enabled:
                             try:
                                 timeout = milliseconds(user_input.get('lamel_move_timeout',
-                                    entity.setting_values.get('lamel_move_timeout', 0)))
+                                    entity.setting_values.get('lamel_move_timeout', 0)),
+                                    SETTING_LIMITS['lamel_move_timeout'])
                             except vol.Invalid as error:
                                 raise vol.Invalid(str(error), path=['lamel_move_timeout']) from error
                             if timeout <= 0:
@@ -123,7 +129,8 @@ class RollerShutterOptionsMixin:
         if 'lamel_move_timeout' in entity.setting_actions:
             fields[data_entry_flow.Required('lamel_move_timeout',
                 default=(user_input or {}).get('lamel_move_timeout', entity.setting_values.get('lamel_move_timeout', 0)),
-                visible={'field': 'tilt_enabled', 'value': True})] = number_selector()
+                visible={'field': 'tilt_enabled', 'value': True})] = number_selector(
+                    SETTING_LIMITS['lamel_move_timeout'])
         return self.async_show_form(step_id='shutter_calibration', data_schema=vol.Schema(fields), errors=errors)
 
     async def async_step_shutter_position(self, user_input=None):

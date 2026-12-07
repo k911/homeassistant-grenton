@@ -41,8 +41,9 @@ independently for each VALUE_DOUBLE channel.
 
 Thermostat current temperature, target temperature, minimum and maximum are
 also polled. Schedule data uses the source CLU's polling interval while the
-thermostat is on in Auto. Disable **Automatically sync schedule** in that
-thermostat's configuration to use explicit editor/save reads only. Power, manual/schedule
+thermostat is on in Auto. Disable **Periodically refresh schedule** in that
+thermostat's configuration to use explicit editor/save reads only, including
+while it remains in Schedule (Auto) mode. Power, manual/schedule
 mode, direction and output activity retain realtime subscriptions on capable CLUs.
 Changing the target or operating mode reads the target back immediately; schedule and limit changes
 retain their targeted readback checks.
@@ -78,17 +79,58 @@ reduction depends on the number of values and their previous update frequency.
 Each CLU has one control UDP socket for actions, health pings, `fetchValues` and
 direct attribute reads. Realtime-capable CLUs also have one report listener shared by all groups.
 Registrations specify that listener's local address and port; reports are routed
-by subscription ID. Groups contain up to 30 ordinary keys. Large values stay
+by subscription ID. Groups contain up to 30 ordinary keys and fit a 1200-byte
+encrypted request budget, including UTF-8 encoding and AES padding. Large values stay
 isolated, and duplicate bindings share one source.
 
 One health ping runs every **10 seconds** per CLU. Groups renew every
-**45 seconds**, using fresh request message IDs. Timers follow monotonic
+**45 seconds** by default, using fresh request message IDs. For CLU Z-Wave,
+**Configure → CLU → Connection and polling → Subscription renewal interval**
+accepts whole seconds from **1 to 60**, independently for each controller.
+This controls re-registration frequency, not the UDP response timeout or the
+firmware lease. Saving a changed interval wakes that CLU's timer for an immediate
+renewal without cancelling an in-flight request or replacing sockets. Realtime
+state expires after twice the configured interval without a successful update.
+Timers follow monotonic
 deadlines, skip missed ticks and avoid catch-up bursts. Slow reads yield between
 batches so renewals can proceed. Controllers run independently, and outgoing
 datagrams retain at least 20 ms spacing per CLU.
 Large reads wait for in-flight requests to finish, then run exclusively on that
 CLU until their reply or timeout. Pings, renewals and actions wait during the
 large read; unsolicited state reports can still arrive.
+
+The corrected native-code investigation of CLU_ZWAVE_2 5.15.24 and 5.16.03
+supports a nominal **60-second subscription lease** in both images. Keeping
+**45-second renewal** leaves about 15 seconds
+for queueing and recovery. A 55-second interval reduces registrations by about
+18% but leaves only five seconds, equal to the current request timeout; it is
+not the preferred default merely because another app uses it. Registration
+replaces the matching report-IP/port/subscription-ID group, so renewal reuses
+the same tuple rather than adding another group. Although 60 seconds is
+configurable, it leaves no expiry margin and can cause gaps in reports.
+
+Thirty keys is a batching policy, not a firmware size limit. Plan both request
+and reply bytes: a long response can follow a tiny `get` request. As an operating
+target, keep routine encrypted UDP payloads within 1200 bytes; this is not a
+guaranteed CLU allocation bound or a guarantee for an unknown network path. On
+a known 1500-byte IPv4 path without IP options, 1472 encrypted UDP bytes fit
+without fragmentation. A 1350-byte ASCII schedule in an ordinary direct reply
+is about 1392 encrypted bytes with the observed envelope, so one schedule fits
+that LAN; several in one reply do not. The client splits state batches by key
+count and the padded UTF-8 request size, using a worst-case registration envelope.
+It rejects a single key that cannot fit this request budget. This does not bound
+response sizes: returned strings can grow, so configured large values remain
+isolated. Arbitrary action payloads are not split or truncated.
+
+For lower controller work, keep large strings and slow configuration in cached,
+isolated reads, and separate them from rapidly changing subscription values.
+The inspected firmware renders/compares subscribed groups during maintenance,
+then sends the whole group if its serialized value changed. A direct `get`
+avoids subscription retention and maintenance but still incurs encrypted Lua
+request/reply work. Choose polling frequency from the freshness requirement;
+neither 30-key batches nor 20 ms pacing guarantees restart prevention. A native
+maintenance path trims the shared subscription list above 100 entries, which
+is not a safe allowance of 100 UDP groups per integration.
 
 Group replacement, integration reload/unload, failed startup and Home Assistant
 shutdown send bounded `clientDestroy` requests for owned subscriptions, then
@@ -110,7 +152,8 @@ rather than a firmware-reported remote session count.
 
 A CLU is disconnected after **30 seconds** without a valid reply or report.
 Realtime entities using that CLU become unavailable and recover when communication
-returns. Independently, a realtime source expires after **90 seconds** without a
+returns. Independently, a realtime source expires after **two renewal intervals**
+(90 seconds by default) without a
 successful registration snapshot or pushed value, even if keepalives still work.
 Only entities using affected sources are marked unavailable; multi-source widgets
 check every realtime source. Existing polling freshness rules remain unchanged.
@@ -185,12 +228,12 @@ manual operation (Grenton mode 0), **Auto** enables the weekly schedule (mode 2)
 **Off** disables the thermostat. The separate turn-on action preserves the current
 Grenton mode. Schedule runs on the CLU, including while Home Assistant is offline.
 
-Cooling defaults to disabled unless the interface supplies both `controlDirection`
-and `setControlDirectionAction` (also accepted as `setControlDirection`). To override
-this, open **Grenton → Configure**, select the thermostat and toggle **Enable cooling**.
-The choice persists across reloads and interface refreshes. Missing direction
-bindings use thermostat attribute **7** on the imported thermostat object.
-**Heat** selects direction 0; **Cool** selects direction 1. **Auto** preserves that
+Cooling requires the interface to supply both `controlDirection` and
+`setControlDirectionAction` (also accepted as `setControlDirection`). When these
+bindings are available, open **Grenton → Configure**, select the thermostat and
+toggle **Enable cooling**. The choice persists across reloads and interface refreshes.
+With an explicit direction action, **Heat** selects direction 0 and **Cool** selects
+direction 1. **Auto** preserves that
 direction. The popup's **Control direction** field changes heating/cooling
 independently of manual/schedule mode, so an Auto thermostat can switch to cooling
 and remain Auto. By default it keeps the current direction. While following a
@@ -278,7 +321,7 @@ Schedule editing reads the configured minimum and maximum from thermostat
 attributes **10** and **11** and accepts **0.5°C** increments within those limits.
 The captured encoding supports nonnegative temperatures. The current schedule
 and limits must have been received from the CLU before an update can be sent.
-Schedule data has **no realtime subscription**. **Automatically sync schedule**
+Schedule data has **no realtime subscription**. **Periodically refresh schedule**
 is enabled by default, including for existing thermostats. It reads the schedule
 at startup and on the source CLU's polling interval only while power is on and
 mode is Auto (2). Manual mode, Off, unknown modes, or disabling the option pause
@@ -393,7 +436,7 @@ values which changed, with readback confirmation:
 
 | Setting | Native attribute | Range |
 | --- | --- | --- |
-| Slat movement time (shown when tilt is enabled) | 10 | Positive whole milliseconds, up to 600000 |
+| Slat movement time (shown when tilt is enabled) | 10 | Positive whole milliseconds, up to 60000 |
 | Reverse position | 13 | Boolean, written as numeric 0/1 |
 | Motor startup compensation | 16 | 0–1000 ms |
 | Full opening time | 14 | 0–600000 ms |
@@ -450,7 +493,8 @@ After saving a slat calibration, optional controls let you test native
 angles from 0° (open) to 90° (closed), then adjust the travel and slat timeouts and
 test again. These controls appear only with slat support enabled. Testing waits
 for any ongoing calibration to finish; Finish closes the wizard immediately.
-Cancel discards the result; it never sends a motor Stop command. Background
+Cancel discards the result. Home Assistant reports an error if you request Cover
+Stop during calibration, when the module controls the motor. Background
 observation waits for state 0 and a stable end position. Temporary timing is
 restored after completion unless a new result has already been saved. No new
 calibration can start while the preceding movement is still active.
@@ -468,11 +512,12 @@ select the controller on which to run a script. Refresh the interface through
 **Reconfigure** when CLUs are added or removed.
 
 For `N` realtime groups, nominal traffic is **6 health pings** and
-`60 × N / 45` registrations per minute,
+`60 × N / R` registrations per minute for renewal interval `R` (default 45 seconds),
 before user actions, readbacks, retries and CLU responses/change reports.
 Slow reads reuse the control socket and add approximately
 `(ceil(S / 30) + L) × 60 / T` requests per minute for `S` ordinary polled
 values and `L` periodically polled large values at an interval of `T` seconds.
+Long encoded keys can split ordinary batches further to fit the request byte budget.
 Here `L` includes thermostat schedules only while their automatic synchronization
 is enabled and they are on in Auto mode.
 See **Temperature Reads and Polling** above for configuration.
@@ -498,32 +543,10 @@ outage can be missed once uptime exceeds that startup window.
 Each supported CLU has a **Last restart** timestamp sensor, estimated from the
 first uptime sample and updated when a new reset is detected. It represents the
 approximate boot time, not the cause or the exact time HA noticed it. Its
-attributes include detection time, old/new uptime and debug-capture outcome.
+attributes include detection time and old/new uptime.
 An initial old uptime still provides an estimated boot timestamp without a warning.
-
-The separate **Diagnostic file capture** configuration switch defaults to off. Its
-preference persists per CLU; the uptime baseline does not. When enabled at the
-time a restart is detected, the integration tries to download `a:\debug.bin` in
-the background, with **two attempts maximum** and a five-second pause after the
-first failure. Success stops
-the retry. Empty files and transfer errors count as unsuccessful attempts; after
-both fail, one warning explains that no debug file could be captured. A regular
-restart or disabled native debugging may leave no file available.
-
-Diagnostic file capture never reads or changes Telnet log level, opens Telnet, or enables
-the independent **Debug mode** switch. Normal CLU polling continues during
-downloads. Disabling capture, detecting a newer restart on that CLU, or unloading
-the integration cancels the superseded work.
-The existing transfer deadlines and 4 MiB size limit bound each attempt.
-
-Successful nonempty dumps are saved atomically under
-`<HA config>/grenton/debug/<entry>/<controller>/` (directory IDs are hashed),
-keeping the five newest dumps per controller. Failed or empty downloads do not
-evict previous dumps. The sensor's `debug_capture_file` attribute gives the
-config-relative filename. Files are not placed in the public `www` directory.
-Capture status/error metadata remains available on the Last restart sensor even
-when no binary file can be retrieved. A reboot warning is independent of whether
-capture is enabled or succeeds.
+Look in **Settings → System → Logs** for restart warnings and any CLU log lines
+that Home Assistant received while **Debug log capture** was active.
 
 ### Debug log capture in Home Assistant
 
@@ -555,9 +578,8 @@ Log retention follows Home Assistant's logging configuration.
 Turning the switch off or unloading the integration closes the socket and stops
 its keepalive task, releasing the single Telnet slot. Native verbosity remains
 at the last setting, including when a connection attempt fails after DEBUG was
-enabled; use **Debug mode** to turn it off. **Diagnostic file capture**
-remains independent. Partial lines and fragmented UTF-8 are handled across TCP
-reads, with bounded line buffers for malformed or unterminated output.
+enabled. Use **Debug mode** to turn it off. Partial lines and fragmented UTF-8
+are handled across TCP reads, with bounded buffers for unterminated output.
 
 The CLU type is detected from its serial number: `221…` is `CLU_Z_WAVE`,
 and `521…` is `CLU_GATE_HTTP`. The detected type is shown as the device model.
@@ -604,7 +626,7 @@ For example, from `examples/cli`:
 
 ```bash
 python3 main.py watch-attribute --clu CLU_Z_WAVE_1 \
-  --attribute CLU828599.0 --attribute CLU828599.1 --output json
+  --attribute CLU1.0 --attribute CLU1.1 --output json
 ```
 
 This watches uptime and internal-log changes through subscriptions; it is

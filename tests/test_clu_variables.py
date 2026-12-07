@@ -506,6 +506,7 @@ def test_native_entities_share_clu_device_and_switch_writes_only_own_variable(tm
                 return_value=[False, 21.5, 42, "Working"]
             ),
             state_read_batches=coord._apis["clu1"].state_read_batches,
+            text_value_keys=coord._apis["clu1"].text_value_keys,
             subscription_count=0,
         )
         coord._apis["clu1"] = api
@@ -530,7 +531,7 @@ def test_native_entities_share_clu_device_and_switch_writes_only_own_variable(tm
 
         api.execute_action.return_value = False
         api.register_component_states.reset_mock()
-        with pytest.raises(HomeAssistantError, match="rejected"):
+        with pytest.raises(HomeAssistantError, match="did not confirm"):
             await switches[0].async_turn_off()
         api.register_component_states.assert_not_awaited()
 

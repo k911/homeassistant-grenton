@@ -15,6 +15,10 @@ from .domain.state_object import (
 GrentonValue = Union[str, bool, int, float, None]
 
 
+class PreservedTextValue(str):
+    """Keep lexical text when a binding also has a scalar consumer."""
+
+
 class MissingState(Enum):
     """A failed read, distinct from an actual CLU nil value."""
 

@@ -37,7 +37,7 @@ def make_sensor(**overrides):
     values = {"6": 1, "7": 0, "8": 2, "9": WEEK, "11": 30, **overrides}
     coord = coordinator()
     coord.get_value_for_component.side_effect = lambda state: values.get(state.index)
-    device = DeviceMapper.to_domain(widget(), coord)
+    device = DeviceMapper.to_domain(widget(with_direction=True), coord)
     climate, schedule = device.entities[:2]
     schedule._now = Mock(return_value=datetime(2026, 10, 19, 14, 30, tzinfo=WARSAW))
     return device, climate, schedule, coord, values

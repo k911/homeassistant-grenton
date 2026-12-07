@@ -197,8 +197,7 @@ class GrentonEntityRollerShutterV3(BaseGrentonEntity, CoverEntity, ConfigurableE
 
     async def async_stop_cover(self, **kwargs: Any) -> None:
         if self._calibration is not None and self._calibration.running:
-            await self._calibration.abort()
-            return
+            raise ServiceValidationError("Home Assistant cannot stop the shutter during calibration")
         if self.stop is not None:
             await self._execute(self.stop)
 
@@ -377,7 +376,7 @@ class GrentonEntityRollerShutterV3(BaseGrentonEntity, CoverEntity, ConfigurableE
         if enabled and 'lamel_move_timeout' in self.setting_actions:
             timeout = settings.get('lamel_move_timeout', self.setting_values.get('lamel_move_timeout', 0))
             try:
-                if milliseconds(timeout) <= 0:
+                if milliseconds(timeout, SETTING_LIMITS['lamel_move_timeout']) <= 0:
                     raise vol.Invalid('Enter a positive slat movement time')
             except vol.Invalid as error:
                 raise ServiceValidationError(str(error)) from error

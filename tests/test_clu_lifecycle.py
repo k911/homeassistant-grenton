@@ -274,11 +274,13 @@ def test_closing_protocol_fails_pending_requests_without_waiting_for_timeout(tmp
 def test_unload_failure_keeps_the_existing_connection_alive(tmp_path, unloaded):
     async def run():
         hass, entry, coord, _ = await fixture(tmp_path)
-        entry.runtime_data = SimpleNamespace(coordinator=coord)
+        firmware_checks = SimpleNamespace(async_shutdown=AsyncMock())
+        entry.runtime_data = SimpleNamespace(coordinator=coord, firmware_checks=firmware_checks)
         hass.config_entries.async_unload_platforms = AsyncMock(return_value=unloaded)
         coord.async_shutdown = AsyncMock()
         assert await async_unload_entry(hass, entry) is unloaded
         assert coord.async_shutdown.await_count == int(unloaded)
+        assert firmware_checks.async_shutdown.await_count == int(unloaded)
         await hass.async_stop()
 
     asyncio.run(run())
@@ -317,10 +319,12 @@ def test_setup_failure_closes_the_coordinator(tmp_path, stage):
                 "custom_components.homeassistant_grenton.GrentonCoordinator",
                 return_value=coord,
             ),
+            patch("custom_components.homeassistant_grenton._cleanup_orphans") as cleanup,
             pytest.raises(HomeAssistantError, match="setup failed"),
         ):
             await async_setup_entry(hass, entry)
         coord.async_shutdown.assert_awaited_once()
+        cleanup.assert_not_called()
         await hass.async_stop()
 
     asyncio.run(run())

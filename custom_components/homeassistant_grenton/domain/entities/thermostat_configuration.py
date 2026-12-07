@@ -187,7 +187,8 @@ class GrentonThermostatConfigurationSchema(BaseGrentonEntityConfigurationSchema)
             current.get(
                 "thermostat",
                 {
-                    "cooling_enabled": current.get("cooling_enabled", False),
+                    "cooling_enabled": self.settings["cooling_available"]
+                    and current.get("cooling_enabled", False),
                     "schedule_polling_enabled": current.get(
                         "schedule_polling_enabled", True
                     ),

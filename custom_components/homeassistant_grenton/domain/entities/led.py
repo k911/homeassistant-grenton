@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Any
 
 from homeassistant.components.light import LightEntity, ATTR_BRIGHTNESS, ATTR_HS_COLOR
@@ -53,6 +54,7 @@ class GrentonEntityLed(BaseGrentonEntity, LightEntity): # pyright: ignore[report
         self.brightness_action = brightness_action
         self.brightness_state_object = brightness_state_object
         self.brightness_range = brightness_range
+        self._command_lock = coordinator.light_command_lock(hue_action)
         
         # Register state with coordinator
         coordinator.register_component_state(state_object)
@@ -94,25 +96,25 @@ class GrentonEntityLed(BaseGrentonEntity, LightEntity): # pyright: ignore[report
 
     async def async_turn_on(self, **kwargs: Any):
         """Turn the light on."""
-        if ATTR_HS_COLOR in kwargs:
-            hs_color: tuple[float, float] = kwargs[ATTR_HS_COLOR]
-            hue, saturation = hs_color
-            # Convert from HA range to device range
-            hue_device_value = map_range((0, 360), self.hue_range, hue)
-            saturation_device_value = map_range((0, 100), self.saturation_range, saturation)
-            self.hue_action.value = str(round(hue_device_value, 2))
-            self.saturation_action.value = str(round(saturation_device_value, 2))
-            await self.coordinator.execute_action(self.hue_action)
-            await self.coordinator.execute_action(self.saturation_action)
-        if ATTR_BRIGHTNESS in kwargs:
-            # Convert from HA range (0-255) to device range
-            brightness: int = kwargs[ATTR_BRIGHTNESS]
-            device_value = map_range((0, 255), self.brightness_range, brightness)
-            self.brightness_action.value = str(round(device_value, 2))
-            await self.coordinator.execute_action(self.brightness_action)
-
-        await self.coordinator.execute_action(self.action_on)
+        async with self._command_lock:
+            if ATTR_HS_COLOR in kwargs:
+                hue, saturation = kwargs[ATTR_HS_COLOR]
+                hue_value = map_range((0, 360), self.hue_range, hue)
+                saturation_value = map_range((0, 100), self.saturation_range, saturation)
+                await self.coordinator.execute_action(
+                    replace(self.hue_action, value=str(round(hue_value, 2)))
+                )
+                await self.coordinator.execute_action(
+                    replace(self.saturation_action, value=str(round(saturation_value, 2)))
+                )
+            if ATTR_BRIGHTNESS in kwargs:
+                value = map_range((0, 255), self.brightness_range, kwargs[ATTR_BRIGHTNESS])
+                await self.coordinator.execute_action(
+                    replace(self.brightness_action, value=str(round(value, 2)))
+                )
+            await self.coordinator.execute_action(self.action_on)
 
     async def async_turn_off(self, **kwargs: Any):
         """Turn the light off."""
-        await self.coordinator.execute_action(self.action_off)
+        async with self._command_lock:
+            await self.coordinator.execute_action(self.action_off)

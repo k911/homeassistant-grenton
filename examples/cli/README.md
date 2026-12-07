@@ -167,7 +167,27 @@ and revision, firmware type and API version. Diagnostics also includes reported
 voltages, failure counters and banned flags where available. A dash means the
 export does not provide that field. Failure-counter time windows are unspecified;
 the numbers do not by themselves identify recent failures. JSON output preserves
-the full exported fields, including any additional metadata.
+the full exported fields, including any additional metadata, and adds a
+`firmware_check` object.
+
+Both commands also fetch the small stable release index at
+`https://objectmanager.grenton.com/firmware/v5/firmware.list`. They compare numeric
+version/build components after matching **hwType, hwVer and fwType**, for the CLU
+and each device with sufficient metadata. Results distinguish **up to date**,
+**update available**, **newer than stable** (for example a beta), and **unknown**.
+TF-bus devices often report only `major.minor.patch`, without a build. These
+compare against the same three repository version components: a matching version
+is shown as **version matches**, with **installed build not reported**, rather
+than claiming an exact build match. Older/newer reported versions are still
+identified. JSON results expose `comparison_scope` as `version` or
+`version_and_build` when a comparison is possible.
+The repository index is the source of available versions; this is not a
+compatibility check for a complete CLU/module upgrade bundle. No firmware binary
+is downloaded. An unreachable/blocked repository reports **unavailable** while
+preserving the local diagnostics and a successful exit status. The index request
+has a separate deadline of at most 10 seconds and a 64 KiB decoded size limit.
+Use `--skip-firmware-check` for local inventory only. JSON preserves the native
+export fields and includes refresh status when falling back to an existing file.
 
 Both commands select the CLU by its name in the saved configuration. They accept
 `--config /path/to/config.yaml`, `--output text|json` (also `--format`), and
@@ -179,8 +199,15 @@ fixed-port TFTP protocol on UDP/69. TFTP preserves raw bytes and retries lost
 blocks, with a 60-second transfer deadline and a 4 MiB size limit. Management
 messages use the configured encrypted UDP connection, normally port 1234.
 
-These commands read installed versions; they do not query a vendor release
-catalog or upload firmware/source code. They fail with exit code 1 on request,
+On Gate HTTP, a firmware refresh can time out even when the controller has a
+readable `CONFIG.JSON`. The CLI reads that existing file, verifies its
+controller serial, and reports **Inventory freshness unknown**. JSON includes
+`inventory_refresh.status: unconfirmed`. A cached export is excluded from
+stable catalog comparison. Gate HTTP reports the controller firmware itself.
+Its bus arrays can be absent or empty, and the text output omits empty bus summaries.
+
+These commands read installed versions and check available stable releases.
+They fail with exit code 1 on CLU management request,
 transfer or export-validation errors. All sockets close on completion, error or
 cancellation.
 
@@ -190,9 +217,7 @@ Download an existing file using its CLU path and an explicit local destination:
 
 ```bash
 python3 main.py download --clu CLU_Z_WAVE_1 \
-  --remote 'a:\user.lua' --output user.lua
-python3 main.py download --clu CLU_Z_WAVE_1 \
-  --remote 'a:\debug.bin' --output debug.bin
+  --remote 'a:\CONFIG.JSON' --output clu-config.json --max-bytes 1000000
 ```
 
 Quote remote paths so the shell preserves their backslashes. `--clu` selects a
@@ -216,6 +241,46 @@ This command reads existing files without refreshing generated exports. Use
 TFTP server error is reported as a failed download; an empty file that downloads
 successfully remains a valid zero-byte result, not proof that no fault occurred.
 
+The inspected CLU_ZWAVE_2 5.15.24/5.16.03 firmware contains native paths for
+`a:\watchdog.log`, `a:\error_lua.txt` and `a:\log.txt`. These files are
+conditional; a firmware reference does not guarantee they exist or that TFTP
+can read them on a particular controller. The watchdog writer records the task
+name before reset; Lua-error helpers append/read their separate error file.
+
+If the controller has created these files, candidate reads are:
+
+```bash
+python3 main.py download --clu CLU_Z_WAVE_1 \
+  --remote 'a:\watchdog.log' --output watchdog.log --max-bytes 1000000
+python3 main.py download --clu CLU_Z_WAVE_1 \
+  --remote 'a:\error_lua.txt' --output error_lua.txt --max-bytes 1000000
+```
+
+**`TFTP error 0: TFTP Server Failure` can mean the requested file does not
+exist.** A live 5.15.24 check successfully read CONFIG.JSON but returned this
+same error for nonexistent filenames. It is a generic server result, so the
+CLI preserves its code/message and adds an explanation rather than classifying
+every code-0 failure as File Not Found. If CONFIG.JSON works while a log path
+fails, first check whether that conditional artifact has actually been created;
+changing the timeout or switching transfer mode does not generate it.
+
+The firmware's generated diagnostic-log export uses the literal **`m:debug.bin`**,
+with a RAM-volume writer that formats text records. This differs from the
+previous failed `a:\debug.bin` downloads and is not a proven automatic crash
+dump. If that export is already known to exist, a candidate read is:
+
+```bash
+python3 main.py download --clu CLU_Z_WAVE_1 \
+  --remote 'm:debug.bin' --output debug-export.bin --max-bytes 1000000
+```
+
+This command does not generate the export; its activation method and successful
+TFTP retrieval remain unverified. Preserve the exact path and do not assume
+`a:\debug.bin`, `m:debug.bin` and `m:\debug.bin` are aliases. Collect existing
+files one at a time, using unique local names, before changing logging settings
+or regenerating diagnostic exports. The explicit 1,000,000-byte cap above is a
+client collection choice, not a firmware file-size limit.
+
 ### Watch attribute changes
 
 Attributes are specified as `OBJECT.INDEX`:
@@ -237,10 +302,10 @@ CLU attributes use the same command. For example, watch **uptime (0)** and the
 
 ```bash
 python3 main.py watch-attribute --clu CLU_Z_WAVE_1 \
-  --attribute CLU828599.0 --attribute CLU828599.1
+  --attribute CLU1.0 --attribute CLU1.1
 ```
 
-`--clu` is the configured controller name; `CLU828599` is its imported Lua object
+`--clu` is the configured controller name; `CLU1` is its imported Lua object
 ID. Use the actual object ID from your configuration, not the controller's
 friendly name. The command prints the initial values, then changed values until
 Ctrl+C; it does not write the attributes. `--output json` emits timestamped JSON
@@ -248,7 +313,7 @@ lines and preserves the complete log text, including embedded newlines:
 
 ```bash
 python3 main.py watch-attribute --clu CLU_Z_WAVE_1 \
-  --attribute CLU828599.0 --attribute CLU828599.1 --output json
+  --attribute CLU1.0 --attribute CLU1.1 --output json
 ```
 
 The watcher uses realtime subscriptions. Uptime changes every second and can
@@ -281,15 +346,15 @@ one control socket. It creates no realtime subscriptions and sends no writes.
 
 ```bash
 python3 main.py fetch-values --clu CLU_Z_WAVE_1 \
-  --attribute CLU828599.0 --attribute THERMOSTAT1.14 --variable Counter
+  --attribute CLU1.0 --attribute THERMOSTAT1.14 --variable Counter
 ```
 
 Read the supported native diagnostic values without opening subscriptions:
 
 ```bash
 python3 main.py fetch-values --clu CLU_Z_WAVE_1 \
-  --attribute CLU828599.0 --attribute CLU828599.1 \
-  --attribute CLU828599.2 --attribute CLU828599.31 --output json
+  --attribute CLU1.0 --attribute CLU1.1 \
+  --attribute CLU1.2 --attribute CLU1.31 --output json
 
 python3 main.py fetch-values --clu CLU_GATE_HTTP_1 \
   --attribute CLU521000922.0 --attribute CLU521000922.23 \

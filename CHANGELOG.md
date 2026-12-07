@@ -1,9 +1,31 @@
 # Release notes
 
+## 0.4.0
+
+Requires Home Assistant **2026.11.0+**. Install Grenton from the Marketplace.
+For an existing installation, use **Settings → Updates** and restart Home Assistant.
+
+### Firmware and diagnostics
+
+- Home Assistant shows when a newer compatible stable firmware is available for a CLU Z-Wave. Checks run daily by default, with a weekly inventory refresh and a delayed recheck after a CLU restart. Change the schedule under **Grenton → Configure → Firmware checks**. Install firmware in Grenton Object Manager. [#10](https://github.com/k911/homeassistant-grenton/issues/10)
+- A CLU that stops responding now raises a warning in Home Assistant Repairs. The warning clears when communication resumes.
+- Restart diagnostics use Home Assistant logs and optional Telnet forwarding. Automatic downloads of `debug.bin` were removed.
+- The example CLI compares CLU and supported TF-bus firmware versions with Grenton's stable catalog. If a Gate HTTP refresh times out, it can read the existing inventory and report that its freshness is unconfirmed.
+
+### Configuration and device fixes
+
+- Set the CLU Z-Wave subscription renewal interval under CLU settings. The default is **45 seconds** and the maximum is **60 seconds**.
+- Turn off **Periodically refresh schedule** for a thermostat to read its schedule when you open the editor. The CLU continues to run its saved schedule.
+- Paste a Mobile Interface PIN from Object Manager with spaces. Setup strips the spaces automatically.
+- Thermostat cooling requires explicit control-direction bindings. Selecting Heat no longer writes to an inferred attribute.
+- Object Manager imports validate entity mappings before saving. Oversized reads and subscriptions are skipped without blocking other values, and LED writes to the same target run in sequence.
+
+[Full changelog](https://github.com/k911/homeassistant-grenton/compare/0.3.0...0.4.0)
+
 ## 0.3.0
 
-Requires Home Assistant **2026.11.0+** and HACS **2.0.5+**. Restart Home Assistant
-and refresh the browser after updating.
+Requires Home Assistant **2026.11.0+**. Restart Home Assistant and refresh the
+browser after updating.
 
 - Configure roller shutter V3 travel times, reverse position, motor startup
   compensation and optional slat control from one settings dialog.
@@ -27,7 +49,7 @@ both directions; compensating the opposite direction is optional and starts off.
 
 ## 0.2.0
 
-Requires Home Assistant **2026.9.4+** and HACS **2.0.5+**.
+Requires Home Assistant **2026.9.4+**.
 
 - Add `THERMOSTAT_V2` climate entities with heating, optional cooling, and
   manual/schedule mode independent of control direction.

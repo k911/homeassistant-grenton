@@ -198,7 +198,7 @@ def test_unconfirmed_debug_does_not_open_telnet(tmp_path, result):
         api.poll_component_states.return_value = [result]
         try:
             with patch(f"{TRANSPORT}.asyncio.open_connection", AsyncMock()) as connect:
-                with pytest.raises(HomeAssistantError, match="rejected|confirm DEBUG"):
+                with pytest.raises(HomeAssistantError, match="did not confirm|confirm DEBUG"):
                     await switches[0].async_turn_on()
                 connect.assert_not_awaited()
             assert not switches[0].is_on

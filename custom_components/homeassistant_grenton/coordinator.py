@@ -12,22 +12,24 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .clu_settings import subscription_id, validate_subscription_id
+from .clu_settings import (
+    registration_interval, subscription_id,
+    validate_registration_interval, validate_subscription_id,
+)
 from .const import DOMAIN
-from .domain.action import GrentonAction, GrentonActionAttribute
+from .domain.action import GrentonAction, GrentonActionAttribute, GrentonActionVariable
 from .domain.api.clu import GrentonCluApi
 from .domain.api.clu_health import (
+    CONNECTION_STALE_AFTER,
     KEEPALIVE_INTERVAL,
-    REALTIME_STALE_AFTER,
-    REGISTRATION_INTERVAL,
     CluConnectionHealth,
 )
-from .domain.api.clu_messages import GrentonCluApiActionRequest
 from .domain.clu import GrentonClu
-from .domain.device_types import CLU_GATE_HTTP, attribute_index
+from .domain.device_types import CLU_GATE_HTTP, CLU_Z_WAVE, attribute_index
 from .domain.encryption import GrentonEncryption
 from .domain.enums import GrentonActionEventType
 from .domain.state_object import (
@@ -46,6 +48,8 @@ from .state import (
     GrentonState,
     GrentonValue,
     MissingState,
+    PreservedTextValue,
+    cast_string_to_grenton_value,
 )
 from .telnet_logging import CluTelnetLogging
 
@@ -69,15 +73,18 @@ class GrentonCoordinator(DataUpdateCoordinator):
         config_entry: ConfigEntry,
         clus: list[GrentonClu],
         encryption: GrentonEncryption,
+        *,
+        preflight: bool = False,
     ):
         super().__init__(
             hass,
             _LOGGER,
             name=DOMAIN,
-            config_entry=config_entry,
+            config_entry=None if preflight else config_entry,
         )
 
         self.config_entry = config_entry
+        self._preflight = preflight
         self.clus = clus
         self.encryption = encryption
         self.state = GrentonState(clus={clu.id: GrentonCluState() for clu in clus})
@@ -85,6 +92,7 @@ class GrentonCoordinator(DataUpdateCoordinator):
         # Map CLU IDs to their API instances
         self._apis: dict[str, GrentonCluApi] = {}
         self._read_locks = {clu.id: asyncio.Lock() for clu in clus}
+        self._light_command_locks: dict[tuple[str, str, str], asyncio.Lock] = {}
         self._registration_waiters = dict.fromkeys(self._read_locks, 0)
         self._registrations_idle = {
             clu_id: asyncio.Event() for clu_id in self._read_locks
@@ -111,6 +119,10 @@ class GrentonCoordinator(DataUpdateCoordinator):
         self._slow_read_intervals = {
             clu.id: slow_read_interval(config_entry.options, clu.id) for clu in clus
         }
+        self._registration_intervals = {
+            clu.id: registration_interval(config_entry.options, clu.id) for clu in clus
+        }
+        self._registration_changed = {clu.id: asyncio.Event() for clu in clus}
         self._poll_only_clus = {
             clu.id for clu in clus if clu.device_type == CLU_GATE_HTTP
         }
@@ -123,10 +135,7 @@ class GrentonCoordinator(DataUpdateCoordinator):
         }
         self._availability_signatures: dict[str, tuple[bool, frozenset[StateKey]]] = {}
         self._health_signal_prefix = f"grenton_health_{config_entry.entry_id}_"
-        self.restarts = CluRestartMonitor(
-            hass, config_entry, clus, encryption, self._slow_read_intervals,
-            self._publish_clu_update,
-        )
+        self.restarts = CluRestartMonitor(clus, self._slow_read_intervals)
         self.telnet_logs = CluTelnetLogging(
             clus, self.async_enable_debug_logging, self._publish_clu_update,
         )
@@ -152,7 +161,7 @@ class GrentonCoordinator(DataUpdateCoordinator):
         stamp = self._realtime_success[clu_id].get(
             key, self.connection_health[clu_id].started_at
         )
-        return monotonic() - stamp < REALTIME_STALE_AFTER
+        return monotonic() - stamp < 2 * self._registration_intervals[clu_id]
 
     def states_available(self, states: list[GrentonStateObject]) -> bool:
         """Expire realtime sources; polled entities retain their existing policy."""
@@ -160,6 +169,9 @@ class GrentonCoordinator(DataUpdateCoordinator):
             self.state_read_mode(state) != "realtime" or self.is_state_fresh(state)
             for state in states
         )
+
+    def _clu_unreachable_issue_id(self, clu_id: str) -> str:
+        return f"clu_unreachable_{self.config_entry.entry_id}_{clu_id}"
 
     def _publish_clu_update(self, clu_id: str, *, values_changed: bool = False) -> None:
         """Refresh diagnostics locally; wake all entities only for state/availability changes."""
@@ -173,10 +185,29 @@ class GrentonCoordinator(DataUpdateCoordinator):
                 if not self._realtime_key_fresh(clu_id, key)
             ),
         )
-        changed = self._availability_signatures.get(clu_id) != signature
+        previous = self._availability_signatures.get(clu_id)
         self._availability_signatures[clu_id] = signature
+        if not self._preflight and (previous is None or previous[0] != signature[0]):
+            issue_id = self._clu_unreachable_issue_id(clu_id)
+            if not signature[0]:
+                clu_name = next(clu.name for clu in self.clus if clu.id == clu_id)
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    issue_id,
+                    config_entry_id=self.config_entry.entry_id,
+                    is_fixable=False,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key="clu_unreachable",
+                    translation_placeholders={
+                        "clu_name": clu_name,
+                        "seconds": str(CONNECTION_STALE_AFTER),
+                    },
+                )
+            elif previous is not None:
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
         async_dispatcher_send(self.hass, self.health_update_signal(clu_id))
-        if values_changed or changed:
+        if values_changed or previous != signature:
             self.async_set_updated_data(self.state.__dict__)
 
     async def _async_update_data(self):  # type: ignore
@@ -229,7 +260,25 @@ class GrentonCoordinator(DataUpdateCoordinator):
         """A slow/offline CLU must not delay another CLU's keepalives/refreshes."""
         deadline = monotonic() + interval
         while not self._stopping:
-            await asyncio.sleep(max(0, deadline - monotonic()))
+            delay = max(0, deadline - monotonic())
+            if register:
+                changed = self._registration_changed[clu_id]
+                sleeper = asyncio.create_task(asyncio.sleep(delay))
+                wake = asyncio.create_task(changed.wait())
+                try:
+                    await asyncio.wait((sleeper, wake), return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    sleeper.cancel()
+                    wake.cancel()
+                    await asyncio.gather(sleeper, wake, return_exceptions=True)
+                if changed.is_set():
+                    changed.clear()
+                    interval = self._registration_intervals[clu_id]
+                    # Renew immediately on a change, so extending the interval
+                    # cannot add a full new interval to an already old lease.
+                    deadline = monotonic()
+            else:
+                await asyncio.sleep(delay)
             if self._stopping:
                 return
             try:
@@ -349,14 +398,16 @@ class GrentonCoordinator(DataUpdateCoordinator):
     async def _register_loop(self) -> None:
         await asyncio.gather(
             *(
-                self._periodic_clu_loop(clu_id, REGISTRATION_INTERVAL, register=True)
+                self._periodic_clu_loop(
+                    clu_id, self._registration_intervals[clu_id], register=True
+                )
                 for clu_id in self._apis
                 if self._realtime_keys[clu_id]
             )
         )
 
     async def execute_action(
-        self, action: GrentonAction, *, raise_on_error: bool = False
+        self, action: GrentonAction, *, raise_on_error: bool = True
     ) -> None:
         if self._stopping:
             if raise_on_error:
@@ -373,22 +424,32 @@ class GrentonCoordinator(DataUpdateCoordinator):
 
         try:
             success = await api.execute_action(action)
-            if not success:
-                if raise_on_error:
-                    raise HomeAssistantError(f"CLU {action.clu_id} rejected the action")
-                _LOGGER.warning(
-                    "[%s] Action execution failed for payload: %s",
-                    action.clu_id,
-                    GrentonCluApiActionRequest.from_action(action).payload,
-                )
-        except Exception as e:
+        except Exception as error:
             if raise_on_error:
                 raise HomeAssistantError(
-                    f"Could not execute action on CLU {action.clu_id}: {e}"
-                ) from e
-            _LOGGER.error("[%s] Error executing action: %s", action.clu_id, e)
+                    f"Could not execute action on CLU {action.clu_id}"
+                ) from None
+            _LOGGER.error(
+                "[%s] Error executing action (%s)", action.clu_id, type(error).__name__
+            )
+        else:
+            if not success:
+                if raise_on_error:
+                    raise HomeAssistantError(f"CLU {action.clu_id} did not confirm the action")
+                _LOGGER.warning("[%s] Action execution failed", action.clu_id)
         finally:
             self._publish_clu_update(action.clu_id)
+
+    def light_command_lock(self, action: GrentonAction) -> asyncio.Lock:
+        """Serialize LED writes for widgets controlling the same target."""
+        key = (
+            (action.clu_id, "variable", action.index)
+            if isinstance(action, GrentonActionVariable)
+            else (action.clu_id, "object", action.object_name)
+        )
+        if key not in self._light_command_locks:
+            self._light_command_locks[key] = asyncio.Lock()
+        return self._light_command_locks[key]
 
     async def async_enable_debug_logging(self, clu_id: str) -> None:
         """Enable native DEBUG output and confirm only its model-specific attribute."""
@@ -471,8 +532,11 @@ class GrentonCoordinator(DataUpdateCoordinator):
             self._slow_conditions[state.clu_id].setdefault(key, []).append(
                 poll_condition
             )
-        if large_value and (api := self._apis.get(state.clu_id)) is not None:
-            api.large_value_keys.add(self._state_key(state))
+        if (api := self._apis.get(state.clu_id)) is not None:
+            if large_value:
+                api.large_value_keys.add(key)
+            if state.preserve_text:
+                api.text_value_keys.add(key)
 
     async def async_refresh_clu_state(
         self, clu_id: str, *, required_states: list[GrentonStateObject] | None = None
@@ -657,6 +721,19 @@ class GrentonCoordinator(DataUpdateCoordinator):
             # An offline CLU retains the desired ID and retries on its cadence.
             await self._read_registered_states(clu_id)
 
+    async def async_set_registration_interval(self, clu_id: str, interval: int) -> None:
+        """Wake only this CLU's timer without cancelling an in-flight request."""
+        interval = validate_registration_interval(interval)
+        clu = next((clu for clu in self.clus if clu.id == clu_id), None)
+        if clu is None or clu.device_type != CLU_Z_WAVE:
+            raise HomeAssistantError("Registration intervals require a CLU Z-Wave")
+        if self._stopping:
+            raise HomeAssistantError("Grenton is stopping")
+        if self._registration_intervals[clu_id] != interval:
+            self._registration_intervals[clu_id] = interval
+            self._registration_changed[clu_id].set()
+            self._publish_clu_update(clu_id, values_changed=True)
+
     async def async_setup(self) -> None:
         self._stop_listener = self.hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STOP, self._async_handle_stop
@@ -743,6 +820,12 @@ class GrentonCoordinator(DataUpdateCoordinator):
         """Stop collectors and polling, remove subscriptions, and close sockets."""
         async with self._shutdown_lock:
             self._stopping = True
+            if not self._preflight:
+                for clu_id, (connected, _) in self._availability_signatures.items():
+                    if not connected:
+                        ir.async_delete_issue(
+                            self.hass, DOMAIN, self._clu_unreachable_issue_id(clu_id)
+                        )
             if self._stop_listener is not None:
                 self._stop_listener()
                 self._stop_listener = None
@@ -758,7 +841,6 @@ class GrentonCoordinator(DataUpdateCoordinator):
                 await asyncio.gather(*tasks, return_exceptions=True)
             self._slow_tasks.clear()
             await self.telnet_logs.async_shutdown()
-            await self.restarts.async_shutdown()
             # The API attempts bounded remote removal before local UDP close.
             await asyncio.gather(
                 *(self._disconnect_api(api) for api in self._apis.values()),
@@ -777,4 +859,9 @@ class GrentonCoordinator(DataUpdateCoordinator):
         """Get the value for a component from the state."""
         if not self.is_state_fresh(state):
             return None
-        return self.state.get_value_for_component(state)
+        value = self.state.get_value_for_component(state)
+        if isinstance(value, PreservedTextValue):
+            return str(value) if state.preserve_text else cast_string_to_grenton_value(
+                value, preserve_string_whitespace=True
+            )
+        return value

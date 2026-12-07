@@ -1,7 +1,7 @@
 from __future__ import annotations
 import logging
 from typing import List, Any
-from pydantic import BaseModel, TypeAdapter, field_validator, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError, ValidationInfo, field_validator
 
 from .widgets.union import GrentonWidgetUnionDto
 
@@ -15,7 +15,9 @@ class GrentonPageDto(BaseModel):
     
     @field_validator("widgets", mode="before")
     @classmethod
-    def skip_unsupported_widgets(cls, v: List[Any]) -> List[GrentonWidgetUnionDto]:
+    def skip_unsupported_widgets(cls, v: Any, info: ValidationInfo) -> Any:
+        if not isinstance(v, list):
+            return v
         widget_adapter: TypeAdapter[GrentonWidgetUnionDto] = TypeAdapter(GrentonWidgetUnionDto)
         result: List[GrentonWidgetUnionDto] = []
 
@@ -24,6 +26,15 @@ class GrentonPageDto(BaseModel):
                 widget: GrentonWidgetUnionDto = widget_adapter.validate_python(item)
                 result.append(widget)
             except ValidationError as error:
-                _LOGGER.debug("Skipping widget %s, error: %s", item.get("type"), error)
+                kind = item.get("type") if isinstance(item, dict) else None
+                if isinstance(kind, str) and kind and error.errors(
+                    include_input=False, include_context=False, include_url=False
+                )[0]["type"] == "union_tag_invalid":
+                    continue
+                if info.context is not None:
+                    if info.context.get("validate_widgets"):
+                        raise
+                    info.context["has_invalid_widgets"] = True
+                _LOGGER.debug("Skipping malformed Grenton widget")
 
         return result
