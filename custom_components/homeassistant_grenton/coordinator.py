@@ -12,6 +12,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
@@ -23,6 +24,7 @@ from .const import DOMAIN
 from .domain.action import GrentonAction, GrentonActionAttribute, GrentonActionVariable
 from .domain.api.clu import GrentonCluApi
 from .domain.api.clu_health import (
+    CONNECTION_STALE_AFTER,
     KEEPALIVE_INTERVAL,
     CluConnectionHealth,
 )
@@ -82,6 +84,7 @@ class GrentonCoordinator(DataUpdateCoordinator):
         )
 
         self.config_entry = config_entry
+        self._preflight = preflight
         self.clus = clus
         self.encryption = encryption
         self.state = GrentonState(clus={clu.id: GrentonCluState() for clu in clus})
@@ -167,6 +170,9 @@ class GrentonCoordinator(DataUpdateCoordinator):
             for state in states
         )
 
+    def _clu_unreachable_issue_id(self, clu_id: str) -> str:
+        return f"clu_unreachable_{self.config_entry.entry_id}_{clu_id}"
+
     def _publish_clu_update(self, clu_id: str, *, values_changed: bool = False) -> None:
         """Refresh diagnostics locally; wake all entities only for state/availability changes."""
         if self._stopping:
@@ -179,10 +185,29 @@ class GrentonCoordinator(DataUpdateCoordinator):
                 if not self._realtime_key_fresh(clu_id, key)
             ),
         )
-        changed = self._availability_signatures.get(clu_id) != signature
+        previous = self._availability_signatures.get(clu_id)
         self._availability_signatures[clu_id] = signature
+        if not self._preflight and (previous is None or previous[0] != signature[0]):
+            issue_id = self._clu_unreachable_issue_id(clu_id)
+            if not signature[0]:
+                clu_name = next(clu.name for clu in self.clus if clu.id == clu_id)
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    issue_id,
+                    config_entry_id=self.config_entry.entry_id,
+                    is_fixable=False,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key="clu_unreachable",
+                    translation_placeholders={
+                        "clu_name": clu_name,
+                        "seconds": str(CONNECTION_STALE_AFTER),
+                    },
+                )
+            elif previous is not None:
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
         async_dispatcher_send(self.hass, self.health_update_signal(clu_id))
-        if values_changed or changed:
+        if values_changed or previous != signature:
             self.async_set_updated_data(self.state.__dict__)
 
     async def _async_update_data(self):  # type: ignore
@@ -795,6 +820,12 @@ class GrentonCoordinator(DataUpdateCoordinator):
         """Stop collectors and polling, remove subscriptions, and close sockets."""
         async with self._shutdown_lock:
             self._stopping = True
+            if not self._preflight:
+                for clu_id, (connected, _) in self._availability_signatures.items():
+                    if not connected:
+                        ir.async_delete_issue(
+                            self.hass, DOMAIN, self._clu_unreachable_issue_id(clu_id)
+                        )
             if self._stop_listener is not None:
                 self._stop_listener()
                 self._stop_listener = None

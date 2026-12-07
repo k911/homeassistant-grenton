@@ -1,5 +1,11 @@
 {
   "title": "Grenton Home Assistant",
+  "issues": {
+    "clu_unreachable": {
+      "title": "Brak połączenia z {clu_name}",
+      "description": "Home Assistant od co najmniej {seconds} sekund nie otrzymał odpowiedzi od tego CLU. Sprawdź zasilanie i połączenie Ethernet urządzenia."
+    }
+  },
   "config": {
     "step": {
       "user": {

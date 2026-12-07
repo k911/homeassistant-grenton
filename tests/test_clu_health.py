@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.entity_platform import EntityPlatform
 from test_clu_lifecycle import fixture
 from test_clu_protocol_lifecycle import Socket, tick
@@ -65,7 +66,9 @@ def test_outage_changes_only_affected_clu_entities_and_recovers_without_recreati
         with health_clock, state_clock:
             entry = make_entry()
             hass = await make_hass(tmp_path, [entry])
-            clus = [make_clu("clu1"), make_clu("clu2")]
+            registry = ir.async_get(hass)
+            issue_id = f"clu_unreachable_{entry.entry_id}_clu1"
+            clus = [make_clu("clu1", "Main CLU"), make_clu("clu2", "Other CLU")]
             coord = coordinator(hass, entry, clus)
             devices = []
             for index, clu in enumerate(clus):
@@ -100,6 +103,7 @@ def test_outage_changes_only_affected_clu_entities_and_recovers_without_recreati
                 clock[0] = 29
                 await coord._send_ping("clu1")
                 assert entities[0].available
+                assert not registry.issues
                 clock[0] = 30
                 await report(
                     coord, "clu2", [coord._state_key(entities[1].state_object)], [1]
@@ -107,6 +111,15 @@ def test_outage_changes_only_affected_clu_entities_and_recovers_without_recreati
                 await coord._send_ping("clu1")
                 assert hass.states.get(entities[0].entity_id).state == "unavailable"
                 assert hass.states.get(entities[1].entity_id).state == "on"
+                assert tuple(registry.issues) == (("grenton", issue_id),)
+                issue = registry.async_get_issue("grenton", issue_id)
+                assert issue is not None
+                assert issue.severity is ir.IssueSeverity.WARNING
+                assert issue.translation_key == "clu_unreachable"
+                assert issue.translation_placeholders == {
+                    "clu_name": "Main CLU",
+                    "seconds": "30",
+                }
                 clock[0] = 40
                 coord._apis["clu1"].ping.side_effect = lambda: successful_ping(
                     coord, "clu1"
@@ -114,10 +127,35 @@ def test_outage_changes_only_affected_clu_entities_and_recovers_without_recreati
                 await coord._send_ping("clu1")
                 assert hass.states.get(entities[0].entity_id).state == "on"
                 assert entities[0].unique_id == "switch0_0"
+                assert not registry.issues
             finally:
                 await platform.async_reset()
                 await coord.async_shutdown()
                 await hass.async_stop()
+
+    asyncio.run(run())
+
+
+def test_unreachable_clu_at_startup_has_one_repair_until_unload(tmp_path):
+    async def run():
+        clock = [0]
+        health_clock, state_clock = clock_patches(clock)
+        with health_clock, state_clock:
+            hass, entry, coord, api = await fixture(tmp_path)
+            registry = ir.async_get(hass)
+            issue_id = f"clu_unreachable_{entry.entry_id}_clu1"
+            api.ping = AsyncMock(return_value=False)
+            try:
+                await coord._send_ping("clu1")
+                assert not registry.issues
+                for seconds in (30, 40):
+                    clock[0] = seconds
+                    await coord._send_ping("clu1")
+                    assert tuple(registry.issues) == (("grenton", issue_id),)
+            finally:
+                await coord.async_shutdown()
+                await hass.async_stop()
+            assert not registry.issues
 
     asyncio.run(run())
 

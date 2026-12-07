@@ -1,5 +1,11 @@
 {
   "title": "Grenton Home Assistant",
+  "issues": {
+    "clu_unreachable": {
+      "title": "Cannot reach {clu_name}",
+      "description": "Home Assistant has received no reply from this CLU for at least {seconds} seconds. Check its power and Ethernet connection."
+    }
+  },
   "config": {
     "step": {
       "user": {
