@@ -222,6 +222,27 @@ def test_inventory_keeps_only_validated_profile_fields():
     asyncio.run(run())
 
 
+def test_inventory_extracts_module_identity_and_optional_firmware():
+    async def run():
+        _, clu = checks_for("5.15.24-2635")
+        response = {
+            **profile("5.15.24-2635"),
+            "tfbusDevices": [{"sn": 261000002, "fwVer": " 1.2.7 "}, {"sn": 0}],
+            "zwaveDevices": [{"sn": "330000004"}, {"sn": True}, {}],
+        }
+        with patch(
+            "custom_components.homeassistant_grenton.firmware_inventory.fetch_report",
+            AsyncMock(return_value=response),
+        ):
+            captured = await read_clu_profile(clu, object())
+        assert captured["modules"] == [
+            {"bus": "TF-BUS", "sn": "261000002", "fwVer": "1.2.7"},
+            {"bus": "Z-WAVE", "sn": "330000004"},
+        ]
+
+    asyncio.run(run())
+
+
 def test_setup_inventory_refreshes_fields_and_preserves_matching_cached_profiles():
     async def run():
         interface = {

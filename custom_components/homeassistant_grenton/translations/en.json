@@ -1,5 +1,13 @@
 {
   "title": "Grenton Home Assistant",
+  "config_subentries": {
+    "widgets": {
+      "title": "Widgets and virtual objects"
+    },
+    "physical_devices": {
+      "title": "Physical devices"
+    }
+  },
   "issues": {
     "clu_unreachable": {
       "title": "Cannot reach {clu_name}",
@@ -682,6 +690,9 @@
       },
       "thermostat_maximum": {
         "name": "Maximum temperature"
+      },
+      "thermostat_target_temperature": {
+        "name": "Target temperature"
       }
     },
     "binary_sensor": {

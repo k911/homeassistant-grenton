@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from test_thermostat_configuration import sections, thermostat
 from test_thermostat_schedule import constant_week
@@ -23,7 +23,7 @@ from custom_components.homeassistant_grenton.domain.thermostat_schedule import (
 
 def test_limits_are_reported_sensors_on_the_same_device_without_new_subscriptions():
     device, climate, _, coord, values = make_sensor(**{"10": 10, "11": 30})
-    minimum, maximum = device.entities[2:]
+    minimum, maximum = device.entities[2:4]
     assert [sensor.unique_id for sensor in (minimum, maximum)] == [
         "thermostat1_min_temperature",
         "thermostat1_max_temperature",
@@ -269,7 +269,7 @@ def test_range_and_schedule_feedback_in_either_order_recovers_when_consistent():
     )
 
 
-def test_limit_sensors_use_native_ha_units_and_device_names(tmp_path):
+def test_thermostat_temperature_sensors_use_native_ha_units_and_device_names(tmp_path):
     import logging
     from datetime import timedelta
 
@@ -281,7 +281,8 @@ def test_limit_sensors_use_native_ha_units_and_device_names(tmp_path):
         entry = make_entry()
         hass = await make_hass(tmp_path, [entry])
         hass.config.units = US_CUSTOMARY_SYSTEM
-        device, _, _, coord, _ = make_sensor(**{"10": 10, "11": 30})
+        device, _, _, coord, values = make_sensor(**{"10": 10, "11": 30, "12": 22})
+        minimum, maximum, target = device.entities[2:]
         coord.config_entry = entry
         platform = EntityPlatform(
             hass=hass,
@@ -298,26 +299,41 @@ def test_limit_sensors_use_native_ha_units_and_device_names(tmp_path):
             for key, name in (
                 ("minimum", "Minimum temperature"),
                 ("maximum", "Maximum temperature"),
+                ("target_temperature", "Target temperature"),
             )
         }
         platform.platform_data.platform_translations = translations
         platform.platform_data.object_id_platform_translations = translations
         platform.platform_data.default_language_platform_translations = translations
-        await platform.async_add_entities(device.entities[2:])
-        for sensor, value, name in zip(
-            device.entities[2:],
-            (50, 86),
-            ("Minimum temperature", "Maximum temperature"),
+        await platform.async_add_entities([minimum, maximum, target])
+        for sensor, value, name in (
+            (minimum, 50, "Minimum temperature"),
+            (maximum, 86, "Maximum temperature"),
+            (target, 71.6, "Target temperature"),
         ):
             state = hass.states.get(sensor.entity_id)
             assert float(state.state) == value
             assert state.attributes["unit_of_measurement"] == "°F"
             assert state.attributes["friendly_name"] == f"Living room {name}"
-            assert "state_class" not in state.attributes
+        for limit in (minimum, maximum):
+            assert "state_class" not in hass.states.get(limit.entity_id).attributes
+        assert target.unique_id == "thermostat1_target_temperature"
+        assert target.device_class == SensorDeviceClass.TEMPERATURE
         assert (
-            device.entities[2].registry_entry.device_id
-            == device.entities[3].registry_entry.device_id
+            hass.states.get(target.entity_id).attributes["state_class"]
+            == SensorStateClass.MEASUREMENT
         )
+        assert minimum.registry_entry.device_id == maximum.registry_entry.device_id
+        assert target.registry_entry.device_id == minimum.registry_entry.device_id
+        assert coord.register_component_state.call_count == 9
+
+        values.update({"8": 0, "12": "20.5"})
+        target._handle_coordinator_update()
+        assert float(hass.states.get(target.entity_id).state) == pytest.approx(68.9)
+
+        values["12"] = "nan"
+        target._handle_coordinator_update()
+        assert hass.states.get(target.entity_id).state == "unknown"
         await platform.async_reset()
         await hass.async_stop()
 

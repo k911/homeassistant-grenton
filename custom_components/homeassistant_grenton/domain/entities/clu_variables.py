@@ -9,14 +9,15 @@ from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import CONF_UNIT_OF_MEASUREMENT
 from homeassistant.helpers import selector
+from homeassistant.helpers.device_registry import DeviceInfo
 
+from ...const import DOMAIN
 from ...coordinator import GrentonCoordinator
 from ..action import GrentonActionVariable
 from ..clu import GrentonClu
 from ..enums import GrentonActionEventType, GrentonValueType
 from ..state_object import GrentonVariableValueObject
 from .base import BaseGrentonEntity
-from .clu import clu_device_info
 from .configurable import ConfigurableEntity, StepDefinition, StepResult
 from .value import (
     TEMPORAL_DEVICE_CLASSES,
@@ -26,6 +27,14 @@ from .value import (
 )
 
 CLU_VARIABLES = "clu_variables"
+
+
+def variable_device_info(clu: GrentonClu) -> DeviceInfo:
+    return DeviceInfo(
+        identifiers={(DOMAIN, f"clu_{clu.id}_variables")},
+        manufacturer="Grenton",
+        name=clu.name,
+    )
 
 
 def variable_definitions(options: dict, clu_id: str) -> dict[str, dict[str, Any]]:
@@ -195,7 +204,7 @@ class GrentonCluVariableSensor(CluVariableConfiguration, GrentonEntityValue):
                 clu.id, "", config["variable_name"]
             ),
             value_type=GrentonValueType(config["grenton_type"]),
-            device_info=clu_device_info(clu),
+            device_info=variable_device_info(clu),
         )
         self._attr_extra_state_attributes = {
             "grenton_type": config["grenton_type"],
@@ -238,7 +247,7 @@ class GrentonCluVariableSwitch(
             coordinator,
             f"clu_{clu.id}_variable_{variable_id}",
             config["label"],
-            clu_device_info(clu),
+            variable_device_info(clu),
         )
         CluVariableConfiguration.__init__(self)
         self.state_object = GrentonVariableValueObject(

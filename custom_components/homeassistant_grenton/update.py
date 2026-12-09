@@ -3,11 +3,12 @@
 from homeassistant.components.update import UpdateDeviceClass, UpdateEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .domain.api.firmware_catalog import version_key
 from .domain.clu import GrentonClu
 from .domain.entities.clu import clu_device_info
+from .entity_groups import async_add_platform_entities
 from .firmware import FirmwareChecks
 from .integration_config import GrentonConfigEntry
 
@@ -48,11 +49,8 @@ class GrentonFirmwareUpdate(UpdateEntity):
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: GrentonConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    runtime = config_entry.runtime_data
-    async_add_entities(
-        entity for entity in runtime.clu_entities if isinstance(entity, GrentonFirmwareUpdate)
-    )
-    if runtime.firmware_checks is not None:
-        runtime.firmware_checks.start()
+    async_add_platform_entities(config_entry, async_add_entities, GrentonFirmwareUpdate)
+    if firmware_checks := config_entry.runtime_data.firmware_checks:
+        firmware_checks.start()

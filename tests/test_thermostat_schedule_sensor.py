@@ -325,6 +325,7 @@ def test_native_sensor_registration_shares_device_preserves_climate_id_and_remov
 def test_sensor_platform_discovers_the_schedule_but_not_the_climate_control():
     device, _, _, _, _ = make_sensor()
     entry = SimpleNamespace(
+        subentries={},
         runtime_data=SimpleNamespace(devices=[device], clu_entities=[])
     )
     added = []

@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from datetime import UTC, datetime
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from pydantic import ValidationError
 
@@ -20,6 +20,12 @@ INVENTORY_TIMEOUT = 8
 _LOGGER = logging.getLogger(__name__)
 
 
+class CluModule(TypedDict):
+    bus: str
+    sn: str
+    fwVer: NotRequired[str]
+
+
 class CluProfile(TypedDict):
     sn: str
     hwType: int
@@ -28,6 +34,21 @@ class CluProfile(TypedDict):
     fwApiVer: int
     fwVer: str
     read_at: str
+    modules: NotRequired[list[CluModule]]
+
+
+def _read_modules(report: dict[str, Any]) -> list[CluModule]:
+    modules: dict[tuple[str, str], CluModule] = {}
+    for key, bus in (("tfbusDevices", "TF-BUS"), ("zwaveDevices", "Z-WAVE")):
+        for record in report.get(key, []):
+            serial = str(record.get("sn", ""))
+            if not serial.isascii() or not serial.isdecimal() or not serial.strip("0"):
+                continue
+            module: CluModule = {"bus": bus, "sn": serial}
+            if isinstance(version := record.get("fwVer"), str) and version.strip():
+                module["fwVer"] = version.strip()
+            modules[bus, serial] = module
+    return list(modules.values())
 
 
 def firmware_check_index(device_type: str | None) -> str | None:
@@ -69,7 +90,7 @@ async def read_clu_profile(
     except (KeyError, OSError, ValueError):
         _LOGGER.debug("Could not refresh firmware inventory for CLU %s", clu.id)
         return None
-    return {
+    profile: CluProfile = {
         "sn": clu.serial_number,
         "hwType": hw_type,
         "hwVer": hw_rev,
@@ -78,6 +99,9 @@ async def read_clu_profile(
         "fwVer": version.strip(),
         "read_at": datetime.now(UTC).isoformat(),
     }
+    if "tfbusDevices" in report and "zwaveDevices" in report:
+        profile["modules"] = _read_modules(report)
+    return profile
 
 
 async def collect_setup_inventory(

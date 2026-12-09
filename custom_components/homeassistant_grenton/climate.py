@@ -1,21 +1,14 @@
-"""Set up Grenton climate entities."""
-
 from homeassistant.components.climate import ClimateEntity
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .entity_groups import async_add_platform_entities
 from .integration_config import GrentonConfigEntry
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: GrentonConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add climate entities discovered in the mobile interface."""
-    async_add_entities(
-        entity
-        for device in config_entry.runtime_data.devices
-        for entity in device.entities
-        if isinstance(entity, ClimateEntity)
-    )
+    async_add_platform_entities(config_entry, async_add_entities, ClimateEntity)

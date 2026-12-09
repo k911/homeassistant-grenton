@@ -110,6 +110,11 @@ The schedule editor groups days with the same settings. Each day starts at midni
 
 ### Controller settings and variables
 
+Expand the Grenton entry under **Settings → Devices & services** to see two groups.
+**Widgets and virtual objects** contains imported widgets and exposed CLU variables.
+**Physical devices** contains the controllers and any TF-BUS or Z-WAVE modules
+identified by serial number in the CLU inventory. Module entries are read-only.
+
 Under **Configure → Configure CLU**, select a controller:
 
 - **Connection and polling:** set its polling interval (default **60 seconds**). Temperature readings use polling; other entities use realtime updates where the controller supports them. HTTP Gate uses polling. Shorter intervals increase network traffic.

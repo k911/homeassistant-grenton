@@ -20,7 +20,8 @@ from .domain.entities.clu_variables import (
 from .domain.entities.on_off import GrentonEntityOnOff
 from .domain.entities.value_v2 import ValueV2Configuration, configured_value_v2_type
 from .dto.mobile_interface import GrentonMobileInterfaceDto
-from .firmware import FirmwareChecks
+from .entity_groups import async_prepare_entity_groups
+from .firmware import MODULE_ID_PREFIX, FirmwareChecks
 from .frontend import async_register_scene_editor
 from .integration_config import GrentonConfigEntry, GrentonConfigEntryData, RuntimeData
 from .mappers.device_mapper import DeviceMapper
@@ -85,7 +86,11 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
     # Setup the coordinator
     try:
         await coordinator.async_setup()
+        firmware_checks.physical_subentry_id = await async_prepare_entity_groups(
+            hass, config_entry
+        )
         await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
+        firmware_checks.async_register_discovered_modules()
     except BaseException:
         await firmware_checks.async_shutdown()
         await coordinator.async_shutdown()
@@ -161,7 +166,17 @@ def _cleanup_orphans(
             entity_reg.async_remove(entry.entity_id)
 
     device_reg = dr.async_get(hass)
-    for device in dr.async_entries_for_config_entry(device_reg, config_entry.entry_id):
+    registered_devices = dr.async_entries_for_config_entry(device_reg, config_entry.entry_id)
+    valid_device_ids = {
+        device.id for device in registered_devices
+        if device.identifiers & valid_device_identifiers
+    }
+    for device in registered_devices:
+        if device.via_device_id in valid_device_ids and any(
+            domain == "grenton" and identifier.startswith(MODULE_ID_PREFIX)
+            for domain, identifier in device.identifiers
+        ):
+            continue
         if not any(identifier in valid_device_identifiers for identifier in device.identifiers):
             _LOGGER.debug("Removing orphaned device %s", device.id)
             if getattr(device, "config_entry_id", None) == config_entry.entry_id:

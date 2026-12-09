@@ -1,0 +1,128 @@
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from homeassistant.config_entries import ConfigEntries
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from test_clu_scripts import make_entry, make_hass
+from test_clu_state import coordinator, make_clu, register_platforms
+from test_on_off_configuration import widget
+
+from custom_components.homeassistant_grenton import _cleanup_orphans
+from custom_components.homeassistant_grenton.domain.entities.clu_state import clu_entities
+from custom_components.homeassistant_grenton.entity_groups import async_prepare_entity_groups
+from custom_components.homeassistant_grenton.firmware import FirmwareChecks
+from custom_components.homeassistant_grenton.firmware_inventory import CluProfile
+from custom_components.homeassistant_grenton.integration_config import RuntimeData
+from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
+
+
+@pytest.mark.parametrize("language, widgets_title, physical_title", [
+    ("en", "Widgets and virtual objects", "Physical devices"),
+    ("pl", "Widżety i wirtualne obiekty", "Urządzenia fizyczne"),
+])
+def test_group_setup_preserves_legacy_registry_and_discovers_hardware(
+    tmp_path, language, widgets_title, physical_title
+):
+    async def run():
+        entry = make_entry()
+        hass = await make_hass(tmp_path, [])
+        hass.config.language = language
+        await ar.async_load(hass, load_empty=True)
+        hass.config_entries = ConfigEntries(hass, {})
+        await hass.config_entries.async_initialize()
+        with patch.object(hass.config_entries, "async_setup", new_callable=AsyncMock):
+            await hass.config_entries.async_add(entry)
+        hass.config_entries.async_update_entry(entry, options={"clu_variables": {
+            "clu1": {"enabled": {
+                "variable_name": "Enabled", "label": "Enabled", "grenton_type": "BOOLEAN",
+            }},
+        }})
+        clu = make_clu("clu1")
+        coord = coordinator(hass, entry, [clu])
+        device = DeviceMapper.to_domain(widget(), coord)
+        built_ins = clu_entities(coord, clu)
+        controller, variable = built_ins[0], built_ins[-1]
+        entry.runtime_data = RuntimeData(coord, [device], built_ins)
+
+        devices = dr.async_get(hass)
+        entities = er.async_get(hass)
+        old_clu = devices.async_get_or_create_from_info(
+            config_entry_id=entry.entry_id, device_info=controller.device_info,
+        )
+        area = ar.async_get(hass).async_create("Utility room")
+        devices.async_update_device(old_clu.id, area_id=area.id, model=clu.device_type)
+        old_widget = devices.async_get_or_create_from_info(
+            config_entry_id=entry.entry_id, device_info=device.device_info,
+        )
+        old_rows = [
+            entities.async_get_or_create(
+                domain, "grenton", entity.unique_id, config_entry=entry,
+                device_id=owner.id, suggested_object_id=name,
+            )
+            for domain, entity, owner, name in (
+                ("sensor", controller, old_clu, "custom_controller"),
+                ("switch", variable, old_clu, "custom_enabled"),
+                ("switch", device.entities[0], old_widget, "custom_widget"),
+            )
+        ]
+        entities.async_update_entity(old_rows[1].entity_id, name="My variable")
+
+        integration = SimpleNamespace(
+            file_path=Path(__file__).parents[1] / "custom_components/homeassistant_grenton",
+            has_translations=True,
+            name="Grenton",
+        )
+        with patch(
+            "homeassistant.helpers.translation.async_get_integrations",
+            AsyncMock(return_value={"grenton": integration}),
+        ) as load_labels:
+            physical_id = await async_prepare_entity_groups(hass, entry)
+            assert await async_prepare_entity_groups(hass, entry) == physical_id
+            load_labels.assert_awaited_once()
+        assert len(entry.subentries) == 2
+        groups = {sub.subentry_type: sub for sub in entry.subentries.values()}
+        assert {key: sub.title for key, sub in groups.items()} == {
+            "widgets": widgets_title, "physical_devices": physical_title,
+        }
+
+        platforms = await register_platforms(hass, entry)
+        await hass.async_block_till_done()
+        rows = [entities.async_get(old.entity_id) for old in old_rows]
+        assert [row.id for row in rows] == [old.id for old in old_rows]
+        assert rows[0].device_id == old_clu.id and rows[0].config_subentry_id == physical_id
+        assert rows[1].device_id != old_clu.id and rows[1].name == "My variable"
+        assert devices.async_get(rows[1].device_id).area_id == area.id
+        assert rows[2].device_id == old_widget.id
+        for row in rows[1:]:
+            assert row.config_subentry_id == groups["widgets"].subentry_id
+        assert devices.async_get(old_widget.id).model == "ON_OFF"
+
+        checks = FirmwareChecks(hass, entry, coord, [clu], coord.encryption)
+        checks.physical_subentry_id = physical_id
+        checks.profiles[clu.id] = CluProfile(
+            sn=clu.serial_number, hwType=19, hwVer=1, fwType=3, fwApiVer=515,
+            fwVer="5.15.24-2635", read_at="2026-11-25T00:00:00+00:00",
+            modules=[
+                {"bus": "TF-BUS", "sn": "261000002", "fwVer": "1.2.7"},
+                {"bus": "Z-WAVE", "sn": "330000004"},
+            ],
+        )
+        checks.async_register_discovered_modules()
+        checks.async_register_discovered_modules()
+        _cleanup_orphans(hass, entry, [device], built_ins)
+        hardware = [dev for dev in dr.async_entries_for_config_entry(devices, entry.entry_id)
+                    if dev.config_subentry_id == physical_id]
+        assert sorted(dev.model for dev in hardware) == ["CLU", "TF-BUS", "Z-WAVE"]
+        for module in hardware:
+            if module.id != old_clu.id:
+                assert module.via_device_id == old_clu.id
+        for platform in reversed(platforms):
+            await platform.async_reset()
+        await hass.async_stop()
+
+    asyncio.run(run())

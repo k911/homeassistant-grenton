@@ -319,6 +319,7 @@ def test_setup_discovers_all_imported_clus_without_any_widgets(tmp_path):
                 return_value=coordinator,
             ),
             patch("custom_components.homeassistant_grenton._cleanup_orphans"),
+            patch("custom_components.homeassistant_grenton.async_prepare_entity_groups", new_callable=AsyncMock),
         ):
             assert await async_setup_entry(hass, entry)
         assert entry.runtime_data.devices == []

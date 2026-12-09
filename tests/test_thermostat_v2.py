@@ -340,10 +340,12 @@ def test_concurrent_temperature_changes_keep_their_commands_together():
 def test_climate_platform_adds_only_climate_entities():
     entity, _ = thermostat()
     entry = SimpleNamespace(
+        subentries={},
         runtime_data=SimpleNamespace(
             devices=[
                 SimpleNamespace(entities=[object(), entity]),
-            ]
+            ],
+            clu_entities=[],
         )
     )
     added = []

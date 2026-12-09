@@ -398,7 +398,7 @@ def test_flow_validates_names_types_scope_and_unit_without_saving(tmp_path):
     asyncio.run(run())
 
 
-def test_native_entities_share_clu_device_and_switch_writes_only_own_variable(tmp_path):
+def test_variables_share_a_virtual_device_and_switch_writes_only_own_variable(tmp_path):
     async def run():
         entry = variable_entry()
         configs = {
@@ -497,9 +497,9 @@ def test_native_entities_share_clu_device_and_switch_writes_only_own_variable(tm
         await coord._process_report("clu1", keys, [False, 21.5, 42, "Working"])
         assert hass.states.get(switches[0].entity_id).attributes["object"] == "Enabled"
         for clu in clus:
-            group = [entity for entity in entities if entity.clu.id == clu.id]
+            group = [entity for entity in [*sensors, *switches] if entity.clu.id == clu.id]
             assert len({entity.registry_entry.device_id for entity in group}) == 1
-        assert len(dr.async_get(hass).devices) == 2
+        assert len(dr.async_get(hass).devices) == 4
         api = SimpleNamespace(
             execute_action=AsyncMock(return_value=True),
             register_component_states=AsyncMock(
@@ -587,7 +587,7 @@ def test_native_entities_share_clu_device_and_switch_writes_only_own_variable(tm
         _cleanup_orphans(hass, entry, [], kept)
         assert er.async_get(hass).async_get(removed_id) is None
         assert all(er.async_get(hass).async_get(entity_id) for entity_id in sibling_ids)
-        assert len(dr.async_get(hass).devices) == 2
+        assert len(dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)) == 4
 
     asyncio.run(run())
 
