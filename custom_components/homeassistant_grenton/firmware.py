@@ -27,6 +27,7 @@ from .domain.api.firmware_catalog import (
     fetch_versions,
     version_key,
 )
+from .domain.device_types import CLU_GATE_HTTP, CLU_Z_WAVE
 from .domain.state_object import GrentonAttributeValueObject
 from .firmware_inventory import (
     CONF_CLU_INVENTORY,
@@ -159,15 +160,20 @@ class FirmwareChecks:
 
     def _compatible(self, clu_id: str) -> str | None:
         profile = self.profiles.get(clu_id)
-        installed = self.installed(clu_id)
-        if self.catalog and profile and installed and same_version(profile["fwVer"], installed):
+        if not self.catalog or not profile:
+            return None
+        installed = (
+            self._versions.get(clu_id) if self.clus[clu_id].device_type == CLU_GATE_HTTP
+            else self.installed(clu_id)
+        )
+        if installed and same_version(profile["fwVer"], installed):
             return compatible_release(self.catalog, profile_signature(profile), installed)
         return None
 
     def latest(self, clu_id: str) -> str | None:
         if clu_id in self._recovery_at or not (latest := self._compatible(clu_id)):
             return None
-        if same_version(latest, self.installed(clu_id) or ""):
+        if version_key(latest) <= version_key(self.installed(clu_id) or ""):
             return latest
         if self._confirmed_offers.get(clu_id) == (
             profile_signature(self.profiles[clu_id]), version_key(latest)
@@ -281,7 +287,11 @@ class FirmwareChecks:
         return (
             clu_id in self._scheduled
             or profile is None
-            or (self.physical_subentry_id is not None and "modules" not in profile)
+            or (
+                self.physical_subentry_id is not None
+                and self.clus[clu_id].device_type == CLU_Z_WAVE
+                and "modules" not in profile
+            )
             or bool(installed and not same_version(profile["fwVer"], installed))
             or (self._compatible(clu_id) is not None and self.latest(clu_id) is None)
         )
@@ -358,7 +368,10 @@ class FirmwareChecks:
         profile = await read_clu_profile(clu, self.encryption)
         if profile is not None:
             observed = self._version_sample(clu_id)
-            if observed and not same_version(observed, profile["fwVer"]):
+            # Gate HTTP's cached CONFIG.JSON is usable only with live version feedback.
+            if (observed is None and clu.device_type == CLU_GATE_HTTP) or (
+                observed is not None and not same_version(observed, profile["fwVer"])
+            ):
                 observed = await self._read_version(clu_id)
                 if observed is None or not same_version(observed, profile["fwVer"]):
                     profile = None

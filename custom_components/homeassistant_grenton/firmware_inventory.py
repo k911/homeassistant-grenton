@@ -92,8 +92,8 @@ def _read_modules(report: dict[str, Any]) -> list[CluModule]:
 
 
 def firmware_check_index(device_type: str | None) -> str | None:
-    """Return the version index for CLUs with reliable inventory refreshes."""
-    if device_type == CLU_Z_WAVE:
+    """Return the live version index for CLUs supported by firmware checks."""
+    if device_type in (CLU_Z_WAVE, CLU_GATE_HTTP):
         return attribute_index(device_type, "FirmwareVersion")
     return None
 

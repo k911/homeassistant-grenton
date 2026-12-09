@@ -62,7 +62,7 @@ def compatible_release(
     signature: HardwareSignature,
     installed: str,
 ) -> str | None:
-    """Compare only installed builds listed for this exact hardware signature."""
+    """Report stable for listed builds and builds already ahead of stable."""
     versions = catalog.get(signature)
     if not versions:
         return None
@@ -70,6 +70,7 @@ def compatible_release(
         key = version_key(installed)
     except ValueError:
         return None
-    if key not in versions:
+    latest = max(versions)
+    if key not in versions and key < latest:
         return None
-    return versions[max(versions)][0]
+    return versions[latest][0]
