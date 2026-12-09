@@ -31,6 +31,7 @@ from .domain.state_object import GrentonAttributeValueObject
 from .firmware_inventory import (
     CONF_CLU_INVENTORY,
     CluProfile,
+    async_register_clu_mac,
     firmware_check_index,
     profile_signature,
     read_clu_profile,
@@ -368,15 +369,19 @@ class FirmwareChecks:
             self._retry_at[clu_id] = monotonic() + INVENTORY_RETRY_DELAY
             return
 
+        if "mac" not in profile and (mac := self.profiles.get(clu_id, {}).get("mac")):
+            profile["mac"] = mac
         self.profiles[clu_id] = profile
         self._versions[clu_id] = profile["fwVer"]
         self._scheduled.discard(clu_id)
         self._retry_at.pop(clu_id, None)
         if latest := self._compatible(clu_id):
             self._confirmed_offers[clu_id] = (profile_signature(profile), version_key(latest))
+        profiles = self.entry.data.get(CONF_CLU_INVENTORY, {}) | self.profiles
         self.hass.config_entries.async_update_entry(
-            self.entry, data={**self.entry.data, CONF_CLU_INVENTORY: self.profiles.copy()}
+            self.entry, data={**self.entry.data, CONF_CLU_INVENTORY: profiles}
         )
+        async_register_clu_mac(self.hass, self.entry.entry_id, clu, profile)
         self.async_register_discovered_modules()
 
     async def _stop(self, _event) -> None:

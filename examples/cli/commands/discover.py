@@ -128,6 +128,8 @@ def _format_variables(result: dict) -> str:
 def _format_clu(result: dict) -> str:
     clu = result["clu"]
     lines = [f"CLU           {clu['name']}  ({clu['serial']})", f"Object        {clu['object']}"]
+    if mac := clu.get("mac"):
+        lines.append(f"MAC address   {mac}")
     if model := clu.get("model"):
         lines.append(f"Model         {model}")
     lines.extend(_inventory_lines(clu))

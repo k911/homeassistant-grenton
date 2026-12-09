@@ -231,7 +231,10 @@ def test_discover_clu_uses_the_inventory_profile_without_polling_attributes(
     config.touch()
     clu = GrentonClu("CLU828599", "221003443", "Custom CLU", "192.0.2.1", 1234)
     encryption = object()
-    inventory = {**INVENTORY, "hwType": 19, "hwVer": 1, "fwType": 3, "fwApiVer": 515}
+    inventory = {
+        **INVENTORY, "hwType": 19, "hwVer": 1, "fwType": 3, "fwApiVer": 515,
+        "mac": "02:00:00:00:00:01",
+    }
     argv = ["discover", "clu", "--clu", clu.name, "--config", str(config), "--output", "json"]
     if catalog_revision is not None:
         (tmp_path / "clu_test.xml").write_text(f'''
@@ -277,6 +280,7 @@ end
     result = json.loads(capsys.readouterr().out)
     assert result["clu"]["object"] == "CLU828599"
     assert result["clu"]["firmware_api"] == 515
+    assert result["clu"]["mac"] == "02:00:00:00:00:01"
     assert result["scripts"] == [
         {"name": "Example", "parameters": ["enabled", "count"]},
         {"name": "NoArgs", "parameters": []},
@@ -302,6 +306,7 @@ def test_discover_clu_reports_unavailable_source_alongside_attributes():
     ])):
         result = asyncio.run(discover_clu(clu, object(), timeout=3, catalog=None))
     assert result["attributes"]
+    assert result["clu"]["mac"] is None
     assert result["scripts"] == []
     assert result["script_error"] == "Transfer timed out"
 

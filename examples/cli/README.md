@@ -264,7 +264,8 @@ python3 main.py discover clu --clu CLU_Z_WAVE_1 --catalog /path/to/interfaces --
 ```
 
 The command reads the CLU's existing `CONFIG.JSON` once for its hardware and
-firmware profile. It lists the built-in known attributes unless `--catalog`
+firmware profile and reported MAC address. JSON exposes the address as `clu.mac`.
+It lists the built-in known attributes unless `--catalog`
 supplies a unique matching controller XML. A catalog match includes the native
 attribute indexes, types, units, and read/write flags. These are definitions
 from the interface, independent of the current values.

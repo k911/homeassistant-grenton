@@ -446,11 +446,17 @@ async def discover_clu(clu, encryption, *, timeout: float, catalog: Path | None)
     inventory = await download_file(
         clu, encryption, r"a:\CONFIG.JSON", timeout=timeout, max_bytes=MAX_FILE_BYTES,
     )
-    metadata = _hardware_metadata(_read_inventory(inventory, clu.serial_number))
+    report = _read_inventory(inventory, clu.serial_number)
+    metadata = _hardware_metadata(report)
+    mac = report.get("mac")
     profile = _hardware_profile(metadata)
     descriptor = _clu_descriptor(catalog, profile) if catalog is not None and profile is not None else None
     result = {
-        "clu": {"name": clu.name, "serial": clu.serial_number, "object": clu.object_name, **metadata},
+        "clu": {
+            "name": clu.name, "serial": clu.serial_number, "object": clu.object_name,
+            "mac": (mac.strip() or None) if isinstance(mac, str) else None,
+            **metadata,
+        },
         "attribute_source": "built-in",
         "descriptor": None,
         "attributes": [

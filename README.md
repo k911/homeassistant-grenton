@@ -114,6 +114,10 @@ Expand the Grenton entry under **Settings → Devices & services** to see two gr
 **Widgets and virtual objects** contains imported widgets and exposed CLU variables.
 **Physical devices** contains the controllers and any TF-BUS or Z-WAVE modules
 identified by serial number in the CLU inventory. Module entries are read-only.
+Setup and reconfiguration register the MAC address reported by each controller.
+Home Assistant can use it to identify linked devices across integrations that
+register the same MAC address. Reconfigure an existing Grenton entry to load a
+missing controller MAC address.
 
 Under **Configure → Configure CLU**, select a controller:
 

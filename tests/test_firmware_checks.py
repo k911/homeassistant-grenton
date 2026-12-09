@@ -1,11 +1,14 @@
 """Regression coverage for read-only firmware offers and CLU traffic."""
 
 import asyncio
+import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
+from homeassistant.helpers import device_registry as dr
+from test_clu_scripts import make_entry, make_hass
 
 from custom_components.homeassistant_grenton import firmware
 from custom_components.homeassistant_grenton.domain.api.firmware_catalog import (
@@ -15,6 +18,7 @@ from custom_components.homeassistant_grenton.domain.api.firmware_catalog import 
 from custom_components.homeassistant_grenton.domain.clu import GrentonClu
 from custom_components.homeassistant_grenton.firmware_inventory import (
     CONF_CLU_INVENTORY,
+    async_register_clu_mac,
     collect_setup_inventory,
     read_clu_profile,
 )
@@ -227,6 +231,7 @@ def test_inventory_extracts_module_identity_and_optional_firmware():
         _, clu = checks_for("5.15.24-2635")
         response = {
             **profile("5.15.24-2635"),
+            "mac": "02-AB-CD-EF-01-23",
             "tfbusDevices": [{"sn": 261000002, "fwVer": " 1.2.7 "}, {"sn": 0}],
             "zwaveDevices": [{"sn": "330000004"}, {"sn": True}, {}],
         }
@@ -235,6 +240,7 @@ def test_inventory_extracts_module_identity_and_optional_firmware():
             AsyncMock(return_value=response),
         ):
             captured = await read_clu_profile(clu, object())
+        assert captured["mac"] == "02:ab:cd:ef:01:23"
         assert captured["modules"] == [
             {"bus": "TF-BUS", "sn": "261000002", "fwVer": "1.2.7"},
             {"bus": "Z-WAVE", "sn": "330000004"},
@@ -259,21 +265,23 @@ def test_setup_inventory_refreshes_fields_and_preserves_matching_cached_profiles
             ],
         }
         new = profile("5.15.32-2647")
-        previous_gate = {**profile("1.4.2-2346"), "sn": "521000001", "hwType": 18}
+        previous_gate = {
+            **profile("1.4.2-2346"), "sn": "521000001", "hwType": 18, "mac": "02:00:00:00:00:01",
+        }
         with patch(
             "custom_components.homeassistant_grenton.firmware_inventory.read_clu_profile",
-            AsyncMock(side_effect=[new, None]),
+            AsyncMock(side_effect=[new, previous_gate, None, None]),
         ) as read:
-            assert await collect_setup_inventory(interface, {}) == {"CLU1": new}
+            assert await collect_setup_inventory(interface, {}) == {"CLU1": new, "GATE": previous_gate}
             assert await collect_setup_inventory(
                 interface, {"CLU1": new, "GATE": previous_gate, "removed": new},
-            ) == {"CLU1": new}
-            assert [call.args[0].id for call in read.await_args_list] == ["CLU1", "CLU1"]
+            ) == {"CLU1": new, "GATE": previous_gate}
+            assert [call.args[0].id for call in read.await_args_list] == ["CLU1", "GATE", "CLU1", "GATE"]
 
     asyncio.run(run())
 
 
-def test_gate_only_entry_has_no_firmware_inventory_checks_or_menu():
+def test_gate_reads_saved_mac_without_enabling_firmware_checks_or_menu():
     async def run():
         gate = GrentonClu("GATE", "521000001", "Gate", "192.0.2.2", 1234)
         entry = SimpleNamespace(
@@ -283,12 +291,28 @@ def test_gate_only_entry_has_no_firmware_inventory_checks_or_menu():
         checks = firmware.FirmwareChecks(SimpleNamespace(), entry, object(), [gate], object())
         checks.start()
         assert not checks.clus and not checks._started
-        with patch(
-            "custom_components.homeassistant_grenton.firmware_inventory.fetch_report",
-            new_callable=AsyncMock,
-        ) as fetch:
-            assert await read_clu_profile(gate, object()) is None
+        report = {
+            **profile("1.4.2-2346"), "sn": gate.serial_number, "hwType": 18,
+            "mac": "02:00:00:00:00:02",
+        }
+        encryption = object()
+        with (
+            patch(
+                "custom_components.homeassistant_grenton.firmware_inventory.fetch_report",
+                new_callable=AsyncMock,
+            ) as fetch,
+            patch(
+                "custom_components.homeassistant_grenton.firmware_inventory.download_file",
+                AsyncMock(side_effect=[
+                    json.dumps(report).encode(), json.dumps({**report, "sn": "wrong"}).encode(),
+                ]),
+            ) as download,
+        ):
+            assert (await read_clu_profile(gate, encryption))["mac"] == "02:00:00:00:00:02"
+            assert await read_clu_profile(gate, encryption) is None
             fetch.assert_not_awaited()
+            assert download.await_count == 2
+            download.assert_awaited_with(gate, encryption, r"a:\CONFIG.JSON", timeout=4, max_bytes=1_000_000)
 
         flow = GrentonOptionsFlow()
         flow.hass = SimpleNamespace()
@@ -301,6 +325,42 @@ def test_gate_only_entry_has_no_firmware_inventory_checks_or_menu():
         ):
             menu = await flow.async_step_init()
         assert menu["menu_options"] == ["clu_read_settings", "entity_list"]
+
+    asyncio.run(run())
+
+
+def test_clu_mac_links_matching_registry_devices_across_config_entries(tmp_path):
+    async def run():
+        entry = make_entry()
+        omada_entry = make_entry("omada-entry")
+        object.__setattr__(omada_entry, "domain", "tplink_omada")
+        hass = await make_hass(tmp_path, [entry, omada_entry])
+        registry = dr.async_get(hass)
+        clu = GrentonClu("CLU1", "221000001", "Main CLU", "192.0.2.1", 1234)
+        other_clu = GrentonClu("CLU2", "221000002", "Other CLU", "192.0.2.2", 1234)
+        mac = (dr.CONNECTION_NETWORK_MAC, "02:ab:cd:ef:01:23")
+        old_mac = (dr.CONNECTION_NETWORK_MAC, "02:ab:cd:ef:01:01")
+        grenton_device = registry.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={("grenton", "clu_CLU1")},
+            connections={old_mac},
+        )
+        other_device = registry.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={("grenton", "clu_CLU2")},
+        )
+        omada_device = registry.async_get_or_create(
+            config_entry_id=omada_entry.entry_id, connections={mac},
+        )
+        inventory = {**profile("5.15.24-2635"), "mac": "02-AB-CD-EF-01-23"}
+        async_register_clu_mac(hass, entry.entry_id, clu, {**inventory, "sn": other_clu.serial_number})
+        assert registry.async_get(grenton_device.id).connections == {old_mac}
+        async_register_clu_mac(hass, entry.entry_id, clu, inventory)
+        async_register_clu_mac(hass, entry.entry_id, other_clu, {**inventory, "sn": other_clu.serial_number})
+        assert registry.async_get(grenton_device.id).connections == {mac}
+        assert registry.async_get(other_device.id).connections == set()
+        assert {device.id for device in registry.async_get_devices(connections={mac})} == {
+            grenton_device.id, omada_device.id,
+        }
+        await hass.async_stop()
 
     asyncio.run(run())
 

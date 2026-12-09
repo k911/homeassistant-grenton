@@ -22,6 +22,7 @@ from .domain.entities.value_v2 import ValueV2Configuration, configured_value_v2_
 from .dto.mobile_interface import GrentonMobileInterfaceDto
 from .entity_groups import async_prepare_entity_groups
 from .firmware import MODULE_ID_PREFIX, FirmwareChecks
+from .firmware_inventory import CONF_CLU_INVENTORY, async_register_clu_mac
 from .frontend import async_register_scene_editor
 from .integration_config import GrentonConfigEntry, GrentonConfigEntryData, RuntimeData
 from .mappers.device_mapper import DeviceMapper
@@ -90,6 +91,9 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
             hass, config_entry
         )
         await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
+        profiles = config_entry.data.get(CONF_CLU_INVENTORY, {})
+        for clu in clus:
+            async_register_clu_mac(hass, config_entry.entry_id, clu, profiles.get(clu.id))
         firmware_checks.async_register_discovered_modules()
     except BaseException:
         await firmware_checks.async_shutdown()
