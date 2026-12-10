@@ -107,6 +107,7 @@ class GrentonCoordinator(DataUpdateCoordinator):
         self._stop_listener: Callable[[], None] | None = None
         self._realtime_keys: dict[str, set[StateKey]] = {clu.id: set() for clu in clus}
         self._slow_keys: dict[str, set[StateKey]] = {clu.id: set() for clu in clus}
+        self._disabled_read_keys: dict[str, set[StateKey]] = {clu.id: set() for clu in clus}
         self._conditional_large_keys: dict[str, set[StateKey]] = {
             clu.id: set() for clu in clus
         }
@@ -181,7 +182,7 @@ class GrentonCoordinator(DataUpdateCoordinator):
             self.connection_health[clu_id].connected is not False,
             frozenset(
                 key
-                for key in self._realtime_keys[clu_id]
+                for key in self._active_realtime_keys(clu_id)
                 if not self._realtime_key_fresh(clu_id, key)
             ),
         )
@@ -312,6 +313,34 @@ class GrentonCoordinator(DataUpdateCoordinator):
             return GrentonCluStateVariableKey(state.index)
         return GrentonCluStateAttributeKey(state.object_name, state.index)
 
+    def set_enabled_entity_reads(
+        self,
+        disabled_sources: list[GrentonStateObject],
+        enabled_sources: list[GrentonStateObject],
+    ) -> None:
+        """Suspend sources used only by disabled entities."""
+        if self._stopping:
+            return
+        disabled: dict[str, set[StateKey]] = {clu.id: set() for clu in self.clus}
+        for source in disabled_sources:
+            if source.clu_id in disabled:
+                disabled[source.clu_id].add(self._state_key(source))
+        for source in enabled_sources:
+            if source.clu_id in disabled:
+                disabled[source.clu_id].discard(self._state_key(source))
+        for clu in self.clus:
+            clu_id = clu.id
+            # Uptime is also used to detect CLU restarts.
+            if (index := attribute_index(clu.device_type, "Uptime")) is not None:
+                disabled[clu_id].discard(GrentonCluStateAttributeKey(clu.object_name, index))
+            changed = self._disabled_read_keys[clu_id] ^ disabled[clu_id]
+            self._disabled_read_keys[clu_id] = disabled[clu_id]
+            if changed & self._realtime_keys[clu_id]:
+                self._registration_changed[clu_id].set()
+
+    def _active_realtime_keys(self, clu_id: str) -> set[StateKey]:
+        return self._realtime_keys[clu_id] - self._disabled_read_keys[clu_id]
+
     async def _send_register(
         self, clu_id: str, required_keys: set[StateKey] | None = None
     ) -> set[StateKey]:
@@ -345,10 +374,9 @@ class GrentonCoordinator(DataUpdateCoordinator):
 
         clu_state = self.state.clus[clu_id]
 
-        # Check if there are any states to register
+        active = self._active_realtime_keys(clu_id)
         if not self._realtime_keys[clu_id] or (
-            required_keys is not None
-            and required_keys.isdisjoint(self._realtime_keys[clu_id])
+            required_keys is not None and required_keys.isdisjoint(active)
         ):
             _LOGGER.debug("[%s] No component states to register", clu_id)
             return set()
@@ -357,8 +385,9 @@ class GrentonCoordinator(DataUpdateCoordinator):
             keys = [
                 key
                 for key in clu_state.get_subscription_order()
-                if key in self._realtime_keys[clu_id]
+                if key in active
             ]
+            # An empty set retires the last remote subscription group.
             versions = self._report_versions[clu_id].copy()
             started_at = monotonic()
             values = (
@@ -545,9 +574,9 @@ class GrentonCoordinator(DataUpdateCoordinator):
         if required_states is None:
             received = await self._send_register(clu_id)
             received |= await self._send_slow_poll(clu_id)
-            required = self._realtime_keys[clu_id] | {
+            required = self._active_realtime_keys(clu_id) | {
                 key
-                for key in self._slow_keys[clu_id]
+                for key in self._slow_keys[clu_id] - self._disabled_read_keys[clu_id]
                 if self._slow_poll_enabled(clu_id, key)
             }
             return required <= received
@@ -621,7 +650,10 @@ class GrentonCoordinator(DataUpdateCoordinator):
                 for key in self.state.clus[clu_id].get_subscription_order()
                 if key in self._slow_keys[clu_id]
                 and self._conditional_slow_key(clu_id, key) == conditional
-                and (required_keys is None or key in required_keys)
+                and (
+                    key not in self._disabled_read_keys[clu_id]
+                    if required_keys is None else key in required_keys
+                )
             ]
             for batch in api.state_read_batches(candidates):
                 await self._registrations_idle[clu_id].wait()
@@ -636,7 +668,10 @@ class GrentonCoordinator(DataUpdateCoordinator):
                         if key in self._slow_keys[clu_id]
                         and (
                             required_keys is not None
-                            or self._slow_poll_enabled(clu_id, key)
+                            or (
+                                key not in self._disabled_read_keys[clu_id]
+                                and self._slow_poll_enabled(clu_id, key)
+                            )
                         )
                     ]
                     if not keys:
@@ -755,6 +790,8 @@ class GrentonCoordinator(DataUpdateCoordinator):
         # Keepalive and renewal clocks start before startup reads: a slow CLU
         # or many slow-read batches must not postpone the first renewal.
         self._ping_task = asyncio.create_task(self._ping_loop())
+        for changed in self._registration_changed.values():
+            changed.clear()
         self._register_task = asyncio.create_task(self._register_loop())
 
         # Send initial registrations
@@ -765,12 +802,12 @@ class GrentonCoordinator(DataUpdateCoordinator):
             retries = [
                 self._send_register(
                     clu_id,
-                    self._realtime_keys[clu_id]
+                    self._active_realtime_keys(clu_id)
                     - (result if isinstance(result, set) else set()),
                 )
                 for clu_id, result in zip(self.state.clus, results)
                 if not isinstance(result, set)
-                or not self._realtime_keys[clu_id] <= result
+                or not self._active_realtime_keys(clu_id) <= result
             ]
             if retries:
                 await asyncio.gather(*retries, return_exceptions=True)

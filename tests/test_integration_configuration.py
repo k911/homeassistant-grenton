@@ -126,6 +126,7 @@ def test_setup_does_not_attach_device_configuration_links(tmp_path):
             ),
             patch("custom_components.homeassistant_grenton._cleanup_orphans"),
             patch("custom_components.homeassistant_grenton.async_prepare_entity_groups", new_callable=AsyncMock),
+            patch("custom_components.homeassistant_grenton.async_track_entity_reads"),
         ):
             await async_setup_entry(hass, entry)
         for entity in [*device.entities, *entry.runtime_data.clu_entities]:

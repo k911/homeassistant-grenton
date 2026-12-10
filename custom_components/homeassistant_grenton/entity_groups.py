@@ -1,8 +1,9 @@
-from collections.abc import Iterator
+from asyncio import Handle
+from collections.abc import Collection, Iterator
 from types import MappingProxyType
 
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
@@ -10,7 +11,9 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.translation import async_get_translations
 
 from .const import DOMAIN
+from .domain.entities.base import GrentonStateEntity
 from .domain.entities.clu_variables import CluVariableConfiguration
+from .domain.state_object import GrentonStateObject
 from .integration_config import GrentonConfigEntry, RuntimeData
 
 WIDGETS = "widgets"
@@ -25,6 +28,81 @@ def _grouped_entities(runtime: RuntimeData) -> Iterator[tuple[str, Entity]]:
     for entity in runtime.clu_entities:
         group = WIDGETS if isinstance(entity, CluVariableConfiguration) else PHYSICAL
         yield group, entity
+
+
+@callback
+def async_track_entity_reads(
+    hass: HomeAssistant,
+    entry: GrentonConfigEntry,
+    required_sources: Collection[GrentonStateObject],
+) -> None:
+    """Apply registry settings before the first CLU read and after user changes."""
+    registry = er.async_get(hass)
+    devices = dr.async_get(hass)
+    consumers = [
+        (entity, sources)
+        for _, entity in _grouped_entities(entry.runtime_data)
+        if isinstance(entity, GrentonStateEntity) and (sources := entity.read_sources)
+    ]
+    pending: Handle | None = None
+
+    @callback
+    def update_reads() -> None:
+        nonlocal pending
+        pending = None
+        by_uid = {
+            row.unique_id: row
+            for row in er.async_entries_for_config_entry(registry, entry.entry_id)
+        }
+        enabled = list(required_sources)
+        disabled: list[GrentonStateObject] = []
+        for entity, sources in consumers:
+            row = by_uid.get(entity.unique_id or "")
+            if row is not None:
+                is_disabled = row.disabled_by is not None
+            else:
+                is_disabled = (
+                    entry.pref_disable_new_entities or not entity.entity_registry_enabled_default
+                )
+                if not is_disabled and (info := entity.device_info):
+                    is_disabled = any(
+                        device.disabled_by is not None
+                        for identifier in info.identifiers
+                        if (device := devices.async_get_device_by_identifier(
+                            identifier, entry.entry_id
+                        )) is not None
+                    )
+            (disabled if is_disabled else enabled).extend(sources)
+        entry.runtime_data.coordinator.set_enabled_entity_reads(disabled, enabled)
+
+    @callback
+    def registry_updated(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        nonlocal pending
+        if pending is None and (row := registry.async_get(event.data["entity_id"])) and (
+            row.config_entry_id == entry.entry_id
+        ):
+            pending = hass.loop.call_soon(update_reads)
+
+    @callback
+    def changes_enabled_state(data: er.EventEntityRegistryUpdatedData) -> bool:
+        return data["action"] == "create" or (
+            data["action"] == "update" and "disabled_by" in data["changes"]
+        )
+
+    unsubscribe = hass.bus.async_listen(
+        er.EVENT_ENTITY_REGISTRY_UPDATED,
+        registry_updated,
+        event_filter=changes_enabled_state,
+    )
+
+    @callback
+    def stop_tracking() -> None:
+        unsubscribe()
+        if pending is not None:
+            pending.cancel()
+
+    entry.async_on_unload(stop_tracking)
+    update_reads()
 
 
 @callback

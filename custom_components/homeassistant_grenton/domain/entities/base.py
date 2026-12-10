@@ -19,6 +19,11 @@ class GrentonStateEntity(CoordinatorEntity[GrentonCoordinator]):
         return [state] if isinstance(state, GrentonStateObject) else []
 
     @property
+    def read_sources(self) -> list[GrentonStateObject]:
+        """Return the sources this entity needs, including settings and controls."""
+        return self.state_sources
+
+    @property
     def available(self) -> bool:
         return super().available and self.coordinator.states_available(
             self.state_sources

@@ -120,6 +120,18 @@ class GrentonEntityRollerShutterV3(BaseGrentonEntity, CoverEntity, ConfigurableE
         return sources
 
     @property
+    def read_sources(self) -> list[GrentonStateObject]:
+        return [
+            source
+            for source in (
+                self.cover_state, self.cover_position, self.cover_tilt_position,
+                self.up_state, self.down_state, *self.setting_states.values(),
+                self.legacy_max_time,
+            )
+            if source is not None
+        ]
+
+    @property
     def current_cover_position(self) -> int | None:
         value = self._number(self.cover_position)
         reverse = self._reversed

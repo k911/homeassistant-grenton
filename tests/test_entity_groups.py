@@ -11,14 +11,94 @@ from homeassistant.helpers import entity_registry as er
 from test_clu_scripts import make_entry, make_hass
 from test_clu_state import coordinator, make_clu, register_platforms
 from test_on_off_configuration import widget
+from test_value_v2_configuration import double_widget, widget as value_widget
 
 from custom_components.homeassistant_grenton import _cleanup_orphans
 from custom_components.homeassistant_grenton.domain.entities.clu_state import clu_entities
-from custom_components.homeassistant_grenton.entity_groups import async_prepare_entity_groups
+from custom_components.homeassistant_grenton.entity_groups import (
+    async_prepare_entity_groups,
+    async_track_entity_reads,
+)
 from custom_components.homeassistant_grenton.firmware import FirmwareChecks
 from custom_components.homeassistant_grenton.firmware_inventory import CluProfile
 from custom_components.homeassistant_grenton.integration_config import RuntimeData
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
+
+
+@pytest.mark.parametrize("slow", [False, True])
+def test_disabled_double_value_reads_follow_entity_and_device_registry(tmp_path, slow):
+    async def run():
+        entry = make_entry()
+        hass = await make_hass(tmp_path, [entry])
+        coord = coordinator(hass, entry, [make_clu("clu2", prefix="521" if slow else "221")])
+        double = DeviceMapper.to_domain(double_widget(), coord)
+        value = value_widget()
+        payload = value.model_dump()
+        payload["id"] = "garage_copy"
+        payload["object"]["value"]["index"] = "4"
+        shared = DeviceMapper.to_domain(type(value).model_validate(payload), coord)
+        entry.runtime_data = RuntimeData(coord, [double, shared])
+
+        registry = er.async_get(hass)
+        devices = dr.async_get(hass)
+        owners = [
+            devices.async_get_or_create_from_info(config_entry_id=entry.entry_id, device_info=device.device_info)
+            for device in (double, shared)
+        ]
+        left, right, shared_row = [
+            registry.async_get_or_create(
+                "sensor", "grenton", entity.unique_id, config_entry=entry,
+                device_id=owner.id, suggested_object_id=entity.unique_id,
+            )
+            for device, owner in zip((double, shared), owners)
+            for entity in device.entities
+        ]
+        registry.async_update_entity(left.entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+        async_track_entity_reads(hass, entry, ())
+        api = coord._apis["clu2"]
+        api.connect = AsyncMock(return_value=True)
+        api.ping = AsyncMock(return_value=True)
+        api.poll_component_states = AsyncMock(side_effect=lambda keys: [22] * len(keys))
+        subscriptions_retired = asyncio.Event()
+
+        def register(keys, **_):
+            if not keys:
+                subscriptions_retired.set()
+            return [22] * len(keys)
+
+        api.register_component_states = AsyncMock(side_effect=register)
+        read = api.poll_component_states if slow else api.register_component_states
+
+        await coord.async_setup()
+        assert [[key.name for key in call.args[0]] for call in read.await_args_list] == [["4"]]
+        devices.async_update_device(owners[0].id, disabled_by=dr.DeviceEntryDisabler.USER)
+        await hass.async_block_till_done()
+        assert registry.async_get(right.entity_id).disabled_by == er.RegistryEntryDisabler.DEVICE
+        assert await coord.async_refresh_clu_state("clu2")
+        assert [key.name for key in read.await_args.args[0]] == ["4"]
+
+        read.reset_mock()
+        registry.async_update_entity(shared_row.entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+        await hass.async_block_till_done()
+        if not slow:
+            await asyncio.wait_for(subscriptions_retired.wait(), timeout=1)
+        assert await coord.async_refresh_clu_state("clu2")
+        if slow:
+            read.assert_not_awaited()
+        else:
+            assert read.await_count
+            assert all(call.args[0] == [] for call in read.await_args_list)
+
+        devices.async_update_device(owners[0].id, disabled_by=None)
+        await hass.async_block_till_done()
+        assert await coord.async_refresh_clu_state("clu2")
+        assert [key.name for key in read.await_args.args[0]] == ["4"]
+
+        await entry._async_process_on_unload(hass)
+        await coord.async_shutdown()
+        await hass.async_stop()
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("language, widgets_title, physical_title", [

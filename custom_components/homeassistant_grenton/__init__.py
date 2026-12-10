@@ -20,7 +20,7 @@ from .domain.entities.clu_variables import (
 from .domain.entities.on_off import GrentonEntityOnOff
 from .domain.entities.value_v2 import ValueV2Configuration, configured_value_v2_type
 from .dto.mobile_interface import GrentonMobileInterfaceDto
-from .entity_groups import async_prepare_entity_groups
+from .entity_groups import async_prepare_entity_groups, async_track_entity_reads
 from .firmware import MODULE_ID_PREFIX, FirmwareChecks
 from .firmware_inventory import CONF_CLU_INVENTORY, async_register_clu_mac
 from .frontend import async_register_scene_editor
@@ -86,10 +86,11 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
 
     # Setup the coordinator
     try:
-        await coordinator.async_setup()
         firmware_checks.physical_subentry_id = await async_prepare_entity_groups(
             hass, config_entry
         )
+        async_track_entity_reads(hass, config_entry, firmware_checks.states.values())
+        await coordinator.async_setup()
         await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
         profiles = config_entry.data.get(CONF_CLU_INVENTORY, {})
         for clu in clus:
