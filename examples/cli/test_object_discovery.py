@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, call, patch
 
 import pytest
 from commands import create_parser
+from commands.discover import _discover
 from homeassistant_grenton.domain.clu import GrentonClu
 from object_discovery import MAX_FILE_BYTES, discover_clu, discover_object, discover_variables, find_object
 
@@ -47,6 +48,46 @@ CATALOG = '''<module name="IO_MODULE_DIN_8" typeId="1e">
     </object>
   </firmware>
 </module>'''
+
+
+@pytest.mark.parametrize(
+    "flags, has_cache, update_fails, expected, checks_updates",
+    [
+        ([], True, False, None, False),
+        (["--update-catalog"], True, False, None, True),
+        (["--catalog"], True, False, "cached", False),
+        (["--catalog"], False, False, "downloaded", True),
+        (["--catalog"], False, True, None, True),
+        (["--catalog", "--update-catalog"], True, False, "downloaded", True),
+        (["--catalog", "--update-catalog"], True, True, "cached", True),
+        (["--catalog", "manual"], False, False, "manual", False),
+        (["--catalog", "manual", "--update-catalog"], True, False, "manual", True),
+    ],
+)
+def test_catalog_selection_for_discovery(tmp_path, caplog, flags, has_cache, update_fails, expected, checks_updates):
+    manual = tmp_path / "manual"
+    manual.mkdir()
+    args = create_parser().parse_args([
+        "discover", "device", "--object", "DOU6424",
+        *(str(manual) if flag == "manual" else flag for flag in flags),
+    ])
+    result = {"interface": None, "device": {"model": "DIN"}}
+    with (
+        patch("commands.discover.cached_catalog", return_value=tmp_path / "cached" if has_cache else None) as lookup,
+        patch("commands.discover.update_catalog", AsyncMock(
+            return_value=tmp_path / "downloaded", side_effect=TimeoutError() if update_fails else None,
+        )) as refresh,
+        patch("commands.discover.discover_object", AsyncMock(return_value=result)) as discover,
+    ):
+        asyncio.run(_discover(args, object(), object()))
+    assert discover.await_args.kwargs["catalog"] == (tmp_path / expected if expected else None)
+    assert lookup.call_count == (1 if args.catalog == "" else 0)
+    if checks_updates:
+        refresh.assert_awaited_once_with(args.timeout)
+    else:
+        refresh.assert_not_awaited()
+    if update_fails:
+        assert "Could not update the interface catalog" in caplog.text
 
 
 @pytest.mark.parametrize("output", ["text", "json"])
@@ -224,8 +265,9 @@ def test_variable_discovery_accepts_an_empty_registry():
 
 
 @pytest.mark.parametrize("catalog_revision", [None, "00000001", "00000002"])
+@pytest.mark.parametrize("output", ["text", "json"])
 def test_discover_clu_uses_the_inventory_profile_without_polling_attributes(
-    tmp_path, capsys, catalog_revision
+    tmp_path, capsys, catalog_revision, output,
 ):
     config = tmp_path / "config.yaml"
     config.touch()
@@ -235,7 +277,7 @@ def test_discover_clu_uses_the_inventory_profile_without_polling_attributes(
         **INVENTORY, "hwType": 19, "hwVer": 1, "fwType": 3, "fwApiVer": 515,
         "mac": "02:00:00:00:00:01",
     }
-    argv = ["discover", "clu", "--clu", clu.name, "--config", str(config), "--output", "json"]
+    argv = ["discover", "clu", "--clu", clu.name, "--config", str(config), "--output", output]
     if catalog_revision is not None:
         (tmp_path / "clu_test.xml").write_text(f'''
 <CLU hardwareType="00000013" hardwareVersion="{catalog_revision}"
@@ -277,7 +319,12 @@ end
         call(clu, encryption, path, timeout=10, max_bytes=MAX_FILE_BYTES)
         for path in (r"a:\CONFIG.JSON", r"a:\USER.LUA")
     ]
-    result = json.loads(capsys.readouterr().out)
+    stdout = capsys.readouterr().out
+    if output == "text":
+        assert "Example(enabled, count)" in stdout
+        assert ("Attributes (" in stdout) is (catalog_revision is not None)
+        return
+    result = json.loads(stdout)
     assert result["clu"]["object"] == "CLU828599"
     assert result["clu"]["firmware_api"] == 515
     assert result["clu"]["mac"] == "02:00:00:00:00:01"
@@ -285,7 +332,9 @@ end
         {"name": "Example", "parameters": ["enabled", "count"]},
         {"name": "NoArgs", "parameters": []},
     ]
-    if catalog_revision == "00000001":
+    if catalog_revision is None:
+        assert not {"attribute_source", "descriptor", "attributes"} & result.keys()
+    elif catalog_revision == "00000001":
         assert result["attribute_source"] == "catalog"
         assert result["descriptor"] == "clu_test.xml"
         assert result["clu"]["model"] == "CLU_ZWAVE_2"

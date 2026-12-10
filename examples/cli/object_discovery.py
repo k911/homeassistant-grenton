@@ -441,35 +441,39 @@ def _project_scripts(source: bytes) -> list[dict]:
     return [{"name": name, "parameters": parameters} for name, parameters in sorted(scripts.items())]
 
 
-async def discover_clu(clu, encryption, *, timeout: float, catalog: Path | None) -> dict:
-    """List native attributes and project scripts from one CLU's files."""
+async def discover_clu(
+    clu, encryption, *, timeout: float, catalog: Path | None, include_attributes: bool = True,
+) -> dict:
+    """Read CLU identity, project scripts, and optional attribute definitions."""
     inventory = await download_file(
         clu, encryption, r"a:\CONFIG.JSON", timeout=timeout, max_bytes=MAX_FILE_BYTES,
     )
     report = _read_inventory(inventory, clu.serial_number)
     metadata = _hardware_metadata(report)
     mac = report.get("mac")
-    profile = _hardware_profile(metadata)
-    descriptor = _clu_descriptor(catalog, profile) if catalog is not None and profile is not None else None
     result = {
         "clu": {
             "name": clu.name, "serial": clu.serial_number, "object": clu.object_name,
             "mac": (mac.strip() or None) if isinstance(mac, str) else None,
             **metadata,
         },
-        "attribute_source": "built-in",
-        "descriptor": None,
-        "attributes": [
-            {"index": str(index), "name": name}
-            for index, name in DEVICE_ATTRIBUTES.get(clu.device_type, {}).items()
-        ],
     }
-    if descriptor is not None:
-        path, element = descriptor
-        result["clu"]["model"] = element.get("typeName")
-        result["attribute_source"] = "catalog"
-        result["descriptor"] = path.name
-        result["attributes"] = _native_attributes(element)
+    if include_attributes:
+        profile = _hardware_profile(metadata)
+        descriptor = _clu_descriptor(catalog, profile) if catalog is not None and profile is not None else None
+        if descriptor is None:
+            result.update(
+                attribute_source="built-in",
+                descriptor=None,
+                attributes=[
+                    {"index": str(index), "name": name}
+                    for index, name in DEVICE_ATTRIBUTES.get(clu.device_type, {}).items()
+                ],
+            )
+        else:
+            path, element = descriptor
+            result["clu"]["model"] = element.get("typeName")
+            result.update(attribute_source="catalog", descriptor=path.name, attributes=_native_attributes(element))
     try:
         source = await download_file(
             clu, encryption, r"a:\USER.LUA", timeout=timeout, max_bytes=MAX_FILE_BYTES,

@@ -5,7 +5,10 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
+import aiohttp
+
 from config import get_config_path, load_configuration
+from interface_catalog import cached_catalog, update_catalog
 from object_discovery import (
     MAX_FILE_BYTES,
     discover_clu,
@@ -133,9 +136,10 @@ def _format_clu(result: dict) -> str:
     if model := clu.get("model"):
         lines.append(f"Model         {model}")
     lines.extend(_inventory_lines(clu))
-    source = result["descriptor"] or "Built-in attribute list"
-    lines.extend(("", source))
-    lines.extend(_format_attributes(result["attributes"]))
+    if "attributes" in result:
+        source = result["descriptor"] or "Built-in attribute list"
+        lines.extend(("", source))
+        lines.extend(_format_attributes(result["attributes"]))
     if error := result.get("script_error"):
         lines.extend(("", f"Scripts unavailable (USER.LUA)  {error}"))
     else:
@@ -169,15 +173,30 @@ async def _discover(args: argparse.Namespace, clu, encryption) -> tuple[dict, Ca
         result = await discover_variables(clu, encryption, timeout=args.timeout)
         return result, _format_variables
 
-    catalog = Path(args.catalog).expanduser() if args.catalog else None
-    if catalog is not None and not catalog.is_dir():
-        raise ValueError(f"Interface catalog directory does not exist: {catalog}")
+    use_cache = args.catalog == ""
+    if args.catalog:
+        catalog = Path(args.catalog).expanduser()
+        if not catalog.is_dir():
+            raise ValueError(f"Interface catalog directory does not exist: {catalog}")
+    else:
+        catalog = cached_catalog() if use_cache else None
+    if args.update_catalog or (use_cache and catalog is None):
+        try:
+            catalog_update = await update_catalog(args.timeout)
+        except (aiohttp.ClientError, OSError, ValueError) as error:
+            _LOGGER.warning("Could not update the interface catalog (%s)", str(error) or type(error).__name__)
+        else:
+            if use_cache:
+                catalog = catalog_update
     if args.discovery == "virtual-objects":
         result = await discover_virtual_objects(clu, encryption, timeout=args.timeout, catalog=catalog)
         return result, _format_virtual_objects
     if args.discovery == "clu":
-        result = await discover_clu(clu, encryption, timeout=args.timeout, catalog=catalog)
-        if catalog is not None and result["descriptor"] is None:
+        result = await discover_clu(
+            clu, encryption, timeout=args.timeout, catalog=catalog,
+            include_attributes=args.catalog is not None,
+        )
+        if catalog is not None and result.get("descriptor") is None:
             _LOGGER.info("No unique controller interface matched the hardware and firmware profile")
         return result, _format_clu
 

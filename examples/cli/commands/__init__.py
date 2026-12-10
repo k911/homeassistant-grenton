@@ -321,7 +321,14 @@ Examples:
     for mode in (device_parser, devices_parser):
         mode.add_argument("--all-objects", action="store_true", help="List all objects declared on each module")
     for mode in (device_parser, devices_parser, clu_parser, virtual_parser):
-        mode.add_argument("--catalog", default=None, help="Directory of native interface XML files")
+        mode.add_argument(
+            "--catalog", nargs="?", const="", metavar="DIRECTORY",
+            help="Show interface details using this directory or the cache, downloading it if empty",
+        )
+        mode.add_argument(
+            "--update-catalog", action="store_true",
+            help="Check Grenton for interface updates and refresh the local cache",
+        )
     for mode in (device_parser, devices_parser, variables_parser, clu_parser, virtual_parser):
         mode.add_argument("--clu", default="CLU_Z_WAVE_1", help="CLU name (default: CLU_Z_WAVE_1)")
         mode.add_argument("--config", default=None, help="Saved configuration file")
