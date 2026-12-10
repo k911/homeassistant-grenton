@@ -1,9 +1,11 @@
-"""Expose read-only CLU firmware availability in Home Assistant."""
+"""Expose CLU firmware checks and installs for the local interface catalog."""
 
-from homeassistant.components.update import UpdateDeviceClass, UpdateEntity
+from homeassistant.components.update import UpdateDeviceClass, UpdateEntity, UpdateEntityFeature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .domain.api.firmware_catalog import version_key
 from .domain.clu import GrentonClu
@@ -11,6 +13,7 @@ from .domain.entities.clu import clu_device_info
 from .entity_groups import async_add_platform_entities
 from .firmware import FirmwareChecks
 from .integration_config import GrentonConfigEntry
+from .interface_updates import CATALOG_ERRORS, InterfaceCatalogCoordinator, catalog_version
 
 
 class GrentonFirmwareUpdate(UpdateEntity):
@@ -46,6 +49,39 @@ class GrentonFirmwareUpdate(UpdateEntity):
         ))
 
 
+class GrentonInterfaceCatalogUpdate(CoordinatorEntity[InterfaceCatalogCoordinator], UpdateEntity):
+    _attr_has_entity_name = True
+    _attr_translation_key = "interface_catalog"
+    _attr_supported_features = UpdateEntityFeature.INSTALL
+    _attr_title = "Grenton interfaces"
+    _attr_release_summary = "Updates the device definitions stored in Home Assistant."
+
+    def __init__(self, coordinator: InterfaceCatalogCoordinator, entry: GrentonConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"interface_catalog_{entry.unique_id or entry.entry_id}"
+
+    @property
+    def installed_version(self) -> str | None:
+        installed = self.coordinator.data.installed
+        return catalog_version(installed.name) if installed else None
+
+    @property
+    def latest_version(self) -> str | None:
+        return self.coordinator.data.latest
+
+    def version_is_newer(self, latest_version: str, installed_version: str) -> bool:
+        try:
+            return version_key(latest_version) > version_key(installed_version)
+        except ValueError:
+            return latest_version != installed_version
+
+    async def async_install(self, version: str | None, backup: bool, **kwargs) -> None:
+        try:
+            await self.coordinator.async_install_latest()
+        except CATALOG_ERRORS as error:
+            raise HomeAssistantError("Could not install the Grenton interface catalog") from error
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: GrentonConfigEntry,
@@ -54,3 +90,5 @@ async def async_setup_entry(
     async_add_platform_entities(config_entry, async_add_entities, GrentonFirmwareUpdate)
     if firmware_checks := config_entry.runtime_data.firmware_checks:
         firmware_checks.start()
+    if catalog := config_entry.runtime_data.interface_catalog:
+        config_entry.async_create_background_task(hass, catalog.async_request_refresh(), "Grenton interface catalog")

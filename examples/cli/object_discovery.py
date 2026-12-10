@@ -1,29 +1,35 @@
 """Discover devices and variables from a CLU's generated project files."""
 
-import json
 import re
 from collections import Counter
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from clu_management import download_file
 from homeassistant_grenton.domain.device_types import DEVICE_ATTRIBUTES
+from homeassistant_grenton.domain.native_discovery import (
+    IDENTIFIER as _IDENTIFIER,
+    NUMBER as _NUMBER,
+    ObjectProfiles,
+    active_source_lines as _active_source_lines,
+    catalog_objects as _catalog_objects,
+    clu_descriptor as _clu_descriptor,
+    find_object as find_object,
+    hardware_metadata as _hardware_metadata,
+    hardware_profile as _hardware_profile,
+    inventory_devices,
+    lua_number as _lua_number,
+    native_attributes as _native_attributes,
+    native_interface as _native_interface,
+    native_methods as _native_methods,
+    objects_for_device as _objects_for_device,
+    read_inventory as _read_inventory,
+    read_project as _read_project,
+    source_text as _source_text,
+    _check_hardware,
+)
 
 MAX_FILE_BYTES = 1_000_000
-_IDENTIFIER = r"[A-Za-z_][A-Za-z_0-9]*"
-_NUMBER = r"(?:0[xX][0-9a-fA-F]+|[0-9]+)"
-_OBJECT = re.compile(
-    rf'\s*(?P<id>{_IDENTIFIER})\s*=\s*OBJECT:new\(\s*(?P<class>{_NUMBER})\s*,\s*'
-    rf'(?P<module>mm_[0-9]+)\s*,\s*(?P<channel>{_NUMBER})\s*,\s*"(?P=id)"\s*\)\s*;?\s*'
-)
-_MODULE = re.compile(
-    rf'\s*(?P<id>mm_[0-9]+)\s*=\s*OBJECT:new\(\s*2\s*,\s*(?P<serial>{_NUMBER})\s*,\s*'
-    rf'(?P<hardware>{_NUMBER})\s*,\s*"[0-9a-fA-F]+"\s*\)\s*;?\s*(?:--.*)?'
-)
-_LABEL = re.compile(rf"\s*--\s*NAME_IO\s+(?P<label>[^=]+?)\s*=\s*(?P<id>{_IDENTIFIER})\s*")
-_HARDWARE_REVISION = re.compile(r"\bhwVer\s*=\s*0x([0-9a-fA-F]+)\b")
 _VARIABLE_TABLE = re.compile(r"\s*_type\s*=\s*\{\s*\}\s*;?\s*(?:--.*)?")
 _VARIABLE_TYPE = re.compile(
     r'''\s*_type\s*\[\s*(?P<name_quote>["'])(?P<name>[^"'\\]+)(?P=name_quote)\s*\]'''
@@ -31,7 +37,6 @@ _VARIABLE_TYPE = re.compile(
 )
 _SCRIPT_HEADER = re.compile(rf"function\s+(?P<name>{_IDENTIFIER})\s*\((?P<args>[^()]*)\)\s*(?:--.*)?")
 _SCRIPT_INIT = re.compile(r"--\s*BEGIN_INIT")
-_LONG_COMMENT = re.compile(r"--\[(=*)\[")
 _VIRTUAL_OBJECT = re.compile(
     rf'\s*(?P<id>{_IDENTIFIER})\s*=\s*(?P<namespace>OBJECT|GATE):new\(\s*'
     rf'(?P<class>{_NUMBER})\s*,\s*"(?P=id)"\s*\)\s*;?\s*(?:--.*)?'
@@ -39,243 +44,8 @@ _VIRTUAL_OBJECT = re.compile(
 _VIRTUAL_LABEL = re.compile(rf"\s*--\s*NAME_PERIPHERY\s+(?P<label>[^=]+?)\s*=\s*(?P<id>{_IDENTIFIER})\s*")
 
 
-def _lua_number(value: str) -> int:
-    return int(value, 16 if value.lower().startswith("0x") else 10)
-
-
-def _describe_object(obj: dict[str, str], labels: dict[str, set[str]]) -> dict:
-    names = labels.get(obj["id"], set())
-    return {
-        "id": obj["id"],
-        "name": next(iter(names)) if len(names) == 1 else None,
-        "class": _lua_number(obj["class"]),
-        "channel": _lua_number(obj["channel"]),
-    }
-
-
-@dataclass(frozen=True)
-class ProjectDeclarations:
-    objects: list[dict[str, str]]
-    labels: dict[str, set[str]]
-    modules: dict[str, set[tuple[int, int]]]
-
-    def objects_on_module(self, module: str) -> list[dict]:
-        return [
-            _describe_object(obj, self.labels)
-            for obj in self.objects if obj["module"] == module
-        ]
-
-    def module_identity(self, module: str) -> tuple[str, int]:
-        declarations = self.modules.get(module, set())
-        if len(declarations) != 1:
-            raise ValueError(f"No unambiguous module declaration for {module} in OM.LUA")
-        serial, hardware = next(iter(declarations))
-        if serial != int(module.removeprefix("mm_")):
-            raise ValueError(f"Module serial conflicts with its declaration name {module}")
-        return str(serial), hardware
-
-
-def _source_text(source: bytes) -> str:
-    try:
-        return source.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return source.decode("cp1250", errors="replace")
-
-
-def _read_project(source: bytes) -> ProjectDeclarations:
-    objects: list[dict[str, str]] = []
-    labels: dict[str, set[str]] = {}
-    modules: dict[str, set[tuple[int, int]]] = {}
-    for line in _source_text(source).splitlines():
-        if match := _OBJECT.fullmatch(line):
-            objects.append(match.groupdict())
-        elif match := _LABEL.fullmatch(line):
-            labels.setdefault(match["id"], set()).add(match["label"].strip())
-        elif match := _MODULE.fullmatch(line):
-            modules.setdefault(match["id"], set()).add((
-                _lua_number(match["serial"]), _lua_number(match["hardware"]),
-            ))
-    return ProjectDeclarations(objects, labels, modules)
-
-
-def find_object(source: bytes, query: str, *, all_objects: bool = False) -> tuple[dict, list[dict]]:
-    project = _read_project(source)
-    id_matches = [obj for obj in project.objects if obj["id"] == query]
-    matches = id_matches or [
-        obj for obj in project.objects if query in project.labels.get(obj["id"], ())
-    ]
-    if not matches:
-        raise ValueError(f"No physical object named {query!r} found in OM.LUA")
-    if len(matches) != 1:
-        raise ValueError(f"More than one physical object matches {query!r} in OM.LUA")
-    obj = matches[0]
-    module = obj["module"]
-    serial, hardware = project.module_identity(module)
-    matched = {
-        **_describe_object(obj, project.labels),
-        "module_serial": serial,
-        "module_hardware_type": hardware,
-    }
-    related = project.objects_on_module(module) if all_objects else []
-    return matched, related
-
-
-def _read_inventory(inventory: bytes, clu_serial: str) -> dict:
-    report = json.loads(inventory)
-    if not isinstance(report, dict) or str(report.get("sn")) != clu_serial:
-        raise ValueError("CONFIG.JSON does not match the selected CLU serial")
-    return report
-
-
-def _hardware_metadata(record: dict) -> dict:
-    return {
-        "hardware_type": record.get("hwType"),
-        "hardware_revision": record.get("hwVer"),
-        "firmware_type": record.get("fwType"),
-        "firmware_api": record.get("fwApiVer"),
-        "firmware": record.get("fwVer"),
-        "status": record.get("status"),
-    }
-
-
 def _inventory_devices(inventory: bytes, clu_serial: str) -> list[dict]:
-    report = _read_inventory(inventory, clu_serial)
-    devices = []
-    for key, bus in (("tfbusDevices", "TF-BUS"), ("zwaveDevices", "Z-WAVE")):
-        records = report.get(key, [])
-        if not isinstance(records, list) or any(not isinstance(record, dict) for record in records):
-            raise ValueError(f"Invalid {key} in CONFIG.JSON")
-        for record in records:
-            serial = record.get("sn")
-            devices.append({
-                "bus": bus,
-                "serial": str(serial) if type(serial) in (str, int) else None,
-                **_hardware_metadata(record),
-            })
-    return devices
-
-
-def _check_hardware(device: dict, hardware: int) -> None:
-    if str(device["hardware_type"]) != str(hardware):
-        raise ValueError(f"Hardware type for module {device['serial']} differs between the two files")
-
-
-def _objects_for_device(project: ProjectDeclarations, device: dict) -> list[dict]:
-    if not device["serial"]:
-        raise ValueError("Module serial unavailable in CONFIG.JSON")
-    module = f"mm_{device['serial']}"
-    objects = project.objects_on_module(module)
-    if objects or module in project.modules:
-        _, hardware = project.module_identity(module)
-        _check_hardware(device, hardware)
-    return objects
-
-
-@dataclass(frozen=True)
-class CatalogObject:
-    descriptor: str
-    model: str | None
-    channels: int
-    element: ET.Element
-
-
-type HardwareProfile = tuple[int, int, int, int]
-type ObjectProfiles = dict[int, list[CatalogObject]]
-
-
-def _hardware_profile(device: dict) -> HardwareProfile | None:
-    selectors = tuple(str(device[key]) for key in (
-        "hardware_type", "hardware_revision", "firmware_type", "firmware_api",
-    ))
-    if not all(value.isascii() and value.isdecimal() for value in selectors):
-        return None
-    hardware, revision, firmware_type, version = (int(value) for value in selectors)
-    return hardware, revision, firmware_type, version
-
-
-def _catalog_objects(catalog: Path, devices: Iterable[dict]) -> dict[HardwareProfile, ObjectProfiles]:
-    requested = {profile for device in devices if (profile := _hardware_profile(device)) is not None}
-    hardware_types = {profile[0] for profile in requested}
-    objects: dict[HardwareProfile, ObjectProfiles] = {}
-    if not requested:
-        return objects
-    for path in sorted(catalog.glob("module_*.xml")):
-        if path.stat().st_size > MAX_FILE_BYTES:
-            continue
-        try:
-            root = ET.parse(path, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))).getroot()
-            if root.tag != "module":
-                continue
-            hardware = int(root.get("typeId", ""), 16)
-            if hardware not in hardware_types:
-                continue
-        except (ET.ParseError, ValueError):
-            continue
-        revisions = {
-            int(match[1], 16) for child in root if child.tag is ET.Comment
-            if (match := _HARDWARE_REVISION.search(child.text or ""))
-        }
-        if len(revisions) != 1:
-            continue
-        revision = next(iter(revisions))
-        for firmware in root.findall("firmware"):
-            try:
-                firmware_selector = (
-                    int(firmware.get("typeId", ""), 16), int(firmware.get("version", ""), 16),
-                )
-            except ValueError:
-                continue
-            profile = (hardware, revision, *firmware_selector)
-            if profile not in requested:
-                continue
-            classes = objects.setdefault(profile, {})
-            for native in firmware.findall("object"):
-                try:
-                    native_class = int(native.get("class", ""))
-                    channels = int(native.get("count", ""))
-                except ValueError:
-                    continue
-                classes.setdefault(native_class, []).append(
-                    CatalogObject(path.name, root.get("name"), channels, native)
-                )
-    return objects
-
-
-def _native_interface(objects: ObjectProfiles, obj: dict) -> dict | None:
-    matches = [
-        entry for entry in objects.get(obj["class"], ()) if obj["channel"] < entry.channels
-    ]
-    if len(matches) != 1:
-        return None
-    entry = matches[0]
-    native = entry.element
-    return {
-        "descriptor": entry.descriptor,
-        "model": entry.model,
-        "object_type": native.get("name"),
-        "attributes": _native_attributes(native),
-        "methods": _native_methods(native),
-    }
-
-
-def _interface_container(element: ET.Element) -> ET.Element:
-    interface = element.find("interface")
-    return interface if interface is not None else element
-
-
-def _native_attributes(element: ET.Element) -> list[dict]:
-    fields = ("index", "name", "type", "unit", "range", "get", "set")
-    return [
-        {key: feature.attrib[key] for key in fields if key in feature.attrib}
-        for feature in _interface_container(element).findall("features/feature")
-    ]
-
-
-def _native_methods(element: ET.Element) -> list[dict]:
-    return [
-        {**method.attrib, "parameters": [dict(param.attrib) for param in method.findall("param")]}
-        for method in _interface_container(element).findall("methods/method")
-    ]
+    return inventory_devices(_read_inventory(inventory, clu_serial))
 
 
 def _enrich_device(device: dict, objects: list[dict], catalog: ObjectProfiles) -> None:
@@ -389,40 +159,6 @@ async def discover_variables(clu, encryption, *, timeout: float) -> dict:
         "clu": {"name": clu.name, "serial": clu.serial_number},
         "variables": [{"name": name, "type": kind} for name, kind in sorted(variables.items())],
     }
-
-
-def _clu_descriptor(catalog: Path, profile: HardwareProfile) -> tuple[Path, ET.Element] | None:
-    matches = []
-    selectors = ("hardwareType", "hardwareVersion", "firmwareType", "firmwareVersion")
-    for path in sorted(catalog.glob("clu*.xml")):
-        if path.stat().st_size > MAX_FILE_BYTES:
-            continue
-        try:
-            root = ET.parse(path).getroot()
-            if root.tag != "CLU":
-                continue
-            candidate = tuple(int(root.attrib[key], 16) for key in selectors)
-        except (ET.ParseError, KeyError, ValueError):
-            continue
-        if candidate == profile:
-            matches.append((path, root))
-    return matches[0] if len(matches) == 1 else None
-
-
-def _active_source_lines(source: bytes) -> Iterator[str]:
-    comment_end = None
-    for line in _source_text(source).splitlines():
-        if comment_end is not None:
-            if comment_end in line:
-                comment_end = None
-            continue
-        text = line.strip()
-        if comment := _LONG_COMMENT.match(text):
-            closing = f"]{comment[1]}]"
-            if closing not in text[comment.end():]:
-                comment_end = closing
-            continue
-        yield line
 
 
 def _project_scripts(source: bytes) -> list[dict]:

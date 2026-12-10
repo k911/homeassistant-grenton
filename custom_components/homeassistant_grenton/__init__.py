@@ -20,18 +20,21 @@ from .domain.entities.clu_variables import (
 from .domain.entities.on_off import GrentonEntityOnOff
 from .domain.entities.value_v2 import ValueV2Configuration, configured_value_v2_type
 from .dto.mobile_interface import GrentonMobileInterfaceDto
-from .entity_groups import async_prepare_entity_groups, async_track_entity_reads
-from .firmware import MODULE_ID_PREFIX, FirmwareChecks
+from .entity_groups import PHYSICAL, async_prepare_entity_groups, async_track_entity_reads
+from .firmware import FirmwareChecks
 from .firmware_inventory import CONF_CLU_INVENTORY, async_register_clu_mac
 from .frontend import async_register_scene_editor
 from .integration_config import GrentonConfigEntry, GrentonConfigEntryData, RuntimeData
+from .interface_updates import async_get_interface_catalog
 from .mappers.device_mapper import DeviceMapper
+from .physical_discovery import CONF_PHYSICAL_MODULES, MODULE_ID_PREFIX
+from .physical_entities import async_register_native_modules, load_native_definitions, native_entities
 from .services import async_setup_services
-from .update import GrentonFirmwareUpdate
+from .update import GrentonFirmwareUpdate, GrentonInterfaceCatalogUpdate
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.SWITCH, Platform.SENSOR, Platform.LIGHT, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.NUMBER, Platform.COVER, Platform.CAMERA, Platform.CLIMATE, Platform.UPDATE]
+PLATFORMS: list[Platform] = [Platform.SWITCH, Platform.SENSOR, Platform.LIGHT, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.NUMBER, Platform.COVER, Platform.CAMERA, Platform.CLIMATE, Platform.UPDATE, Platform.SELECT]
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Make CLU actions available even before a config entry is loaded."""
@@ -79,15 +82,42 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
         GrentonFirmwareUpdate(firmware_checks, clu)
         for clu in firmware_checks.clus.values()
     )
+    catalog = async_get_interface_catalog(hass) if clus else None
+    physical_entities: list[Entity] = []
+    native_modules = {}
+    physical = next((subentry for subentry in config_entry.subentries.values() if subentry.subentry_type == PHYSICAL), None)
+    managed = physical is not None and CONF_PHYSICAL_MODULES in physical.data
+    if catalog is not None:
+        physical_entities.append(GrentonInterfaceCatalogUpdate(catalog, config_entry))
+        modules = physical.data.get(CONF_PHYSICAL_MODULES, {}) if physical else {}
+        serials = {clu.id: clu.serial_number for clu in clus}
+        modules = {
+            key: module for key, module in modules.items()
+            if serials.get(module["clu_id"]) == module["clu_serial"]
+        }
+        cached_path = await catalog.async_load_installed()
+        try:
+            native_modules, controllers = await hass.async_add_executor_job(
+                load_native_definitions, cached_path, modules, firmware_checks.profiles,
+            )
+        except (OSError, ValueError) as error:
+            _LOGGER.warning("Could not load Grenton's cached interfaces (%s)", error)
+            native_modules, controllers = load_native_definitions(None, modules, {})
+        physical_entities.extend(native_entities(coordinator, clus, clu_entities, native_modules, controllers))
     config_entry.runtime_data = RuntimeData(
         coordinator=coordinator, devices=devices, clu_entities=clu_entities,
-        firmware_checks=firmware_checks,
+        firmware_checks=firmware_checks, physical_entities=physical_entities,
+        native_modules=native_modules, interface_catalog=catalog,
     )
 
     # Setup the coordinator
     try:
         firmware_checks.physical_subentry_id = await async_prepare_entity_groups(
             hass, config_entry
+        )
+        async_register_native_modules(
+            hass, config_entry.entry_id, firmware_checks.physical_subentry_id,
+            clus, native_modules, managed=managed,
         )
         async_track_entity_reads(hass, config_entry, firmware_checks.states.values())
         await coordinator.async_setup()
@@ -102,7 +132,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
         raise
 
     if not validation.get("has_invalid_widgets") and all(device.entities for device in devices):
-        _cleanup_orphans(hass, config_entry, devices, clu_entities)
+        _cleanup_orphans(hass, config_entry, devices, clu_entities, physical_entities)
 
     return True
 
@@ -112,6 +142,7 @@ def _cleanup_orphans(
     config_entry: ConfigEntry,
     devices: list,
     clu_entities: list[Entity],
+    physical_entities: list[Entity] | None = None,
 ) -> None:
     """Remove entity/device registry entries that no longer back a widget or CLU.
 
@@ -133,6 +164,11 @@ def _cleanup_orphans(
     for entity in clu_entities:
         if info := entity.device_info:
             valid_device_identifiers.update(info.identifiers)
+    for entity in physical_entities or ():
+        if entity.unique_id:
+            valid_entity_uids.add(entity.unique_id)
+        if info := entity.device_info:
+            valid_device_identifiers.update(info.identifiers)
 
     configured_entity_domains = {
         entity.unique_id: entity.default_entity_type
@@ -151,6 +187,11 @@ def _cleanup_orphans(
             if isinstance(entity, ValueV2Configuration)
         }
     )
+    configured_entity_domains.update({
+        entity.unique_id: entity.entity_domain
+        for entity in physical_entities or ()
+        if entity.unique_id and hasattr(entity, "entity_domain")
+    })
     configured_entity_domains.update(
         {
             entity.unique_id: "switch"
@@ -163,6 +204,11 @@ def _cleanup_orphans(
 
     entity_reg = er.async_get(hass)
     for entry in er.async_entries_for_config_entry(entity_reg, config_entry.entry_id):
+        if entry.unique_id not in valid_entity_uids and physical_entities is not None and (
+            entry.unique_id.startswith(MODULE_ID_PREFIX) or entry.unique_id.startswith("clu_") and "_native_" in entry.unique_id
+        ):
+            # Keep registry settings if a descriptor is temporarily unavailable.
+            continue
         if entry.unique_id not in valid_entity_uids or (
             entry.unique_id in configured_entity_domains
             and entry.domain != configured_entity_domains[entry.unique_id]

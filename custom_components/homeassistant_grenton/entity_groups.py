@@ -28,6 +28,8 @@ def _grouped_entities(runtime: RuntimeData) -> Iterator[tuple[str, Entity]]:
     for entity in runtime.clu_entities:
         group = WIDGETS if isinstance(entity, CluVariableConfiguration) else PHYSICAL
         yield group, entity
+    for entity in runtime.physical_entities:
+        yield PHYSICAL, entity
 
 
 @callback
@@ -64,14 +66,14 @@ def async_track_entity_reads(
                 is_disabled = (
                     entry.pref_disable_new_entities or not entity.entity_registry_enabled_default
                 )
-                if not is_disabled and (info := entity.device_info):
-                    is_disabled = any(
-                        device.disabled_by is not None
-                        for identifier in info.identifiers
-                        if (device := devices.async_get_device_by_identifier(
-                            identifier, entry.entry_id
-                        )) is not None
-                    )
+            if not is_disabled and (info := entity.device_info):
+                is_disabled = any(
+                    device.disabled_by is not None
+                    for identifier in info.identifiers
+                    if (device := devices.async_get_device_by_identifier(
+                        identifier, entry.entry_id
+                    )) is not None
+                )
             (disabled if is_disabled else enabled).extend(sources)
         entry.runtime_data.coordinator.set_enabled_entity_reads(disabled, enabled)
 

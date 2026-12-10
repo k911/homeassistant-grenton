@@ -39,6 +39,7 @@ from .firmware_inventory import (
     same_version,
 )
 from .firmware_schedule import FirmwareSchedule
+from .physical_discovery import CONF_PHYSICAL_MODULES, module_identifier
 
 if TYPE_CHECKING:
     from .coordinator import GrentonCoordinator
@@ -52,7 +53,6 @@ RESTART_DELAY = 120
 VERSION_RETRY_DELAY = 300
 INVENTORY_RETRY_DELAY = 86400
 CATALOG_TIMER_SLACK = 30
-MODULE_ID_PREFIX = "module_"
 
 
 class CatalogCache:
@@ -127,6 +127,7 @@ class FirmwareChecks:
         if (
             self.physical_subentry_id is None
             or self.physical_subentry_id not in self.entry.subentries
+            or CONF_PHYSICAL_MODULES in self.entry.subentries[self.physical_subentry_id].data
             or not self.profiles
         ):
             return
@@ -142,7 +143,7 @@ class FirmwareChecks:
                     config_entry_id=entry_id,
                     config_subentry_id=self.physical_subentry_id,
                     device_info=dr.DeviceInfo(
-                        identifiers={(DOMAIN, f"{MODULE_ID_PREFIX}{clu_id}_{bus}_{serial}")},
+                        identifiers={(DOMAIN, module_identifier(clu_id, bus, serial))},
                         via_device_id=parent.id,
                         model=bus,
                         name=f"{bus} {serial}",

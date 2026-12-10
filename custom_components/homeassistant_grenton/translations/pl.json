@@ -5,7 +5,31 @@
       "title": "Widżety i wirtualne obiekty"
     },
     "physical_devices": {
-      "title": "Urządzenia fizyczne"
+      "title": "Urządzenia fizyczne",
+      "step": {
+        "user": {
+          "title": "Wybierz urządzenia fizyczne",
+          "description": "Wybierz moduły TF-BUS i Z-WAVE do dodania. Ponowne wykrywanie jest dostępne w menu Urządzenia fizyczne.",
+          "data": {
+            "modules": "Urządzenia fizyczne"
+          }
+        },
+        "reconfigure": {
+          "title": "Wybierz urządzenia fizyczne",
+          "description": "Wybierz moduły TF-BUS i Z-WAVE do dodania. Ponowne wykrywanie jest dostępne w menu Urządzenia fizyczne.",
+          "data": {
+            "modules": "Urządzenia fizyczne"
+          }
+        }
+      },
+      "error": {
+        "physical_catalog_unavailable": "Nie udało się pobrać katalogu interfejsów. Możesz kontynuować konfigurację widżetów i sterowników, a wykrywanie urządzeń fizycznych ponowić później.",
+        "physical_controller_unavailable": "Nie udało się odczytać inwentarza lub plików projektu z niektórych CLU. Możesz kontynuować z urządzeniami z listy.",
+        "physical_invalid_selection": "Wybierz urządzenia z listy."
+      },
+      "abort": {
+        "physical_discovery_skipped": "Pominięto wykrywanie urządzeń fizycznych. Zapisany wybór pozostał bez zmian."
+      }
     }
   },
   "issues": {
@@ -33,13 +57,23 @@
           "port": "Port",
           "pin": "PIN"
         }
+      },
+      "physical_devices": {
+        "title": "Wybierz urządzenia fizyczne",
+        "description": "Wybierz moduły TF-BUS i Z-WAVE do dodania. Ponowne wykrywanie jest dostępne w menu Urządzenia fizyczne.",
+        "data": {
+          "modules": "Urządzenia fizyczne"
+        }
       }
     },
     "error": {
       "invalid_auth": "Nieprawidłowy PIN lub błąd uwierzytelniania.",
       "invalid_data": "Dane z urządzenia były niekompletne lub nieprawidłowe.",
       "cannot_connect": "Nie można połączyć się z Grenton Object Manager pod podanym adresem.",
-      "unknown": "Wystąpił nieznany błąd."
+      "unknown": "Wystąpił nieznany błąd.",
+      "physical_catalog_unavailable": "Nie udało się pobrać katalogu interfejsów. Możesz kontynuować konfigurację widżetów i sterowników, a wykrywanie urządzeń fizycznych ponowić później.",
+      "physical_controller_unavailable": "Nie udało się odczytać inwentarza lub plików projektu z niektórych CLU. Możesz kontynuować z urządzeniami z listy.",
+      "physical_invalid_selection": "Wybierz urządzenia z listy."
     },
     "abort": {
       "reconfigure_successful": "Interfejs został pomyślnie odświeżony.",
@@ -558,6 +592,11 @@
     }
   },
   "entity": {
+    "update": {
+      "interface_catalog": {
+        "name": "Interfejsy Grenton"
+      }
+    },
     "sensor": {
       "roller_shutter_state": {
         "state": {
@@ -693,6 +732,9 @@
       },
       "thermostat_target_temperature": {
         "name": "Temperatura docelowa"
+      },
+      "native_module_inventory": {
+        "name": "Stan w inwentarzu"
       }
     },
     "binary_sensor": {
@@ -722,15 +764,28 @@
   },
   "selector": {
     "firmware_catalog_interval": {
-      "options": { "off": "Wyłączone", "8_hours": "Co 8 godzin", "daily": "Co 24 godziny" }
+      "options": {
+        "off": "Wyłączone",
+        "8_hours": "Co 8 godzin",
+        "daily": "Co 24 godziny"
+      }
     },
     "firmware_inventory_interval": {
-      "options": { "off": "Wyłączone", "daily": "Codziennie", "weekly": "Co tydzień" }
+      "options": {
+        "off": "Wyłączone",
+        "daily": "Codziennie",
+        "weekly": "Co tydzień"
+      }
     },
     "firmware_inventory_day": {
       "options": {
-        "monday": "Poniedziałek", "tuesday": "Wtorek", "wednesday": "Środa",
-        "thursday": "Czwartek", "friday": "Piątek", "saturday": "Sobota", "sunday": "Niedziela"
+        "monday": "Poniedziałek",
+        "tuesday": "Wtorek",
+        "wednesday": "Środa",
+        "thursday": "Czwartek",
+        "friday": "Piątek",
+        "saturday": "Sobota",
+        "sunday": "Niedziela"
       }
     },
     "slider_modes": {

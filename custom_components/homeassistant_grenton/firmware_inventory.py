@@ -117,25 +117,35 @@ async def read_clu_profile(
         return None
     try:
         async with asyncio.timeout(INVENTORY_TIMEOUT):
-            if clu.device_type == CLU_GATE_HTTP:
-                payload = await download_file(
-                    clu, encryption, r"a:\CONFIG.JSON", timeout=4, max_bytes=1_000_000,
-                )
-                report = json.loads(payload)
-            else:
-                report = await fetch_report(clu, encryption, "firmware", timeout=4)
-        if not isinstance(report, dict) or str(report.get("sn")) != clu.serial_number:
-            raise ValueError("Unexpected controller serial")
-        fields = [str(report[key]) for key in ("hwType", "hwVer", "fwType", "fwApiVer")]
-        if any(not value.isascii() or not value.isdecimal() for value in fields):
-            raise ValueError("Invalid controller profile")
-        hw_type, hw_rev, fw_type, fw_api = map(int, fields)
-        version = report["fwVer"]
-        if not isinstance(version, str) or not version.strip():
-            raise ValueError("Missing firmware version")
+            return clu_profile(clu, await read_controller_inventory(clu, encryption))
     except (KeyError, OSError, ValueError):
         _LOGGER.debug("Could not refresh firmware inventory for CLU %s", clu.id)
         return None
+
+
+async def read_controller_inventory(clu: GrentonClu, encryption: GrentonEncryption) -> dict:
+    """Use the controller's supported CONFIG.JSON retrieval path."""
+    if clu.device_type == CLU_Z_WAVE:
+        return await fetch_report(clu, encryption, "firmware", timeout=4)
+    report = json.loads(await download_file(
+        clu, encryption, r"a:\CONFIG.JSON", timeout=4, max_bytes=1_000_000,
+    ))
+    if not isinstance(report, dict) or str(report.get("sn")) != clu.serial_number:
+        raise ValueError("Unexpected controller serial")
+    return report
+
+
+def clu_profile(clu: GrentonClu, report: dict) -> CluProfile:
+    """Build the firmware profile from the inventory already read for discovery."""
+    if not isinstance(report, dict) or str(report.get("sn")) != clu.serial_number:
+        raise ValueError("Unexpected controller serial")
+    fields = [str(report[key]) for key in ("hwType", "hwVer", "fwType", "fwApiVer")]
+    if any(not value.isascii() or not value.isdecimal() for value in fields):
+        raise ValueError("Invalid controller profile")
+    hw_type, hw_rev, fw_type, fw_api = map(int, fields)
+    version = report["fwVer"]
+    if not isinstance(version, str) or not version.strip():
+        raise ValueError("Missing firmware version")
     profile: CluProfile = {
         "sn": clu.serial_number,
         "hwType": hw_type,

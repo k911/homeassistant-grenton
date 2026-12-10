@@ -346,6 +346,7 @@ def test_climate_platform_adds_only_climate_entities():
                 SimpleNamespace(entities=[object(), entity]),
             ],
             clu_entities=[],
+            physical_entities=[],
         )
     )
     added = []

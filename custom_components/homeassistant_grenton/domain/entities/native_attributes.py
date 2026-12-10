@@ -1,0 +1,267 @@
+"""Map verified Grenton attributes to Home Assistant entity platforms."""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from math import isclose, isfinite
+from xml.etree import ElementTree as ET
+
+from homeassistant.components.binary_sensor import BinarySensorEntity
+from homeassistant.components.number import NumberEntity, NumberMode
+from homeassistant.components.select import SelectEntity
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
+from homeassistant.components.switch import SwitchEntity
+from homeassistant.const import EntityCategory
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.device_registry import DeviceInfo
+
+from ..action import GrentonActionAttribute
+from ..enums import GrentonActionEventType
+from ..native_discovery import IDENTIFIER, interface_container
+from ..state_object import GrentonAttributeValueObject
+from .base import BaseGrentonEntity
+
+_NUMBER = r"[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
+_RANGE = re.compile(rf"\s*({_NUMBER})\s*-\s*({_NUMBER})\s*")
+_WORD_BREAK = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+_SENSOR_CLASSES = {
+    "°C": SensorDeviceClass.TEMPERATURE,
+    "V": SensorDeviceClass.VOLTAGE,
+    "W": SensorDeviceClass.POWER,
+    "mA": SensorDeviceClass.CURRENT,
+    "A": SensorDeviceClass.CURRENT,
+    "lx": SensorDeviceClass.ILLUMINANCE,
+    "hPa": SensorDeviceClass.PRESSURE,
+    "ms": SensorDeviceClass.DURATION,
+    "s": SensorDeviceClass.DURATION,
+}
+_UNITLESS = {"", "-", "number", "num", "bool", "string", "scaled", "hex"}
+
+
+def _numeric_value(value):
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value if value.bit_length() <= 1023 else None
+    if isinstance(value, float) and isfinite(value):
+        return value
+    return None
+
+
+class NativeAttribute(BaseGrentonEntity):
+    """Use the same coordinator and disabled-entity policy as widget bindings."""
+
+    entity_domain: str
+
+    def __init__(self, coordinator, uid, name, device_info, state, *, primary, diagnostic, present):
+        super().__init__(coordinator, uid, name, device_info)
+        self.state_object = state
+        self.present = present
+        self._attr_entity_registry_enabled_default = primary
+        if diagnostic:
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
+        if present:
+            realtime = primary and self.entity_domain in ("binary_sensor", "switch")
+            coordinator.register_component_state(
+                state, read_mode="realtime" if realtime else "slow", large_value=state.preserve_text,
+            )
+
+    @property
+    def available(self) -> bool:
+        return self.present and super().available and self.coordinator.is_state_fresh(self.state_object)
+
+    @property
+    def value(self):
+        return self.coordinator.get_value_for_component(self.state_object)
+
+
+class NativeReadout(NativeAttribute, SensorEntity):
+    entity_domain = "sensor"
+
+    def __init__(self, *args, unit: str, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.state_object.preserve_text and unit.casefold() not in _UNITLESS:
+            self._attr_native_unit_of_measurement = unit
+            self._attr_device_class = _SENSOR_CLASSES.get(unit)
+            if self._attr_device_class is not None and not kwargs["diagnostic"]:
+                self._attr_state_class = SensorStateClass.MEASUREMENT
+
+    @property
+    def native_value(self):
+        value = self.value
+        if self.state_object.preserve_text:
+            return str(value)[:255] if value is not None else None
+        return _numeric_value(value)
+
+
+class NativeBinaryAttribute(NativeAttribute, BinarySensorEntity):
+    entity_domain = "binary_sensor"
+
+    @property
+    def is_on(self) -> bool | None:
+        value = self.value
+        return bool(value) if value in (0, 1) else None
+
+
+class NativeWritableAttribute(NativeAttribute):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not kwargs["primary"]:
+            self._attr_entity_category = EntityCategory.CONFIG
+
+    async def _async_write(self, value: str, event: GrentonActionEventType) -> None:
+        if not self.available:
+            raise HomeAssistantError("The Grenton attribute is unavailable")
+        state = self.state_object
+        await self.coordinator.execute_action(GrentonActionAttribute(
+            clu_id=state.clu_id, object_name=state.object_name, index=state.index,
+            value=value, lua_value=value, event=event,
+        ), raise_on_error=True)
+        if not await self.coordinator.async_refresh_clu_state(state.clu_id, required_states=[state]):
+            raise HomeAssistantError("The CLU did not confirm the new attribute value")
+        readback = self.value
+        if isinstance(readback, bool):
+            readback = int(readback)
+        if _numeric_value(readback) is None or not isclose(readback, float(value)):
+            raise HomeAssistantError("The CLU returned a different attribute value")
+
+
+class NativeSwitch(NativeWritableAttribute, SwitchEntity):
+    entity_domain = "switch"
+
+    @property
+    def is_on(self) -> bool | None:
+        value = self.value
+        return bool(value) if value in (0, 1) else None
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self._async_write("1", GrentonActionEventType.ON)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self._async_write("0", GrentonActionEventType.OFF)
+
+
+class NativeNumber(NativeWritableAttribute, NumberEntity):
+    entity_domain = "number"
+    _attr_mode = NumberMode.BOX
+
+    def __init__(self, *args, unit: str, limits: tuple[float, float], **kwargs):
+        super().__init__(*args, **kwargs)
+        self._attr_native_min_value, self._attr_native_max_value = limits
+        self._attr_native_step = 0.1 if any(not value.is_integer() for value in limits) else 1
+        if unit.casefold() not in _UNITLESS:
+            self._attr_native_unit_of_measurement = unit
+
+    @property
+    def native_value(self):
+        return _numeric_value(self.value)
+
+    async def async_set_native_value(self, value: float) -> None:
+        if _numeric_value(value) is None or not self.native_min_value <= value <= self.native_max_value:
+            raise ServiceValidationError("Value outside the Grenton attribute range")
+        await self._async_write(str(value), GrentonActionEventType.ON)
+
+
+class NativeSelect(NativeWritableAttribute, SelectEntity):
+    entity_domain = "select"
+
+    def __init__(self, *args, values: dict[str, str], **kwargs):
+        super().__init__(*args, **kwargs)
+        self._option_values = values
+        self._attr_options = list(values)
+
+    @property
+    def current_option(self) -> str | None:
+        value = _numeric_value(self.value)
+        if value is None:
+            return None
+        return next((option for option, native in self._option_values.items() if float(native) == value), None)
+
+    async def async_select_option(self, option: str) -> None:
+        if option not in self._option_values:
+            raise ServiceValidationError("Invalid Grenton attribute option")
+        await self._async_write(self._option_values[option], GrentonActionEventType.ON)
+
+
+def _setters(interface: ET.Element) -> dict[str, ET.Element]:
+    setters: dict[str, list[ET.Element]] = defaultdict(list)
+    for method in interface.findall("methods/method"):
+        parameters = method.findall("param")
+        if method.get("call") == "set" and len(parameters) == 1 and parameters[0].get("type") in ("num", "int"):
+            setters[method.get("index", "")].append(parameters[0])
+    return {index: matches[0] for index, matches in setters.items() if len(matches) == 1}
+
+
+def _limits(text: str | None) -> tuple[float, float] | None:
+    if text is not None and (match := _RANGE.fullmatch(text)):
+        low, high = map(float, match.groups())
+        if isfinite(low) and isfinite(high) and low <= high:
+            return low, high
+    return None
+
+
+def native_attribute_entities(
+    coordinator, *, uid: str, clu_id: str, object_name: str, label: str,
+    definition: ET.Element, device_info: DeviceInfo, present: bool = True,
+    controller: bool = False, existing_indexes: set[str] | None = None,
+) -> list[NativeAttribute]:
+    if not re.fullmatch(IDENTIFIER, object_name):
+        return []
+    interface = interface_container(definition)
+    setters = _setters(interface) if not controller else {}
+    known = set(existing_indexes or ())
+    entities: list[NativeAttribute] = []
+    for feature in interface.findall("features/feature"):
+        index, name = feature.get("index", ""), feature.get("name", "").strip()
+        if feature.get("get") != "true" or not name or not re.fullmatch(r"[0-9]{1,5}", index):
+            continue
+        index = str(int(index))
+        if index in known:
+            continue
+        known.add(index)
+        unit = feature.get("unit", "").strip(" []")
+        numeric = feature.get("type") in ("num", "int")
+        scaled = feature.get("divisor", "1") != "1"
+        binary = numeric and unit == "bool"
+        diagnostic = controller or definition.get("name", "").casefold() in {
+            "zwave_config", "powersupplyvoltage",
+        } or name.casefold() in {"battery", "batterypercent", "rssi", "failcount", "banned", "nodeid"}
+        primary = not diagnostic and name == "Value" and index == "0"
+        kwargs = {
+            "primary": primary, "diagnostic": diagnostic, "present": present,
+        }
+        state = GrentonAttributeValueObject(clu_id, object_name, index, preserve_text=not numeric)
+        title = " ".join(filter(None, (label, None if primary else _WORD_BREAK.sub(" ", name))))
+        args = coordinator, f"{uid}_{index}", title, device_info, state
+        if (
+            numeric and not scaled and feature.get("set") == "true"
+            and feature.get("dependOn") is None and (setter := setters.get(index)) is not None
+            and (not setter.get("range") or _limits(setter.get("range")) is not None)
+        ):
+            setter_limits = _limits(setter.get("range"))
+            if binary and (setter_limits is None or setter_limits[0] <= 0 <= 1 <= setter_limits[1]):
+                entities.append(NativeSwitch(*args, **kwargs))
+                continue
+            options = feature.get("enum", "").split(",")
+            if len(options) > 1 and all(
+                re.fullmatch(_NUMBER, option) and isfinite(float(option))
+                and (setter_limits is None or setter_limits[0] <= float(option) <= setter_limits[1])
+                for option in options
+            ):
+                labels = {item.get("value"): item.get("name") for item in feature.findall("enum")}
+                values = {labels.get(option) or option: option for option in options}
+                if len(values) != len(options):
+                    values = {option: option for option in options}
+                entities.append(NativeSelect(*args, values=values, **kwargs))
+                continue
+            if not binary and options == [""] and (limits := _limits(feature.get("range"))) is not None:
+                low, high = limits
+                if setter_limits is not None:
+                    low, high = max(low, setter_limits[0]), min(high, setter_limits[1])
+                if low < high:
+                    entities.append(NativeNumber(*args, unit=unit, limits=(low, high), **kwargs))
+                    continue
+        if binary:
+            entities.append(NativeBinaryAttribute(*args, **kwargs))
+        else:
+            entities.append(NativeReadout(*args, unit="" if scaled else unit, **kwargs))
+    return entities

@@ -5,6 +5,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from commands import create_parser  # noqa: F401 - initializes the CLI import path
 from interface_catalog import cached_catalog, update_catalog
 
 POINTER = "device-interfaces.current"
@@ -27,7 +28,7 @@ def test_catalog_update_checks_pointer_and_reuses_cached_versions(tmp_path):
             "device-interfaces/text-resources/device-interfaces_en.properties": "din=Input",
         })
         newer = archive_bytes({"object_timer.xml": '<object name="Timer"/>'})
-        with patch("interface_catalog._fetch", AsyncMock(side_effect=[
+        with patch("homeassistant_grenton.domain.api.interface_catalog._fetch", AsyncMock(side_effect=[
             FIRST, archive, FIRST, SECOND, newer, FIRST,
         ])) as fetch:
             first = await update_catalog(5, tmp_path)
@@ -55,7 +56,7 @@ def test_catalog_update_checks_pointer_and_reuses_cached_versions(tmp_path):
 def test_invalid_catalog_keeps_last_version_and_cleans_up(tmp_path, bad_archive):
     async def run():
         valid = archive_bytes({"module_din.xml": "<module/>"})
-        with patch("interface_catalog._fetch", AsyncMock(side_effect=[
+        with patch("homeassistant_grenton.domain.api.interface_catalog._fetch", AsyncMock(side_effect=[
             FIRST, valid, SECOND, bad_archive,
         ])):
             first = await update_catalog(5, tmp_path)
@@ -68,7 +69,7 @@ def test_invalid_catalog_keeps_last_version_and_cleans_up(tmp_path, bad_archive)
 
 
 def test_invalid_archive_name_is_never_requested(tmp_path):
-    with patch("interface_catalog._fetch", AsyncMock(return_value=b"../../outside.zip")) as fetch:
+    with patch("homeassistant_grenton.domain.api.interface_catalog._fetch", AsyncMock(return_value=b"../../outside.zip")) as fetch:
         with pytest.raises(ValueError, match="Invalid interface catalog filename"):
             asyncio.run(update_catalog(5, tmp_path))
     fetch.assert_awaited_once()

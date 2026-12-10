@@ -108,16 +108,37 @@ The schedule editor groups days with the same settings. Each day starts at midni
 
 **Automatically sync schedule** is enabled by default and refreshes the schedule while the thermostat is on in Auto. Turn it off to read schedules only when opening configuration or saving. Home Assistant's time zone should match the CLU clock.
 
-### Controller settings and variables
+### Grenton device groups
 
 Expand the Grenton entry under **Settings → Devices & services** to see two groups.
 **Widgets and virtual objects** contains imported widgets and exposed CLU variables.
-**Physical devices** contains the controllers and any TF-BUS or Z-WAVE modules
-identified by serial number in the CLU inventory. Module entries are read-only.
+**Physical devices** contains the controllers and the TF-BUS and Z-WAVE modules
+you select during setup. Module names include the catalog model when matched,
+for example `TF-BUS IO_MODULE_DIN_8 330010841`.
 Setup and reconfiguration register the MAC address reported by each controller.
 Home Assistant can use it to identify linked devices across integrations that
 register the same MAC address. Reconfigure an existing Grenton entry to load a
 missing controller MAC address.
+
+### Discover and manage physical devices
+
+Open the **Physical devices** menu and choose **Reconfigure** to rediscover
+modules or change the selection. This reads the CLU's `CONFIG.JSON` inventory
+and `OM.LUA` object bindings using the existing connection. It needs no Object
+Manager PIN. If a CLU is unreachable, its saved selection is retained.
+
+A matched module exposes readable attributes as sensors and verified writable
+attributes as switches, numbers, or selects. Optional attributes start
+disabled and can be enabled in the entity settings. **Download diagnostics** on
+the module's device page includes the matched native definitions and methods.
+
+Home Assistant downloads the interface catalog on first use and keeps it in its
+local configuration storage. The **Grenton interfaces** update entity checks
+for new versions daily. Installing one reloads the integration to apply the new
+definitions. If the catalog is unavailable and there is no cached copy, setup
+shows a warning and can continue with widgets and controllers.
+
+### Connection settings and CLU variables
 
 Under **Configure → Configure CLU**, select a controller:
 
