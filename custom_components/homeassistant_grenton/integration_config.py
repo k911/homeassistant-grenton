@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from .firmware_inventory import CluProfile
     from .interface_updates import InterfaceCatalogCoordinator
     from .physical_entities import NativeModule
+    from .variable_inventory import CluVariableInventory
     from homeassistant.helpers.entity import Entity
 
 
@@ -25,6 +26,7 @@ class GrentonConfigEntryData(TypedDict):
     pin: str
     interface: dict[str, Any]
     clu_inventory: NotRequired[dict[str, CluProfile]]
+    clu_variable_inventory: NotRequired[dict[str, CluVariableInventory]]
 
 
 @dataclass

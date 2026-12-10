@@ -12,7 +12,7 @@ from homeassistant.helpers.translation import async_get_translations
 
 from .const import DOMAIN
 from .domain.entities.base import GrentonStateEntity
-from .domain.entities.clu_variables import CluVariableConfiguration
+from .domain.entities.clu import GrentonCluEntity
 from .domain.state_object import GrentonStateObject
 from .integration_config import GrentonConfigEntry, RuntimeData
 
@@ -26,8 +26,7 @@ def _grouped_entities(runtime: RuntimeData) -> Iterator[tuple[str, Entity]]:
         for entity in device.entities:
             yield WIDGETS, entity
     for entity in runtime.clu_entities:
-        group = WIDGETS if isinstance(entity, CluVariableConfiguration) else PHYSICAL
-        yield group, entity
+        yield PHYSICAL, entity
     for entity in runtime.physical_entities:
         yield PHYSICAL, entity
 
@@ -164,59 +163,56 @@ def _move_registry_entries(
     devices = dr.async_get(hass)
     entities = er.async_get(hass)
     device_moves: dict[str, str] = {}
-    entity_groups: dict[str, tuple[str, Entity]] = {}
+    entity_groups: dict[str, str] = {}
+    clu_merges: dict[str, str] = {}
     for group, entity in _grouped_entities(entry.runtime_data):
         subentry_id = subentry_ids[group]
         if entity.unique_id is not None:
-            entity_groups[entity.unique_id] = (subentry_id, entity)
+            entity_groups[entity.unique_id] = subentry_id
         if not (info := entity.device_info):
             continue
         for identifier in info.identifiers:
             device = devices.async_get_device_by_identifier(identifier, entry.entry_id)
+            if isinstance(entity, GrentonCluEntity) and (
+                duplicate := devices.async_get_device_by_identifier(
+                    (DOMAIN, f"clu_{entity.clu.id}_variables"), entry.entry_id
+                )
+            ) is not None:
+                if device is None:
+                    device = devices.async_get_or_create_from_info(
+                        config_entry_id=entry.entry_id,
+                        config_subentry_id=subentry_id,
+                        device_info=info,
+                    )
+                if duplicate.id != device.id:
+                    clu_merges[duplicate.id] = device.id
             if device and device.config_subentry_id != subentry_id:
                 device_moves[device.id] = subentry_id
 
     # Home Assistant removes entities left behind when their device changes subentry.
     for registered in er.async_entries_for_config_entry(entities, entry.entry_id):
-        planned = entity_groups.get(registered.unique_id)
-        if planned is None:
-            if registered.device_id is not None and registered.device_id in device_moves:
-                entities.async_update_entity(
-                    registered.entity_id,
-                    config_subentry_id=device_moves[registered.device_id],
-                )
-            continue
-
-        subentry_id, entity = planned
-        if subentry_id == registered.config_subentry_id:
-            continue
-        if isinstance(entity, CluVariableConfiguration):
-            info = entity.device_info
-            assert isinstance(info, dr.DeviceInfo)
-            identifier = next(iter(info.identifiers))
-            target = devices.async_get_device_by_identifier(identifier, entry.entry_id)
-            if target is None:
-                source = (
-                    devices.async_get(registered.device_id) if registered.device_id else None
-                )
-                target = devices.async_get_or_create_from_info(
-                    config_entry_id=entry.entry_id,
-                    config_subentry_id=subentry_id,
-                    device_info=info,
-                )
-                if source and (source.area_id is not None or source.disabled_by is not None):
-                    devices.async_update_device(
-                        target.id, area_id=source.area_id, disabled_by=source.disabled_by
-                    )
+        if registered.device_id and (target_id := clu_merges.get(registered.device_id)):
+            disabled_by = registered.disabled_by
+            if disabled_by == er.RegistryEntryDisabler.DEVICE:
+                # Preserve the disabled variable after its old device is removed.
+                disabled_by = er.RegistryEntryDisabler.USER
             entities.async_update_entity(
                 registered.entity_id,
-                config_subentry_id=subentry_id,
-                device_id=target.id,
+                config_subentry_id=subentry_ids[PHYSICAL],
+                device_id=target_id,
+                disabled_by=disabled_by,
             )
-        else:
+            continue
+
+        subentry_id = entity_groups.get(registered.unique_id)
+        if subentry_id is None and registered.device_id is not None:
+            subentry_id = device_moves.get(registered.device_id)
+        if subentry_id is not None and subentry_id != registered.config_subentry_id:
             entities.async_update_entity(
                 registered.entity_id, config_subentry_id=subentry_id
             )
 
     for device_id, subentry_id in device_moves.items():
         devices.async_update_device(device_id, new_config_subentry_id=subentry_id)
+    for duplicate_id in clu_merges:
+        devices.async_remove_device(duplicate_id)

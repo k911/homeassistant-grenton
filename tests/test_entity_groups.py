@@ -19,10 +19,10 @@ from custom_components.homeassistant_grenton.entity_groups import (
     async_prepare_entity_groups,
     async_track_entity_reads,
 )
-from custom_components.homeassistant_grenton.firmware import FirmwareChecks
-from custom_components.homeassistant_grenton.firmware_inventory import CluProfile
 from custom_components.homeassistant_grenton.integration_config import RuntimeData
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
+from custom_components.homeassistant_grenton.physical_discovery import module_identifier
+from custom_components.homeassistant_grenton.physical_entities import async_register_native_modules
 
 
 @pytest.mark.parametrize("slow", [False, True])
@@ -105,7 +105,7 @@ def test_disabled_double_value_reads_follow_entity_and_device_registry(tmp_path,
     ("en", "Widgets and virtual objects", "Physical devices"),
     ("pl", "Widżety i wirtualne obiekty", "Urządzenia fizyczne"),
 ])
-def test_group_setup_preserves_legacy_registry_and_discovers_hardware(
+def test_group_setup_preserves_legacy_registry_and_cleans_unselected_placeholders(
     tmp_path, language, widgets_title, physical_title
 ):
     async def run():
@@ -134,8 +134,16 @@ def test_group_setup_preserves_legacy_registry_and_discovers_hardware(
         old_clu = devices.async_get_or_create_from_info(
             config_entry_id=entry.entry_id, device_info=controller.device_info,
         )
+        mac = (dr.CONNECTION_NETWORK_MAC, "00:11:22:33:44:55")
         area = ar.async_get(hass).async_create("Utility room")
-        devices.async_update_device(old_clu.id, area_id=area.id, model=clu.device_type)
+        devices.async_update_device(
+            old_clu.id, area_id=area.id, model=clu.device_type, new_connections={mac}
+        )
+        legacy_variables = devices.async_get_or_create_from_info(
+            config_entry_id=entry.entry_id,
+            device_info=dr.DeviceInfo(identifiers={("grenton", f"clu_{clu.id}_variables")}, name=clu.name),
+        )
+        devices.async_update_device(legacy_variables.id, disabled_by=dr.DeviceEntryDisabler.USER)
         old_widget = devices.async_get_or_create_from_info(
             config_entry_id=entry.entry_id, device_info=device.device_info,
         )
@@ -146,7 +154,7 @@ def test_group_setup_preserves_legacy_registry_and_discovers_hardware(
             )
             for domain, entity, owner, name in (
                 ("sensor", controller, old_clu, "custom_controller"),
-                ("switch", variable, old_clu, "custom_enabled"),
+                ("switch", variable, legacy_variables, "custom_enabled"),
                 ("switch", device.entities[0], old_widget, "custom_widget"),
             )
         ]
@@ -175,32 +183,53 @@ def test_group_setup_preserves_legacy_registry_and_discovers_hardware(
         rows = [entities.async_get(old.entity_id) for old in old_rows]
         assert [row.id for row in rows] == [old.id for old in old_rows]
         assert rows[0].device_id == old_clu.id and rows[0].config_subentry_id == physical_id
-        assert rows[1].device_id != old_clu.id and rows[1].name == "My variable"
-        assert devices.async_get(rows[1].device_id).area_id == area.id
-        assert rows[2].device_id == old_widget.id
-        for row in rows[1:]:
-            assert row.config_subentry_id == groups["widgets"].subentry_id
+        assert rows[1].device_id == old_clu.id and rows[1].config_subentry_id == physical_id
+        assert rows[1].name == "My variable" and rows[1].disabled_by == er.RegistryEntryDisabler.USER
+        assert rows[2].device_id == old_widget.id and rows[2].config_subentry_id == groups["widgets"].subentry_id
+        assert devices.async_get(old_clu.id).area_id == area.id
+        assert devices.async_get(old_clu.id).connections == {mac}
+        assert devices.async_get(old_clu.id).disabled_by is None
+        assert devices.async_get(legacy_variables.id) is None
         assert devices.async_get(old_widget.id).model == "ON_OFF"
 
-        checks = FirmwareChecks(hass, entry, coord, [clu], coord.encryption)
-        checks.physical_subentry_id = physical_id
-        checks.profiles[clu.id] = CluProfile(
-            sn=clu.serial_number, hwType=19, hwVer=1, fwType=3, fwApiVer=515,
-            fwVer="5.15.24-2635", read_at="2026-11-25T00:00:00+00:00",
-            modules=[
-                {"bus": "TF-BUS", "sn": "261000002", "fwVer": "1.2.7"},
-                {"bus": "Z-WAVE", "sn": "330000004"},
-            ],
+        legacy = [
+            devices.async_get_or_create_from_info(
+                config_entry_id=entry.entry_id, config_subentry_id=physical_id,
+                device_info=dr.DeviceInfo(
+                    identifiers={("grenton", module_identifier(clu.id, "TF-BUS", serial))},
+                    via_device_id=old_clu.id, model="TF-BUS", name=f"TF-BUS {serial}",
+                    serial_number=serial,
+                ),
+            )
+            for serial in ("261000002", "261000003", "261000004")
+        ]
+        devices.async_update_device(legacy[1].id, area_id=area.id)
+        devices.async_update_device(legacy[2].id, model_id="ANALOG_DIN")
+        disabled = entities.async_get_or_create(
+            "sensor", "grenton", f'{module_identifier(clu.id, "TF-BUS", "261000003")}_3_0_0',
+            config_entry=entry, config_subentry_id=physical_id, device_id=legacy[1].id,
+            disabled_by=er.RegistryEntryDisabler.USER,
         )
-        checks.async_register_discovered_modules()
-        checks.async_register_discovered_modules()
-        _cleanup_orphans(hass, entry, [device], built_ins)
+        inventory_rows = [
+            entities.async_get_or_create(
+                "sensor", "grenton", f"{module_identifier(clu.id, 'TF-BUS', stale.serial_number)}_inventory",
+                config_entry=entry, config_subentry_id=physical_id, device_id=stale.id,
+            )
+            for stale in legacy[1:]
+        ]
+        async_register_native_modules(hass, entry.entry_id, physical_id, [clu], {})
+        async_register_native_modules(hass, entry.entry_id, physical_id, [clu], {})
+        _cleanup_orphans(hass, entry, [device], built_ins, [])
         hardware = [dev for dev in dr.async_entries_for_config_entry(devices, entry.entry_id)
                     if dev.config_subentry_id == physical_id]
-        assert sorted(dev.model for dev in hardware) == ["CLU", "TF-BUS", "Z-WAVE"]
-        for module in hardware:
-            if module.id != old_clu.id:
-                assert module.via_device_id == old_clu.id
+        assert sorted(dev.model for dev in hardware) == ["CLU", "TF-BUS"]
+        assert devices.async_get(legacy[0].id) is None
+        assert devices.async_get(legacy[2].id) is None
+        assert all(entities.async_get(row.entity_id) is None for row in inventory_rows)
+        assert entities.async_get(disabled.entity_id).disabled_by == er.RegistryEntryDisabler.USER
+        preserved = devices.async_get(legacy[1].id)
+        assert preserved.via_device_id == old_clu.id and preserved.area_id == area.id
+        assert preserved.disabled_by == dr.DeviceEntryDisabler.INTEGRATION
         for platform in reversed(platforms):
             await platform.async_reset()
         await hass.async_stop()

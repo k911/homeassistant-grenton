@@ -18,7 +18,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 
 from ..action import GrentonActionAttribute
 from ..enums import GrentonActionEventType
-from ..native_discovery import IDENTIFIER, interface_container
+from ..native_discovery import IDENTIFIER, interface_container, readable_features
 from ..state_object import GrentonAttributeValueObject
 from .base import BaseGrentonEntity
 
@@ -37,6 +37,25 @@ _SENSOR_CLASSES = {
     "s": SensorDeviceClass.DURATION,
 }
 _UNITLESS = {"", "-", "number", "num", "bool", "string", "scaled", "hex"}
+_CONTROLLER_DIAGNOSTICS = {
+    "uptime", "firmwareversion", "state", "islocalpower", "busvoltage",
+    "cloudconnection", "resetreason", "log", "lastmeasurementsendtime",
+    "date", "time", "day", "month", "year", "dayofweek", "hour", "minute", "localtime", "unixtime",
+}
+_OBJECT_DIAGNOSTICS = {
+    "powersupplyvoltage": {"value", "value%"},
+    "zwavebattery": {"batterylevel", "battery", "batterypercent"},
+    "zwaveconfig": {"nodeid", "failcount", "banned", "repeaters", "repeaterslist", "rssi"},
+    "wakeup": {"lastwakeup"},
+    "zwavewakeup": {"lastwakeup"},
+    "zwaveled": {"overcurrentprotection"},
+    "zwaveledrgb": {"overcurrentprotection"},
+}
+_CHANNEL_CONTROLS = {
+    "analogout": {"value"},
+    "zwavethermostat": {"mode", "pointvalue", "valveposition"},
+    "zwavergbwled": {"red", "green", "blue", "white"},
+}
 
 
 def _numeric_value(value):
@@ -52,13 +71,12 @@ class NativeAttribute(BaseGrentonEntity):
 
     entity_domain: str
 
-    def __init__(self, coordinator, uid, name, device_info, state, *, primary, diagnostic, present):
+    def __init__(self, coordinator, uid, name, device_info, state, *, primary, category, present):
         super().__init__(coordinator, uid, name, device_info)
         self.state_object = state
         self.present = present
         self._attr_entity_registry_enabled_default = primary
-        if diagnostic:
-            self._attr_entity_category = EntityCategory.DIAGNOSTIC
+        self._attr_entity_category = category
         if present:
             realtime = primary and self.entity_domain in ("binary_sensor", "switch")
             coordinator.register_component_state(
@@ -82,7 +100,7 @@ class NativeReadout(NativeAttribute, SensorEntity):
         if not self.state_object.preserve_text and unit.casefold() not in _UNITLESS:
             self._attr_native_unit_of_measurement = unit
             self._attr_device_class = _SENSOR_CLASSES.get(unit)
-            if self._attr_device_class is not None and not kwargs["diagnostic"]:
+            if self._attr_device_class is not None and self.entity_category is None:
                 self._attr_state_class = SensorStateClass.MEASUREMENT
 
     @property
@@ -103,11 +121,6 @@ class NativeBinaryAttribute(NativeAttribute, BinarySensorEntity):
 
 
 class NativeWritableAttribute(NativeAttribute):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not kwargs["primary"]:
-            self._attr_entity_category = EntityCategory.CONFIG
-
     async def _async_write(self, value: str, event: GrentonActionEventType) -> None:
         if not self.available:
             raise HomeAssistantError("The Grenton attribute is unavailable")
@@ -199,6 +212,28 @@ def _limits(text: str | None) -> tuple[float, float] | None:
     return None
 
 
+def _attribute_category(
+    object_type: str, feature: ET.Element, *, controller: bool, calibrated_input: bool,
+) -> EntityCategory | None:
+    name = feature.get("name", "").strip().casefold()
+    if object_type == "zwaveconfig" and name in {"register", "value"}:
+        return EntityCategory.CONFIG
+    if feature.get("set") == "true":
+        if not controller and (
+            (name == "value" and int(feature.attrib["index"]) == 0)
+            or name in _CHANNEL_CONTROLS.get(object_type, ())
+        ):
+            return None
+        return EntityCategory.CONFIG
+    if (
+        (controller and name in _CONTROLLER_DIAGNOSTICS)
+        or name in _OBJECT_DIAGNOSTICS.get(object_type, ())
+        or (calibrated_input and name == "rawvalue")
+    ):
+        return EntityCategory.DIAGNOSTIC
+    return None
+
+
 def native_attribute_entities(
     coordinator, *, uid: str, clu_id: str, object_name: str, label: str,
     definition: ET.Element, device_info: DeviceInfo, present: bool = True,
@@ -207,14 +242,15 @@ def native_attribute_entities(
     if not re.fullmatch(IDENTIFIER, object_name):
         return []
     interface = interface_container(definition)
+    object_type = definition.get("name", "").casefold().replace("_", "")
+    features = list(readable_features(definition))
+    calibrated_input = object_type == "analogin" and any(
+        name == "Value" for _, name, _ in features
+    )
     setters = _setters(interface) if not controller else {}
     known = set(existing_indexes or ())
     entities: list[NativeAttribute] = []
-    for feature in interface.findall("features/feature"):
-        index, name = feature.get("index", ""), feature.get("name", "").strip()
-        if feature.get("get") != "true" or not name or not re.fullmatch(r"[0-9]{1,5}", index):
-            continue
-        index = str(int(index))
+    for index, name, feature in features:
         if index in known:
             continue
         known.add(index)
@@ -222,12 +258,10 @@ def native_attribute_entities(
         numeric = feature.get("type") in ("num", "int")
         scaled = feature.get("divisor", "1") != "1"
         binary = numeric and unit == "bool"
-        diagnostic = controller or definition.get("name", "").casefold() in {
-            "zwave_config", "powersupplyvoltage",
-        } or name.casefold() in {"battery", "batterypercent", "rssi", "failcount", "banned", "nodeid"}
-        primary = not diagnostic and name == "Value" and index == "0"
+        category = _attribute_category(object_type, feature, controller=controller, calibrated_input=calibrated_input)
+        primary = not controller and category is None and name == "Value" and index == "0"
         kwargs = {
-            "primary": primary, "diagnostic": diagnostic, "present": present,
+            "primary": primary, "category": category, "present": present,
         }
         state = GrentonAttributeValueObject(clu_id, object_name, index, preserve_text=not numeric)
         title = " ".join(filter(None, (label, None if primary else _WORD_BREAK.sub(" ", name))))

@@ -12,11 +12,9 @@ from typing import TYPE_CHECKING
 import aiohttp
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_change, async_track_time_interval
-from homeassistant.helpers.typing import UNDEFINED
 
 from .const import DOMAIN
 from .domain.api.firmware_catalog import (
@@ -27,7 +25,7 @@ from .domain.api.firmware_catalog import (
     fetch_versions,
     version_key,
 )
-from .domain.device_types import CLU_GATE_HTTP, CLU_Z_WAVE
+from .domain.device_types import CLU_GATE_HTTP
 from .domain.state_object import GrentonAttributeValueObject
 from .firmware_inventory import (
     CONF_CLU_INVENTORY,
@@ -39,7 +37,6 @@ from .firmware_inventory import (
     same_version,
 )
 from .firmware_schedule import FirmwareSchedule
-from .physical_discovery import CONF_PHYSICAL_MODULES, module_identifier
 
 if TYPE_CHECKING:
     from .coordinator import GrentonCoordinator
@@ -120,37 +117,6 @@ class FirmwareChecks:
         self._inventory_task: asyncio.Task | None = None
         self._stop_listener = None
         self._started = False
-        self.physical_subentry_id: str | None = None
-
-    @callback
-    def async_register_discovered_modules(self) -> None:
-        if (
-            self.physical_subentry_id is None
-            or self.physical_subentry_id not in self.entry.subentries
-            or CONF_PHYSICAL_MODULES in self.entry.subentries[self.physical_subentry_id].data
-            or not self.profiles
-        ):
-            return
-        registry = dr.async_get(self.hass)
-        entry_id = self.entry.entry_id
-        for clu_id, profile in self.profiles.items():
-            parent = registry.async_get_device_by_identifier((DOMAIN, f"clu_{clu_id}"), entry_id)
-            if parent is None:
-                continue
-            for module in profile.get("modules", []):
-                bus, serial = module["bus"], module["sn"]
-                registry.async_get_or_create_from_info(
-                    config_entry_id=entry_id,
-                    config_subentry_id=self.physical_subentry_id,
-                    device_info=dr.DeviceInfo(
-                        identifiers={(DOMAIN, module_identifier(clu_id, bus, serial))},
-                        via_device_id=parent.id,
-                        model=bus,
-                        name=f"{bus} {serial}",
-                        serial_number=serial,
-                        sw_version=module.get("fwVer", UNDEFINED),
-                    ),
-                )
 
     def installed(self, clu_id: str) -> str | None:
         if clu_id in self._versions:
@@ -288,11 +254,6 @@ class FirmwareChecks:
         return (
             clu_id in self._scheduled
             or profile is None
-            or (
-                self.physical_subentry_id is not None
-                and self.clus[clu_id].device_type == CLU_Z_WAVE
-                and "modules" not in profile
-            )
             or bool(installed and not same_version(profile["fwVer"], installed))
             or (self._compatible(clu_id) is not None and self.latest(clu_id) is None)
         )
@@ -396,7 +357,6 @@ class FirmwareChecks:
             self.entry, data={**self.entry.data, CONF_CLU_INVENTORY: profiles}
         )
         async_register_clu_mac(self.hass, self.entry.entry_id, clu, profile)
-        self.async_register_discovered_modules()
 
     async def _stop(self, _event) -> None:
         self._stop_listener = None

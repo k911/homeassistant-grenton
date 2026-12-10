@@ -87,7 +87,7 @@ async def async_setup_entry(
     config_entry: GrentonConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_platform_entities(config_entry, async_add_entities, GrentonFirmwareUpdate)
+    async_add_platform_entities(config_entry, async_add_entities, UpdateEntity)
     if firmware_checks := config_entry.runtime_data.firmware_checks:
         firmware_checks.start()
     if catalog := config_entry.runtime_data.interface_catalog:

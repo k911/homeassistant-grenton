@@ -22,6 +22,11 @@ _MODULE = re.compile(
 _LABEL = re.compile(rf"\s*--\s*NAME_IO\s+(?P<label>[^=]+?)\s*=\s*(?P<id>{IDENTIFIER})\s*")
 _HARDWARE_REVISION = re.compile(r"\bhwVer\s*=\s*0x([0-9a-fA-F]+)\b")
 _LONG_COMMENT = re.compile(r"--\[(=*)\[")
+_VARIABLE_TABLE = re.compile(r"\s*_type\s*=\s*\{\s*\}\s*;?\s*(?:--.*)?")
+_VARIABLE_TYPE = re.compile(
+    r'''\s*_type\s*\[\s*(?P<name_quote>["'])(?P<name>[^"'\\]+)(?P=name_quote)\s*\]'''
+    rf'''\s*=\s*(?P<type_quote>["'])(?P<type>{IDENTIFIER})(?P=type_quote)\s*;?\s*(?:--.*)?'''
+)
 
 
 def lua_number(value: str) -> int:
@@ -81,6 +86,22 @@ def read_project(source: bytes) -> ProjectDeclarations:
                 lua_number(match["serial"]), lua_number(match["hardware"]),
             ))
     return ProjectDeclarations(objects, labels, modules)
+
+
+def project_variables(source: bytes) -> dict[str, str]:
+    """Read Object Manager variable names and types from a generated project."""
+    variables: dict[str, str] = {}
+    has_table = False
+    for line in active_source_lines(source):
+        if match := _VARIABLE_TYPE.fullmatch(line):
+            name, kind = match["name"], match["type"]
+            if variables.setdefault(name, kind) != kind:
+                raise ValueError(f"Conflicting types for variable {name!r} in OM.LUA")
+        elif _VARIABLE_TABLE.fullmatch(line):
+            has_table = True
+    if not variables and not has_table:
+        raise ValueError("Object Manager variable declarations are unavailable in OM.LUA")
+    return variables
 
 
 def find_object(source: bytes, query: str, *, all_objects: bool = False) -> tuple[dict, list[dict]]:
@@ -264,6 +285,23 @@ def native_object(objects: ObjectProfiles, obj: dict) -> CatalogObject | None:
     return matches[0] if len(matches) == 1 else None
 
 
+def native_object_bindings(catalog: ModuleCatalog, module: dict) -> list[tuple[dict, CatalogObject]]:
+    profile = catalog.objects.get(hardware_profile(module), {})
+    return [
+        (obj, native)
+        for obj in module.get("objects", ())
+        if (native := native_object(profile, obj)) is not None
+    ]
+
+
+def has_native_entities(bindings: Iterable[tuple[dict, CatalogObject]]) -> bool:
+    return any(
+        re.fullmatch(IDENTIFIER, obj["id"]) is not None
+        and next(readable_features(native.element), None) is not None
+        for obj, native in bindings
+    )
+
+
 def native_interface(objects: ObjectProfiles, obj: dict) -> dict | None:
     if (entry := native_object(objects, obj)) is None:
         return None
@@ -280,6 +318,14 @@ def native_interface(objects: ObjectProfiles, obj: dict) -> dict | None:
 def interface_container(element: ET.Element) -> ET.Element:
     interface = element.find("interface")
     return interface if interface is not None else element
+
+
+def readable_features(element: ET.Element) -> Iterator[tuple[str, str, ET.Element]]:
+    """Yield the indexed attributes that can back Home Assistant entities."""
+    for feature in interface_container(element).findall("features/feature"):
+        index, name = feature.get("index", ""), feature.get("name", "").strip()
+        if feature.get("get") == "true" and name and re.fullmatch(r"[0-9]{1,5}", index):
+            yield str(int(index)), name, feature
 
 
 def native_attributes(element: ET.Element) -> list[dict]:

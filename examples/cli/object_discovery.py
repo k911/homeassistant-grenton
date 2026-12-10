@@ -23,18 +23,13 @@ from homeassistant_grenton.domain.native_discovery import (
     native_interface as _native_interface,
     native_methods as _native_methods,
     objects_for_device as _objects_for_device,
+    project_variables,
     read_inventory as _read_inventory,
     read_project as _read_project,
-    source_text as _source_text,
     _check_hardware,
 )
 
 MAX_FILE_BYTES = 1_000_000
-_VARIABLE_TABLE = re.compile(r"\s*_type\s*=\s*\{\s*\}\s*;?\s*(?:--.*)?")
-_VARIABLE_TYPE = re.compile(
-    r'''\s*_type\s*\[\s*(?P<name_quote>["'])(?P<name>[^"'\\]+)(?P=name_quote)\s*\]'''
-    rf'''\s*=\s*(?P<type_quote>["'])(?P<type>{_IDENTIFIER})(?P=type_quote)\s*;?\s*(?:--.*)?'''
-)
 _SCRIPT_HEADER = re.compile(rf"function\s+(?P<name>{_IDENTIFIER})\s*\((?P<args>[^()]*)\)\s*(?:--.*)?")
 _SCRIPT_INIT = re.compile(r"--\s*BEGIN_INIT")
 _VIRTUAL_OBJECT = re.compile(
@@ -134,27 +129,12 @@ async def discover_devices(
     return {"clu": {"name": clu.name, "serial": clu.serial_number}, "devices": devices}
 
 
-def _project_variables(source: bytes) -> dict[str, str]:
-    variables: dict[str, str] = {}
-    has_table = False
-    for line in _source_text(source).splitlines():
-        if match := _VARIABLE_TYPE.fullmatch(line):
-            name, kind = match["name"], match["type"]
-            if variables.setdefault(name, kind) != kind:
-                raise ValueError(f"Conflicting types for variable {name!r} in OM.LUA")
-        elif _VARIABLE_TABLE.fullmatch(line):
-            has_table = True
-    if not variables and not has_table:
-        raise ValueError("Object Manager variable declarations are unavailable in OM.LUA")
-    return variables
-
-
 async def discover_variables(clu, encryption, *, timeout: float) -> dict:
     """List the names and types registered by Object Manager on one CLU."""
     source = await download_file(
         clu, encryption, r"a:\OM.LUA", timeout=timeout, max_bytes=MAX_FILE_BYTES,
     )
-    variables = _project_variables(source)
+    variables = project_variables(source)
     return {
         "clu": {"name": clu.name, "serial": clu.serial_number},
         "variables": [{"name": name, "type": kind} for name, kind in sorted(variables.items())],

@@ -25,6 +25,7 @@ from .mappers.device_mapper import DeviceMapper
 from .options_flow import GrentonOptionsFlow
 from .physical_discovery import CONF_PHYSICAL_MODULES, async_discover_physical_devices
 from .physical_flow import GrentonPhysicalDevicesFlow, PhysicalDeviceSelection, async_physical_title
+from .variable_inventory import CONF_CLU_VARIABLE_INVENTORY, async_collect_clu_variables
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -124,6 +125,8 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
                     profiles = await collect_setup_inventory(interface, {})
                 if profiles:
                     entry_data[CONF_CLU_INVENTORY] = profiles
+                if discovery.variables:
+                    entry_data[CONF_CLU_VARIABLE_INVENTORY] = discovery.variables
                 self._physical_entry_data = entry_data
                 self._physical_selection = PhysicalDeviceSelection(discovery)
                 return await self.async_step_physical_devices(
@@ -183,6 +186,12 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
                 if profiles:
                     entry_data[CONF_CLU_INVENTORY] = profiles
+                variables = await async_collect_clu_variables(
+                    self.hass, entry_data["interface"],
+                    entry.data.get(CONF_CLU_VARIABLE_INVENTORY, {}), refresh=True,
+                )
+                if variables:
+                    entry_data[CONF_CLU_VARIABLE_INVENTORY] = variables
                 return self.async_update_reload_and_abort(
                     entry,
                     data=entry_data,

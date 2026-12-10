@@ -2,12 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigSubentry, ConfigSubentryFlow, SubentryFlowResult
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    ConfigEntry,
+    ConfigSubentry,
+    ConfigSubentryFlow,
+    SubentryFlowResult,
+)
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig, SelectSelectorMode
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 from homeassistant.helpers.translation import async_get_translations
 
 from .const import DOMAIN
@@ -18,6 +30,10 @@ from .physical_discovery import (
     async_discover_physical_devices,
     module_name,
 )
+from .physical_entities import async_remove_native_modules
+from .variable_inventory import CONF_CLU_VARIABLE_INVENTORY, merge_clu_variable_inventory
+
+CONF_REMOVE_DESELECTED = "remove_deselected"
 
 
 async def async_physical_title(hass: HomeAssistant) -> str:
@@ -31,19 +47,21 @@ class PhysicalDeviceSelection:
         self.previous = previous or {}
         self.candidates = result.candidates(self.previous)
 
-    def form(self, user_input: dict[str, Any] | None) -> dict:
+    def form(self, user_input: dict[str, Any] | None, *, allow_removal: bool = False) -> dict:
         fields = {}
         warning = self.result.warning
         if self.candidates and warning != "physical_catalog_unavailable":
             fields[vol.Optional(CONF_PHYSICAL_MODULES, default=[
                 key for key in self.candidates if self.previous.get(key, {}).get("enabled", False)
             ])] = SelectSelector(SelectSelectorConfig(
-                multiple=True, mode=SelectSelectorMode.DROPDOWN,
+                multiple=True, mode=SelectSelectorMode.LIST,
                 options=[
                     {"value": key, "label": module_name(module)}
                     for key, module in sorted(self.candidates.items(), key=lambda item: module_name(item[1]))
                 ],
             ))
+            if allow_removal:
+                fields[vol.Optional(CONF_REMOVE_DESELECTED, default=False)] = BooleanSelector()
         if user_input is not None:
             warning = "physical_invalid_selection"
         return {"data_schema": vol.Schema(fields), "errors": {"base": warning} if warning else None}
@@ -52,62 +70,98 @@ class PhysicalDeviceSelection:
         if self.result.warning == "physical_catalog_unavailable":
             return self.previous
         selection = user_input.get(CONF_PHYSICAL_MODULES, [])
-        if not isinstance(selection, list) or not all(
+        remove_deselected = user_input.get(CONF_REMOVE_DESELECTED, False)
+        if not isinstance(remove_deselected, bool) or not isinstance(selection, list) or not all(
             isinstance(key, str) and key in self.candidates for key in selection
         ):
             raise ValueError("Invalid physical device selection")
         selected = set(selection)
         return {
             key: {**module, "enabled": key in selected}
-            for key, module in self.candidates.items() if key in selected or key in self.previous
+            for key, module in self.candidates.items()
+            if key in selected or (not remove_deselected and key in self.previous)
         }
 
 
 class GrentonPhysicalDevicesFlow(ConfigSubentryFlow):
     """Refresh module inventory and select devices without the Object Manager PIN."""
 
+    _discovery_task: asyncio.Task[PhysicalDiscovery] | None = None
     _selection: PhysicalDeviceSelection | None = None
 
+    def _physical_subentry(self, entry: ConfigEntry) -> ConfigSubentry | None:
+        if self.source == SOURCE_RECONFIGURE:
+            return self._get_reconfigure_subentry()
+        return next((saved for saved in entry.subentries.values() if saved.subentry_type == PHYSICAL), None)
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        existing = next((
-            subentry for subentry in self._get_entry().subentries.values()
-            if subentry.subentry_type == PHYSICAL
-        ), None)
-        return await self._async_select("user", existing, user_input)
+        return await self.async_step_manage()
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        return await self._async_select("reconfigure", self._get_reconfigure_subentry(), user_input)
+        return await self.async_step_manage()
 
-    async def _async_select(
-        self, step_id: str, subentry: ConfigSubentry | None, user_input: dict[str, Any] | None,
-    ) -> SubentryFlowResult:
-        entry = self._get_entry()
-        previous = subentry.data.get(CONF_PHYSICAL_MODULES, {}) if subentry else {}
-        if (modules := await self._async_modules(user_input, previous)) is not None:
-            assert self._selection is not None
-            if self._selection.result.warning == "physical_catalog_unavailable":
-                return self.async_abort(reason="physical_discovery_skipped")
-            if subentry is None:
-                return self.async_create_entry(
-                    title=await async_physical_title(self.hass), unique_id=PHYSICAL,
-                    data={CONF_PHYSICAL_MODULES: modules},
-                )
-            return self.async_update_reload_and_abort(
-                entry, subentry, data_updates={CONF_PHYSICAL_MODULES: modules},
-                reload_even_if_entry_is_unchanged=False,
+    async def async_step_manage(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        return self.async_show_menu(step_id="manage", menu_options=["discover_devices"])
+
+    async def async_step_discover_devices(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        if self._discovery_task is None:
+            entry = self._get_entry()
+            subentry = self._physical_subentry(entry)
+            previous = subentry.data.get(CONF_PHYSICAL_MODULES, {}) if subentry else {}
+            self._discovery_task = self.hass.async_create_task(
+                async_discover_physical_devices(self.hass, entry.data["interface"], previous),
+                "Discover Grenton physical devices",
             )
-        assert self._selection is not None
-        return self.async_show_form(step_id=step_id, **self._selection.form(user_input))
+        if not self._discovery_task.done():
+            return self.async_show_progress(
+                step_id="discover_devices", progress_action="discover_devices", progress_task=self._discovery_task,
+            )
+        return self.async_show_progress_done(next_step_id="select_devices")
 
-    async def _async_modules(
-        self, user_input: dict[str, Any] | None, previous: dict[str, dict] | None = None,
-    ) -> dict[str, dict] | None:
+    async def async_step_select_devices(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        entry = self._get_entry()
+        subentry = self._physical_subentry(entry)
         if self._selection is None:
-            result = await async_discover_physical_devices(self.hass, self._get_entry().data["interface"])
-            self._selection = PhysicalDeviceSelection(result, previous)
+            assert self._discovery_task is not None
+            previous = subentry.data.get(CONF_PHYSICAL_MODULES, {}) if subentry else {}
+            self._selection = PhysicalDeviceSelection(self._discovery_task.result(), previous)
         if user_input is not None:
             try:
-                return self._selection.validate(user_input)
+                modules = self._selection.validate(user_input)
             except ValueError:
                 pass
-        return None
+            else:
+                previous_variables = entry.data.get(CONF_CLU_VARIABLE_INVENTORY, {})
+                variables = merge_clu_variable_inventory(
+                    entry.data["interface"], previous_variables, self._selection.result.variables,
+                )
+                variables_changed = variables != previous_variables
+                if variables_changed:
+                    self.hass.config_entries.async_update_entry(
+                        entry, data={**entry.data, CONF_CLU_VARIABLE_INVENTORY: variables},
+                    )
+                if self._selection.result.warning == "physical_catalog_unavailable":
+                    if variables_changed:
+                        self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                    return self.async_abort(reason="physical_discovery_skipped")
+                if subentry is None:
+                    return self.async_create_entry(
+                        title=await async_physical_title(self.hass), unique_id=PHYSICAL,
+                        data={CONF_PHYSICAL_MODULES: modules},
+                    )
+                previous_data = subentry.data
+                result = self.async_update_and_abort(
+                    entry, subentry, data_updates={CONF_PHYSICAL_MODULES: modules},
+                )
+                if user_input.get(CONF_REMOVE_DESELECTED):
+                    async_remove_native_modules(
+                        self.hass, entry.entry_id, subentry.subentry_id,
+                        self._selection.candidates.keys() - modules.keys(),
+                    )
+                if variables_changed or subentry.data != previous_data:
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return result
+        return self.async_show_form(
+            step_id="select_devices",
+            **self._selection.form(user_input, allow_removal=subentry is not None),
+        )

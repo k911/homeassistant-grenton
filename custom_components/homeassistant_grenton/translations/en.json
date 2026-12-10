@@ -7,20 +7,29 @@
     "physical_devices": {
       "title": "Physical devices",
       "step": {
-        "user": {
-          "title": "Select physical devices",
-          "description": "Choose the TF-BUS and Z-WAVE modules to add. You can rediscover devices from the Physical devices menu.",
-          "data": {
-            "modules": "Physical devices"
+        "manage": {
+          "title": "Physical devices",
+          "menu_options": {
+            "discover_devices": "Run devices discovery"
           }
         },
-        "reconfigure": {
+        "discover_devices": {
+          "title": "Discover physical devices"
+        },
+        "select_devices": {
           "title": "Select physical devices",
-          "description": "Choose the TF-BUS and Z-WAVE modules to add. You can rediscover devices from the Physical devices menu.",
+          "description": "Check the TF-BUS and Z-WAVE modules you want Home Assistant to use.",
           "data": {
-            "modules": "Physical devices"
+            "modules": "Physical devices",
+            "remove_deselected": "Remove deselected devices"
+          },
+          "data_description": {
+            "remove_deselected": "Remove unchecked modules and their entities from Home Assistant."
           }
         }
+      },
+      "progress": {
+        "discover_devices": "Discovering devices connected to your CLUs."
       },
       "error": {
         "physical_catalog_unavailable": "Could not download the interface catalog. You can continue with widgets and controllers and try physical device discovery later.",
@@ -192,31 +201,15 @@
         }
       },
       "clu_variables": {
-        "title": "Configure {clu_name} variables",
-        "description": "Add, edit, or remove custom CLU variables exposed in Home Assistant.",
-        "data": {
-          "operation": "Operation"
-        }
-      },
-      "clu_variable_select": {
-        "title": "Edit a CLU variable",
-        "description": "Select the variable to configure.",
-        "data": {
-          "variable_id": "Variable"
-        }
-      },
-      "clu_variable_remove": {
-        "title": "Remove a CLU variable entity",
-        "description": "Remove the selected variable from Home Assistant. Its value on the CLU is kept.",
+        "title": "Edit variables",
+        "description": "Select a variable from {clu_name}.",
         "data": {
           "variable_id": "Variable"
         }
       },
       "configure_clu_variable": {
-        "title": "Configure a CLU variable",
-        "description": "Enter the variable name exactly as defined in Grenton and select its value type. Boolean variables become switches; other types become sensors.",
+        "title": "Configure {entity_name}",
         "data": {
-          "variable_name": "Variable name",
           "label": "Display name",
           "grenton_type": "Grenton type",
           "read_mode": "Read mode"
@@ -289,7 +282,7 @@
         "description": "{clu_name}",
         "menu_options": {
           "clu_read_interval": "Connection and polling",
-          "clu_variables": "Variables"
+          "clu_variables": "Edit variables"
         }
       },
       "clu_read_interval": {
@@ -493,6 +486,7 @@
     },
     "abort": {
       "no_configurable_entities": "No configurable entities found.",
+      "no_clu_variables": "No variables were discovered on this CLU.",
       "entity_not_found": "Selected entity not found.",
       "entity_not_configurable": "This entity cannot be configured.",
       "calibration_unavailable": "Calibration is unavailable.",
@@ -732,9 +726,6 @@
       },
       "thermostat_target_temperature": {
         "name": "Target temperature"
-      },
-      "native_module_inventory": {
-        "name": "Inventory status"
       }
     },
     "binary_sensor": {
@@ -1028,13 +1019,6 @@
       "options": {
         "switch": "Switch",
         "light": "Light"
-      }
-    },
-    "clu_variable_operations": {
-      "options": {
-        "add": "Add variable",
-        "edit": "Edit variable",
-        "remove": "Remove variable"
       }
     },
     "grenton_variable_types": {

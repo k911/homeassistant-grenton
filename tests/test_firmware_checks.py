@@ -146,7 +146,6 @@ def test_gate_current_version_stays_unknown_until_live_feedback():
     with patch.object(firmware, "async_dispatcher_send"):
         checks._observe(gate.id)
     assert checks.latest(gate.id) == "1.4.2-2346"
-    checks.physical_subentry_id = "physical"
     assert not checks._needs_inventory(gate.id)
 
 

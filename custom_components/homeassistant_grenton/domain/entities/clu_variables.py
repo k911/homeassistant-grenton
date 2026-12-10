@@ -1,6 +1,5 @@
-"""User-selected CLU variables, exposed as sensors or boolean switches."""
+"""CLU project variables exposed as sensors or boolean switches."""
 
-from dataclasses import dataclass, field
 from math import isfinite
 from typing import Any
 
@@ -9,15 +8,16 @@ from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import CONF_UNIT_OF_MEASUREMENT
 from homeassistant.helpers import selector
-from homeassistant.helpers.device_registry import DeviceInfo
 
-from ...const import DOMAIN
 from ...coordinator import GrentonCoordinator
+from ...integration_config import GrentonConfigEntry
+from ...variable_inventory import CONF_CLU_VARIABLE_INVENTORY
 from ..action import GrentonActionVariable
 from ..clu import GrentonClu
 from ..enums import GrentonActionEventType, GrentonValueType
 from ..state_object import GrentonVariableValueObject
 from .base import BaseGrentonEntity
+from .clu import clu_device_info
 from .configurable import ConfigurableEntity, StepDefinition, StepResult
 from .value import (
     TEMPORAL_DEVICE_CLASSES,
@@ -27,32 +27,52 @@ from .value import (
 )
 
 CLU_VARIABLES = "clu_variables"
+_PROJECT_VARIABLE_PREFIX = "project_"
+_VARIABLE_TYPES = {
+    "boolean": GrentonValueType.BOOLEAN,
+    "integer": GrentonValueType.INTEGER,
+    "number": GrentonValueType.FLOAT,
+    "float": GrentonValueType.FLOAT,
+}
 
 
-def variable_device_info(clu: GrentonClu) -> DeviceInfo:
-    return DeviceInfo(
-        identifiers={(DOMAIN, f"clu_{clu.id}_variables")},
-        manufacturer="Grenton",
-        name=clu.name,
-    )
+def variable_definitions(entry: GrentonConfigEntry, clu_id: str) -> dict[str, dict[str, Any]]:
+    """Apply saved settings and IDs to the variables declared by the CLU."""
+    saved = entry.options.get(CLU_VARIABLES, {}).get(clu_id, {})
+    # Older bindings may target Lua globals created by scripts.
+    definitions = {
+        variable_id: config for variable_id, config in saved.items()
+        if not variable_id.startswith(_PROJECT_VARIABLE_PREFIX)
+    }
+    report = entry.data.get(CONF_CLU_VARIABLE_INVENTORY, {}).get(clu_id)
+    if report is None:
+        return definitions
 
-
-def variable_definitions(options: dict, clu_id: str) -> dict[str, dict[str, Any]]:
-    """Keep custom variable configuration scoped to its owning CLU."""
-    return options.get(CLU_VARIABLES, {}).get(clu_id, {})
+    saved_by_name = {
+        config["variable_name"]: (variable_id, config)
+        for variable_id, config in saved.items()
+    }
+    for name, kind in sorted(report["variables"].items()):
+        value_type = _VARIABLE_TYPES.get(kind.casefold(), GrentonValueType.STRING)
+        variable_id, config = saved_by_name.get(name, (f"{_PROJECT_VARIABLE_PREFIX}{name}", {}))
+        definitions[variable_id] = {
+            "variable_name": name,
+            "label": name,
+            "grenton_type": value_type.value,
+            "read_mode": "slow" if value_type == GrentonValueType.STRING else "realtime",
+            **config,
+        }
+    return definitions
 
 
 def variable_options(
-    options: dict, clu_id: str, variable_id: str, config: dict | None
+    options: dict, clu_id: str, variable_id: str, config: dict
 ) -> dict:
-    """Replace or remove one definition while preserving every other option."""
+    """Update one variable while preserving the other options."""
     result = dict(options)
     clus = dict(result.get(CLU_VARIABLES, {}))
     variables = dict(clus.get(clu_id, {}))
-    if config is None:
-        variables.pop(variable_id, None)
-    else:
-        variables[variable_id] = config
+    variables[variable_id] = config
     clus[clu_id] = variables
     result[CLU_VARIABLES] = clus
     return result
@@ -61,7 +81,6 @@ def variable_options(
 def normalize_variable(config: dict[str, Any]) -> dict[str, Any]:
     """Discard sensor settings when the selected type does not use them."""
     result = normalize_sensor_config(config)
-    result["variable_name"] = result["variable_name"].strip()
     result["label"] = result.get("label", "").strip() or result["variable_name"]
     result.setdefault("read_mode", "realtime")
     if result["grenton_type"] == GrentonValueType.BOOLEAN:
@@ -70,12 +89,8 @@ def normalize_variable(config: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-@dataclass
 class CluVariableConfigurationSchema(GrentonEntityValueConfigurationSchema):
-    """Define the variable first, then use the existing VALUE_V2 sensor steps."""
-
-    variables: dict[str, dict[str, Any]] = field(default_factory=dict)
-    variable_id: str = ""
+    """Edit a variable's display and read settings."""
 
     @property
     def steps(self) -> list[StepDefinition]:
@@ -85,21 +100,9 @@ class CluVariableConfigurationSchema(GrentonEntityValueConfigurationSchema):
         ]
 
     def _variable_step(self, current: dict, accumulated: dict) -> StepResult:
-        def validate(data):
-            name = data["variable_name"].strip()
-            if not name or any(
-                key != self.variable_id and config["variable_name"] == name
-                for key, config in self.variables.items()
-            ):
-                raise vol.Invalid("Empty or duplicate variable", path=["variable_name"])
-            return {**data, "variable_name": name}
-
         return StepResult(
             schema=vol.Schema(
                 {
-                    vol.Required(
-                        "variable_name", default=current.get("variable_name", "")
-                    ): selector.TextSelector(),
                     vol.Optional(
                         "label", default=current.get("label", "")
                     ): selector.TextSelector(),
@@ -121,7 +124,6 @@ class CluVariableConfigurationSchema(GrentonEntityValueConfigurationSchema):
                     ),
                 }
             ),
-            validator=validate,
         )
 
     def _build_step_class_schema(self, current: dict, accumulated: dict) -> StepResult:
@@ -148,10 +150,17 @@ class CluVariableConfiguration(ConfigurableEntity[CluVariableConfigurationSchema
     """Persist custom variables separately from imported widget configurations."""
 
     reload_after_configuration = True
+    variable_id: str
+
+    @property
+    def entity_registry_enabled_default(self) -> bool:
+        """Enable legacy variables that were explicitly configured."""
+        return not self.variable_id.startswith(_PROJECT_VARIABLE_PREFIX)
 
     def _register_state(self, state):
+        read_mode = self._config.get("read_mode", "realtime")
         self.coordinator.register_component_state(
-            state, read_mode=self._config.get("read_mode", "realtime")
+            state, read_mode=read_mode, large_value=state.preserve_text and read_mode == "slow",
         )
 
     @property
@@ -159,22 +168,13 @@ class CluVariableConfiguration(ConfigurableEntity[CluVariableConfigurationSchema
         return super().available and self.coordinator.is_state_fresh(self.state_object)
 
     def _get_schema_instance(self):
-        return CluVariableConfigurationSchema(
-            variables=variable_definitions(
-                self.coordinator.config_entry.options, self.clu.id
-            ),
-            variable_id=self.variable_id,
-        )
+        return CluVariableConfigurationSchema()
 
     def _load_config(self, defaults):
-        return dict(
-            variable_definitions(self.coordinator.config_entry.options, self.clu.id)[
-                self.variable_id
-            ]
-        )
+        return dict(self._config)
 
     async def apply_configuration(self, user_input):
-        self._config = normalize_variable(user_input)
+        self._config = normalize_variable({**user_input, "variable_name": self.state_object.index})
         return variable_options(
             self.coordinator.config_entry.options,
             self.clu.id,
@@ -195,6 +195,7 @@ class GrentonCluVariableSensor(CluVariableConfiguration, GrentonEntityValue):
     ) -> None:
         self.clu = clu
         self.variable_id = variable_id
+        self._config = config
         GrentonEntityValue.__init__(
             self,
             coordinator=coordinator,
@@ -204,7 +205,7 @@ class GrentonCluVariableSensor(CluVariableConfiguration, GrentonEntityValue):
                 clu.id, "", config["variable_name"]
             ),
             value_type=GrentonValueType(config["grenton_type"]),
-            device_info=variable_device_info(clu),
+            device_info=clu_device_info(clu),
         )
         self._attr_extra_state_attributes = {
             "grenton_type": config["grenton_type"],
@@ -218,11 +219,10 @@ class GrentonCluVariableSensor(CluVariableConfiguration, GrentonEntityValue):
             value = super().native_value
         except (ValueError, TypeError, OverflowError):
             return None
-        if (
-            self.device_class in TEMPORAL_DEVICE_CLASSES
-            or self.value_type == GrentonValueType.STRING
-        ):
+        if self.device_class in TEMPORAL_DEVICE_CLASSES:
             return value
+        if self.value_type == GrentonValueType.STRING:
+            return str(value)[:255] if value is not None else None
         if not isinstance(value, (int, float)) or not isfinite(value):
             return None
         return value
@@ -242,12 +242,13 @@ class GrentonCluVariableSwitch(
     ) -> None:
         self.clu = clu
         self.variable_id = variable_id
+        self._config = config
         BaseGrentonEntity.__init__(
             self,
             coordinator,
             f"clu_{clu.id}_variable_{variable_id}",
             config["label"],
-            variable_device_info(clu),
+            clu_device_info(clu),
         )
         CluVariableConfiguration.__init__(self)
         self.state_object = GrentonVariableValueObject(
@@ -296,7 +297,7 @@ class GrentonCluVariableSwitch(
 
 
 def custom_variable_entities(coordinator: GrentonCoordinator, clu: GrentonClu):
-    """Expose only variables explicitly selected for this CLU."""
+    """Build the entities for the CLU's discovered variables."""
     return [
         (
             GrentonCluVariableSwitch
@@ -304,7 +305,7 @@ def custom_variable_entities(coordinator: GrentonCoordinator, clu: GrentonClu):
             else GrentonCluVariableSensor
         )(coordinator, clu, variable_id, config)
         for variable_id, config in variable_definitions(
-            coordinator.config_entry.options, clu.id
+            coordinator.config_entry, clu.id
         ).items()
     ]
 

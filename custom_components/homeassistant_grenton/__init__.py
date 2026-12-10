@@ -31,6 +31,7 @@ from .physical_discovery import CONF_PHYSICAL_MODULES, MODULE_ID_PREFIX
 from .physical_entities import async_register_native_modules, load_native_definitions, native_entities
 from .services import async_setup_services
 from .update import GrentonFirmwareUpdate, GrentonInterfaceCatalogUpdate
+from .variable_inventory import CONF_CLU_VARIABLE_INVENTORY, async_collect_clu_variables
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,6 +56,14 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
     # Create coordinator first (before devices need it)
     encryption = GrentonEncryption.from_dto(mobile_interface_dto.encryption)
     clus = [GrentonClu.from_dto(clu) for clu in mobile_interface_dto.clus]
+    saved_variables = config_data.get(CONF_CLU_VARIABLE_INVENTORY, {})
+    variable_inventory = await async_collect_clu_variables(
+        hass, config_data["interface"], saved_variables,
+    )
+    if variable_inventory != saved_variables:
+        hass.config_entries.async_update_entry(
+            config_entry, data={**config_entry.data, CONF_CLU_VARIABLE_INVENTORY: variable_inventory},
+        )
     coordinator = GrentonCoordinator(hass, config_entry, clus, encryption)
     
     _LOGGER.debug("Loaded interface with %d CLU(s)", len(clus))
@@ -86,7 +95,6 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
     physical_entities: list[Entity] = []
     native_modules = {}
     physical = next((subentry for subentry in config_entry.subentries.values() if subentry.subentry_type == PHYSICAL), None)
-    managed = physical is not None and CONF_PHYSICAL_MODULES in physical.data
     if catalog is not None:
         physical_entities.append(GrentonInterfaceCatalogUpdate(catalog, config_entry))
         modules = physical.data.get(CONF_PHYSICAL_MODULES, {}) if physical else {}
@@ -102,7 +110,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
             )
         except (OSError, ValueError) as error:
             _LOGGER.warning("Could not load Grenton's cached interfaces (%s)", error)
-            native_modules, controllers = load_native_definitions(None, modules, {})
+            native_modules, controllers = {}, {}
         physical_entities.extend(native_entities(coordinator, clus, clu_entities, native_modules, controllers))
     config_entry.runtime_data = RuntimeData(
         coordinator=coordinator, devices=devices, clu_entities=clu_entities,
@@ -112,12 +120,11 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
 
     # Setup the coordinator
     try:
-        firmware_checks.physical_subentry_id = await async_prepare_entity_groups(
+        physical_subentry_id = await async_prepare_entity_groups(
             hass, config_entry
         )
         async_register_native_modules(
-            hass, config_entry.entry_id, firmware_checks.physical_subentry_id,
-            clus, native_modules, managed=managed,
+            hass, config_entry.entry_id, physical_subentry_id, clus, native_modules,
         )
         async_track_entity_reads(hass, config_entry, firmware_checks.states.values())
         await coordinator.async_setup()
@@ -125,7 +132,6 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
         profiles = config_entry.data.get(CONF_CLU_INVENTORY, {})
         for clu in clus:
             async_register_clu_mac(hass, config_entry.entry_id, clu, profiles.get(clu.id))
-        firmware_checks.async_register_discovered_modules()
     except BaseException:
         await firmware_checks.async_shutdown()
         await coordinator.async_shutdown()

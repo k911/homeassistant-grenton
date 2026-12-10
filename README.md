@@ -111,9 +111,10 @@ The schedule editor groups days with the same settings. Each day starts at midni
 ### Grenton device groups
 
 Expand the Grenton entry under **Settings → Devices & services** to see two groups.
-**Widgets and virtual objects** contains imported widgets and exposed CLU variables.
+**Widgets and virtual objects** contains imported widgets.
 **Physical devices** contains the controllers and the TF-BUS and Z-WAVE modules
-you select during setup. Module names include the catalog model when matched,
+you select during setup. Custom CLU variables appear on their controller's device
+page. Module names include the catalog model when matched,
 for example `TF-BUS IO_MODULE_DIN_8 330010841`.
 Setup and reconfiguration register the MAC address reported by each controller.
 Home Assistant can use it to identify linked devices across integrations that
@@ -122,10 +123,15 @@ missing controller MAC address.
 
 ### Discover and manage physical devices
 
-Open the **Physical devices** menu and choose **Reconfigure** to rediscover
-modules or change the selection. This reads the CLU's `CONFIG.JSON` inventory
-and `OM.LUA` object bindings using the existing connection. It needs no Object
-Manager PIN. If a CLU is unreachable, its saved selection is retained.
+Open **Physical devices → Configure** and choose **Run devices discovery**.
+The checklist shows modules with at least one supported native entity, including
+modules whose entities are all disabled. It preselects the enabled modules
+already configured. Check the modules you want Home Assistant to use and save.
+Uncheck a module to disable it. Turn on **Remove deselected devices** before
+saving to remove unchecked modules and their entities from Home Assistant.
+Discovery reads the CLU's `CONFIG.JSON` inventory and `OM.LUA` object bindings
+using the existing connection. It needs no Object Manager PIN. If a CLU is
+unreachable, its saved selection is retained.
 
 A matched module exposes readable attributes as sensors and verified writable
 attributes as switches, numbers, or selects. Optional attributes start
@@ -143,7 +149,9 @@ shows a warning and can continue with widgets and controllers.
 Under **Configure → Configure CLU**, select a controller:
 
 - **Connection and polling:** set its polling interval (default **60 seconds**). Temperature readings use polling; other entities use realtime updates where the controller supports them. HTTP Gate uses polling. Shorter intervals increase network traffic.
-- **Variables:** expose an existing Grenton variable as a switch or sensor, then configure its display name, type and read mode. Removing its Home Assistant entity leaves the variable on the CLU intact.
+- **Edit variables** lets you configure the display name, type, and read mode of a discovered variable. Boolean variables appear as switches and other types appear as sensors. New discoveries start disabled. Enable a variable in Home Assistant's entity settings when you need it.
+
+The integration reads variable declarations from each CLU's Object Manager project. Use **Run devices discovery** after changing the project to refresh the list.
 
 Leave **Initial subscription ID** at its default unless troubleshooting a subscription conflict. Each controller has its own polling and subscription settings.
 
