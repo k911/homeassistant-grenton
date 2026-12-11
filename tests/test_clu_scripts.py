@@ -319,6 +319,9 @@ def test_setup_discovers_all_imported_clus_without_any_widgets(tmp_path):
                 return_value=coordinator,
             ),
             patch("custom_components.homeassistant_grenton._cleanup_orphans"),
+            patch("custom_components.homeassistant_grenton.async_prepare_entity_groups", new_callable=AsyncMock),
+            patch("custom_components.homeassistant_grenton.async_register_native_modules"),
+            patch("custom_components.homeassistant_grenton.async_track_entity_reads"),
         ):
             assert await async_setup_entry(hass, entry)
         assert entry.runtime_data.devices == []
@@ -327,10 +330,10 @@ def test_setup_discovers_all_imported_clus_without_any_widgets(tmp_path):
             "clu2",
         ]
         entities = {entity.unique_id for entity in entry.runtime_data.clu_entities}
-        assert len(entry.runtime_data.clu_entities) == 28
-        assert entry.runtime_data.firmware_checks.clus.keys() == {"clu1"}
+        assert len(entry.runtime_data.clu_entities) == 29
+        assert entry.runtime_data.firmware_checks.clus.keys() == {"clu1", "clu2"}
         assert "clu_clu1_firmware_update" in entities
-        assert "clu_clu2_firmware_update" not in entities
+        assert "clu_clu2_firmware_update" in entities
         assert "clu_clu2_firmware_version" in entities
         assert "clu_clu1_debug_capture" not in entities
         assert "clu_clu2_debug_capture" not in entities

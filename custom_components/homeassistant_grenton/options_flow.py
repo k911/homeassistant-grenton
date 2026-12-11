@@ -1,7 +1,6 @@
 """Options flow for Grenton integration."""
 
 from typing import Any
-from uuid import uuid4
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigFlowResult, OptionsFlowWithReload
@@ -468,52 +467,15 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
         return entities
 
     async def async_step_clu_variables(self, user_input=None):
-        """Manage custom variables on the selected CLU."""
-        variables = variable_definitions(self.config_entry.options, self._clu_id)
-        if user_input is not None:
-            operation = user_input.get("operation")
-            if operation == "add":
-                self._variable_id = uuid4().hex
-                self._variable_current = {}
-                self.entity_config = {}
-                self.current_step_index = 0
-                return await self.async_step_configure_clu_variable()
-            if operation in ("edit", "remove") and variables:
-                self._variable_operation = operation
-                return await self.async_step_clu_variable_select()
-        return self.async_show_form(
-            step_id="clu_variables",
-            last_step=False,
-            description_placeholders={
-                "clu_name": self._configured_clus()[self._clu_id]
-            },
-            data_schema=vol.Schema(
-                {
-                    vol.Required("operation"): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=["add", *(["edit", "remove"] if variables else [])],
-                            translation_key="clu_variable_operations",
-                        )
-                    )
-                }
-            ),
-        )
-
-    async def async_step_clu_variable_select(self, user_input=None):
-        variables = variable_definitions(self.config_entry.options, self._clu_id)
+        """Pick an existing variable on the selected CLU."""
+        variables = variable_definitions(self.config_entry, self._clu_id)
+        if not variables:
+            return self.async_abort(reason="no_clu_variables")
         errors = {}
         if user_input is not None:
             variable_id = user_input.get("variable_id")
             if variable_id not in variables:
                 errors["variable_id"] = "invalid_configuration"
-            elif self._variable_operation == "remove":
-                self.automatic_reload = True
-                return self.async_create_entry(
-                    title="",
-                    data=variable_options(
-                        self.config_entry.options, self._clu_id, variable_id, None
-                    ),
-                )
             else:
                 self._variable_id = variable_id
                 self._variable_current = variables[variable_id]
@@ -521,10 +483,9 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
                 self.current_step_index = 0
                 return await self.async_step_configure_clu_variable()
         return self.async_show_form(
-            step_id="clu_variable_remove"
-            if self._variable_operation == "remove"
-            else "clu_variable_select",
-            last_step=self._variable_operation == "remove",
+            step_id="clu_variables",
+            last_step=False,
+            description_placeholders={"clu_name": self._configured_clus()[self._clu_id]},
             errors=errors,
             data_schema=vol.Schema(
                 {
@@ -533,10 +494,14 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
                             options=[
                                 {
                                     "value": key,
-                                    "label": f"{config['label']} ({config['variable_name']})",
+                                    "label": (
+                                        config["label"] if config["label"] == config["variable_name"]
+                                        else f"{config['label']} ({config['variable_name']})"
+                                    ),
                                 }
                                 for key, config in variables.items()
-                            ]
+                            ],
+                            sort=True,
                         )
                     )
                 }
@@ -547,10 +512,7 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
         # A normal entity selection uses the generic configurable-entity handler.
         if not hasattr(self, "_variable_id"):
             return await self.async_step_configure_entity(user_input)
-        schema = CluVariableConfigurationSchema(
-            variables=variable_definitions(self.config_entry.options, self._clu_id),
-            variable_id=self._variable_id,
-        )
+        schema = CluVariableConfigurationSchema()
         steps = schema.steps
         current = self._variable_current
         errors = {}
@@ -589,7 +551,10 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
                 self.config_entry.options,
                 self._clu_id,
                 self._variable_id,
-                normalize_variable(self.entity_config),
+                normalize_variable({
+                    **self.entity_config,
+                    "variable_name": current["variable_name"],
+                }),
             ),
         )
 
@@ -605,6 +570,3 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
         if hasattr(self, "_variable_id"):
             return await self.async_step_configure_clu_variable(user_input)
         return await self.async_step_configure_entity(user_input)
-
-    async def async_step_clu_variable_remove(self, user_input=None):
-        return await self.async_step_clu_variable_select(user_input)

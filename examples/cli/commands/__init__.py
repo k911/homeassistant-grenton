@@ -5,6 +5,7 @@ from .client_destroy import client_destroy_command, observation_seconds
 from .configure import configure_command
 from .debug_logs import debug_logs_command, telnet_port
 from .diagnostics import diagnostics_command, report_timeout
+from .discover import discover_command
 from .download import download_command, positive_size
 from .execute import execute_command
 from .fetch_values import fetch_values_command
@@ -35,6 +36,12 @@ Examples:
   %(prog)s diagnostics --clu CLU_Z_WAVE_1
   %(prog)s firmware --clu CLU_Z_WAVE_1 --output json
   %(prog)s download --remote 'a:\\user.lua' --output user.lua
+  %(prog)s discover device --object DOU6424 --all-objects
+  %(prog)s discover device --device 330010841 --all-objects
+  %(prog)s discover devices --clu CLU_Z_WAVE_1 --all-objects
+  %(prog)s discover variables --clu CLU_Z_WAVE_1
+  %(prog)s discover clu --clu CLU_Z_WAVE_1
+  %(prog)s discover virtual-objects --clu CLU_Z_WAVE_1
   %(prog)s execute --clu CLU_Z_WAVE_1 --object DOU0699 --action 2 --value 1
   %(prog)s execute --clu CLU_Z_WAVE_1 --object THE6183 --call-type attribute --action 10 --value 10
   %(prog)s execute --clu CLU_Z_WAVE_1 --object Evening --call-type script
@@ -300,4 +307,32 @@ Examples:
     download_parser.add_argument("--timeout", type=report_timeout, default=10, help="Management deadline in seconds (default: 10)")
     download_parser.add_argument("--max-bytes", type=positive_size, default=4 * 1024 * 1024, help="Maximum download size (default: 4194304)")
     download_parser.set_defaults(handler=download_command)
+
+    discover_parser = subparsers.add_parser("discover", help="Discover devices, objects, variables, and CLU attributes")
+    discovery = discover_parser.add_subparsers(dest="discovery", required=True)
+    device_parser = discovery.add_parser("device", help="Find a physical device by object or serial number")
+    target = device_parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--object", help="Generated object ID or exact project name")
+    target.add_argument("--device", metavar="SERIAL", help="Module serial number")
+    devices_parser = discovery.add_parser("devices", help="List physical modules reported by one CLU")
+    variables_parser = discovery.add_parser("variables", help="List variables declared on one CLU")
+    clu_parser = discovery.add_parser("clu", help="List native controller attributes and project scripts")
+    virtual_parser = discovery.add_parser("virtual-objects", help="List virtual objects in the deployed CLU project")
+    for mode in (device_parser, devices_parser):
+        mode.add_argument("--all-objects", action="store_true", help="List all objects declared on each module")
+    for mode in (device_parser, devices_parser, clu_parser, virtual_parser):
+        mode.add_argument(
+            "--catalog", nargs="?", const="", metavar="DIRECTORY",
+            help="Show interface details using this directory or the cache, downloading it if empty",
+        )
+        mode.add_argument(
+            "--update-catalog", action="store_true",
+            help="Check Grenton for interface updates and refresh the local cache",
+        )
+    for mode in (device_parser, devices_parser, variables_parser, clu_parser, virtual_parser):
+        mode.add_argument("--clu", default="CLU_Z_WAVE_1", help="CLU name (default: CLU_Z_WAVE_1)")
+        mode.add_argument("--config", default=None, help="Saved configuration file")
+        mode.add_argument("--output", choices=["text", "json"], default="text", help="Output format")
+        mode.add_argument("--timeout", type=report_timeout, default=10, help="Management deadline in seconds")
+        mode.set_defaults(handler=discover_command)
     return parser

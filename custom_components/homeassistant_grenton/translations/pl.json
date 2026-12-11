@@ -1,5 +1,46 @@
 {
   "title": "Grenton Home Assistant",
+  "config_subentries": {
+    "widgets": {
+      "title": "Widżety i wirtualne obiekty"
+    },
+    "physical_devices": {
+      "title": "Urządzenia fizyczne",
+      "step": {
+        "manage": {
+          "title": "Urządzenia fizyczne",
+          "menu_options": {
+            "discover_devices": "Uruchom wykrywanie urządzeń"
+          }
+        },
+        "discover_devices": {
+          "title": "Wykrywanie urządzeń fizycznych"
+        },
+        "select_devices": {
+          "title": "Wybierz urządzenia fizyczne",
+          "description": "Zaznacz moduły TF-BUS i Z-WAVE, z których ma korzystać Home Assistant.",
+          "data": {
+            "modules": "Urządzenia fizyczne",
+            "remove_deselected": "Usuń odznaczone urządzenia"
+          },
+          "data_description": {
+            "remove_deselected": "Usuwa odznaczone moduły i ich encje z Home Assistant."
+          }
+        }
+      },
+      "progress": {
+        "discover_devices": "Wykrywanie urządzeń podłączonych do sterowników CLU."
+      },
+      "error": {
+        "physical_catalog_unavailable": "Nie udało się pobrać katalogu interfejsów. Możesz kontynuować konfigurację widżetów i sterowników, a wykrywanie urządzeń fizycznych ponowić później.",
+        "physical_controller_unavailable": "Nie udało się odczytać inwentarza lub plików projektu z niektórych CLU. Możesz kontynuować z urządzeniami z listy.",
+        "physical_invalid_selection": "Wybierz urządzenia z listy."
+      },
+      "abort": {
+        "physical_discovery_skipped": "Pominięto wykrywanie urządzeń fizycznych. Zapisany wybór pozostał bez zmian."
+      }
+    }
+  },
   "issues": {
     "clu_unreachable": {
       "title": "Brak połączenia z {clu_name}",
@@ -25,13 +66,23 @@
           "port": "Port",
           "pin": "PIN"
         }
+      },
+      "physical_devices": {
+        "title": "Wybierz urządzenia fizyczne",
+        "description": "Wybierz moduły TF-BUS i Z-WAVE do dodania. Ponowne wykrywanie jest dostępne w menu Urządzenia fizyczne.",
+        "data": {
+          "modules": "Urządzenia fizyczne"
+        }
       }
     },
     "error": {
       "invalid_auth": "Nieprawidłowy PIN lub błąd uwierzytelniania.",
       "invalid_data": "Dane z urządzenia były niekompletne lub nieprawidłowe.",
       "cannot_connect": "Nie można połączyć się z Grenton Object Manager pod podanym adresem.",
-      "unknown": "Wystąpił nieznany błąd."
+      "unknown": "Wystąpił nieznany błąd.",
+      "physical_catalog_unavailable": "Nie udało się pobrać katalogu interfejsów. Możesz kontynuować konfigurację widżetów i sterowników, a wykrywanie urządzeń fizycznych ponowić później.",
+      "physical_controller_unavailable": "Nie udało się odczytać inwentarza lub plików projektu z niektórych CLU. Możesz kontynuować z urządzeniami z listy.",
+      "physical_invalid_selection": "Wybierz urządzenia z listy."
     },
     "abort": {
       "reconfigure_successful": "Interfejs został pomyślnie odświeżony.",
@@ -150,31 +201,15 @@
         }
       },
       "clu_variables": {
-        "title": "Konfiguracja zmiennych {clu_name}",
-        "description": "Dodaj, edytuj lub usuń własne zmienne CLU udostępnione w Home Assistant.",
-        "data": {
-          "operation": "Operacja"
-        }
-      },
-      "clu_variable_select": {
-        "title": "Edycja zmiennej CLU",
-        "description": "Wybierz zmienną do konfiguracji.",
-        "data": {
-          "variable_id": "Zmienna"
-        }
-      },
-      "clu_variable_remove": {
-        "title": "Usunięcie encji zmiennej CLU",
-        "description": "Usuń wybraną zmienną z Home Assistant. Jej wartość na CLU zostanie zachowana.",
+        "title": "Edycja zmiennych",
+        "description": "Wybierz zmienną ze sterownika {clu_name}.",
         "data": {
           "variable_id": "Zmienna"
         }
       },
       "configure_clu_variable": {
-        "title": "Konfiguracja zmiennej CLU",
-        "description": "Podaj nazwę zmiennej dokładnie tak jak w Grenton i wybierz typ wartości. Zmienne logiczne są przełącznikami, a pozostałe typy czujnikami.",
+        "title": "Konfiguracja zmiennej {entity_name}",
         "data": {
-          "variable_name": "Nazwa zmiennej",
           "label": "Nazwa wyświetlana",
           "grenton_type": "Typ Grenton",
           "read_mode": "Tryb odczytu"
@@ -247,7 +282,7 @@
         "description": "{clu_name}",
         "menu_options": {
           "clu_read_interval": "Połączenie i odpytywanie",
-          "clu_variables": "Zmienne"
+          "clu_variables": "Edycja zmiennych"
         }
       },
       "clu_read_interval": {
@@ -451,6 +486,7 @@
     },
     "abort": {
       "no_configurable_entities": "Nie znaleziono konfigurowalnych encji.",
+      "no_clu_variables": "Nie wykryto zmiennych na tym sterowniku CLU.",
       "entity_not_found": "Wybrana encja nie została znaleziona.",
       "entity_not_configurable": "Ta encja nie może być skonfigurowana.",
       "calibration_unavailable": "Kalibracja jest niedostępna.",
@@ -550,6 +586,11 @@
     }
   },
   "entity": {
+    "update": {
+      "interface_catalog": {
+        "name": "Interfejsy Grenton"
+      }
+    },
     "sensor": {
       "roller_shutter_state": {
         "state": {
@@ -682,6 +723,9 @@
       },
       "thermostat_maximum": {
         "name": "Temperatura maksymalna"
+      },
+      "thermostat_target_temperature": {
+        "name": "Temperatura docelowa"
       }
     },
     "binary_sensor": {
@@ -711,15 +755,28 @@
   },
   "selector": {
     "firmware_catalog_interval": {
-      "options": { "off": "Wyłączone", "8_hours": "Co 8 godzin", "daily": "Co 24 godziny" }
+      "options": {
+        "off": "Wyłączone",
+        "8_hours": "Co 8 godzin",
+        "daily": "Co 24 godziny"
+      }
     },
     "firmware_inventory_interval": {
-      "options": { "off": "Wyłączone", "daily": "Codziennie", "weekly": "Co tydzień" }
+      "options": {
+        "off": "Wyłączone",
+        "daily": "Codziennie",
+        "weekly": "Co tydzień"
+      }
     },
     "firmware_inventory_day": {
       "options": {
-        "monday": "Poniedziałek", "tuesday": "Wtorek", "wednesday": "Środa",
-        "thursday": "Czwartek", "friday": "Piątek", "saturday": "Sobota", "sunday": "Niedziela"
+        "monday": "Poniedziałek",
+        "tuesday": "Wtorek",
+        "wednesday": "Środa",
+        "thursday": "Czwartek",
+        "friday": "Piątek",
+        "saturday": "Sobota",
+        "sunday": "Niedziela"
       }
     },
     "slider_modes": {
@@ -962,13 +1019,6 @@
       "options": {
         "switch": "Przełącznik",
         "light": "Światło"
-      }
-    },
-    "clu_variable_operations": {
-      "options": {
-        "add": "Dodaj zmienną",
-        "edit": "Edytuj zmienną",
-        "remove": "Usuń zmienną"
       }
     },
     "grenton_variable_types": {

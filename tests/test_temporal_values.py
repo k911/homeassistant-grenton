@@ -128,7 +128,9 @@ def test_temporal_variable_flow_skips_units_and_discards_old_units(
         form = await manager.async_configure(
             form["flow_id"], {"entity": entity.entity_id}
         )
-        form = await manager.async_configure(form["flow_id"], config)
+        form = await manager.async_configure(
+            form["flow_id"], {"label": config["label"], "grenton_type": config["grenton_type"]}
+        )
         assert (
             device_class
             in fields(form)["device_class"]["selector"]["select"]["options"]

@@ -211,6 +211,106 @@ They fail with exit code 1 on CLU management request,
 transfer or export-validation errors. All sockets close on completion, error or
 cancellation.
 
+### Discovery interface catalog
+
+```bash
+python3 main.py discover devices --all-objects --catalog
+python3 main.py discover devices --all-objects --catalog /path/to/interfaces
+python3 main.py discover devices --all-objects --catalog --update-catalog
+```
+
+Use `--catalog` to show interface details in `discover device`,
+`discover devices`, `discover clu`, and `discover virtual-objects`.
+
+- `--catalog` uses the cache under `~/.grenton/cache/device-interfaces/` and
+  downloads the catalog when the cache is empty.
+- `--catalog DIRECTORY` uses the specified XML directory.
+- `--update-catalog` checks Grenton’s `device-interfaces.current` over HTTPS and
+  downloads the named ZIP when its version is missing from the cache. Add
+  `--catalog` to include interface details in the discovery output.
+
+If an update fails, discovery warns and can still use a previously cached
+catalog. With an explicit directory and `--update-catalog`, the CLI refreshes
+the cache and uses the specified directory for the listing.
+
+### Discover a physical device by object or serial
+
+```bash
+python3 main.py discover device --object DOU6424 --clu CLU_Z_WAVE_1
+python3 main.py discover device --object DOU6424 --all-objects --output json
+python3 main.py discover device --device 330010841 --all-objects --catalog /path/to/interfaces
+```
+
+Use `--object` with the generated object ID or exact project name, or use
+`--device` with the module serial. The command reads the selected CLU's
+existing `a:\CONFIG.JSON` for module information and `a:\OM.LUA` for object
+information, up to 1 MB per file. A serial lookup reads just the inventory
+unless `--all-objects` is set. Inventory status comes from the saved export.
+An interface catalog adds the model and, for listed objects, attribute definitions and
+methods with their parameters from the matching native interface.
+`--all-objects` also lists the IDs, names, classes, and zero-based channels for
+all objects declared on the same module. When a catalog is available, each
+object under `objects` also has an `interface` field in JSON.
+
+### Discover all modules on a CLU
+
+```bash
+python3 main.py discover devices --clu CLU_Z_WAVE_1 --all-objects
+python3 main.py discover devices --clu CLU_Z_WAVE_1 --all-objects \
+  --catalog /path/to/interfaces --output json
+```
+
+This reads the selected CLU's existing `CONFIG.JSON` once and lists its TF-BUS
+and Z-WAVE modules. `--all-objects` also reads `OM.LUA` once for the entire CLU.
+The interface catalog resolves the model and the listed objects' attributes and methods
+from local XML files. JSON groups objects under their modules in `devices`.
+
+### Discover CLU variables
+
+```bash
+python3 main.py discover variables --clu CLU_Z_WAVE_1
+python3 main.py discover variables --clu CLU_Z_WAVE_1 --output json
+```
+
+The command downloads the selected CLU's `OM.LUA` once and lists the variable
+names and types declared by Object Manager. It reads only declaration metadata,
+so variables created dynamically by scripts and current variable values are
+outside this listing.
+
+### Discover native CLU attributes and project scripts
+
+```bash
+python3 main.py discover clu --clu CLU_Z_WAVE_1
+python3 main.py discover clu --clu CLU_Z_WAVE_1 --catalog /path/to/interfaces --output json
+```
+
+The command reads the CLU's existing `CONFIG.JSON` once for its hardware and
+firmware profile and reported MAC address. JSON exposes the address as `clu.mac`.
+With `--catalog`, it lists native attribute indexes, types, units, and
+read/write flags. If there is no unique XML match, it lists the built-in known
+attributes. These are definitions from the interface, independent of the
+current values.
+
+It also reads `USER.LUA` once and lists the active Object Manager scripts with
+their parameter names. The listing uses generated markers and excludes
+commented-out scripts, bodies, and argument defaults. If the source read
+fails, the attribute list is still returned with the script download error.
+
+### Discover virtual objects
+
+```bash
+python3 main.py discover virtual-objects --clu CLU_Z_WAVE_1
+python3 main.py discover virtual-objects --clu CLU_Z_WAVE_1 \
+  --catalog /path/to/interfaces --output json
+```
+
+The command reads `OM.LUA` once and lists the deployed project’s named virtual
+objects, including their IDs, project names, and native classes. When
+`--catalog` resolves a catalog, it also reads `CONFIG.JSON` once to identify the
+controller profile.
+It uses the controller's advertised virtual-object versions to add interface
+definitions with attributes and methods.
+
 ### Download files from a CLU
 
 Download an existing file using its CLU path and an explicit local destination:

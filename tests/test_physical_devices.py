@@ -1,0 +1,580 @@
+"""Physical module discovery, selection, and catalog-backed controls."""
+
+import asyncio
+import io
+from types import MappingProxyType, SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
+
+import pytest
+from homeassistant.config_entries import ConfigEntries, ConfigEntryState, ConfigSubentry
+from homeassistant.const import EntityCategory
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from test_clu_scripts import make_entry, make_hass
+from test_clu_state import make_clu
+from test_object_manager_api import import_interface
+
+from custom_components.homeassistant_grenton.config_flow import GrentonConfigFlow
+from custom_components.homeassistant_grenton.domain.entities.native_attributes import (
+    NativeBinaryAttribute,
+    NativeNumber,
+    NativeReadout,
+    NativeSelect,
+    NativeSwitch,
+    native_attribute_entities,
+)
+from custom_components.homeassistant_grenton.domain.native_discovery import catalog_objects, native_object
+from custom_components.homeassistant_grenton.entity_groups import PHYSICAL
+from custom_components.homeassistant_grenton.interface_updates import async_get_interface_catalog
+from custom_components.homeassistant_grenton.physical_discovery import (
+    CONF_PHYSICAL_MODULES,
+    PhysicalDiscovery,
+    async_discover_physical_devices,
+    module_identifier,
+)
+from custom_components.homeassistant_grenton.physical_entities import (
+    async_register_native_modules,
+    load_native_definitions,
+    native_entities,
+)
+from custom_components.homeassistant_grenton.physical_flow import (
+    CONF_REMOVE_DESELECTED,
+    GrentonPhysicalDevicesFlow,
+    PhysicalDeviceSelection,
+)
+from custom_components.homeassistant_grenton.update import (
+    GrentonFirmwareUpdate,
+    GrentonInterfaceCatalogUpdate,
+    async_setup_entry as setup_updates,
+)
+from custom_components.homeassistant_grenton.variable_inventory import (
+    CONF_CLU_VARIABLE_INVENTORY,
+    async_collect_clu_variables,
+)
+
+MODEL = "IO_MODULE_DIN_8"
+CATALOG = '''<module name="IO_MODULE_DIN_8" typeId="1e">
+  <!-- hwVer=0x1 -->
+  <firmware typeId="2" version="2">
+    <object class="4" count="8" name="DOUT">
+      <interface><features>
+        <feature index="0" name="Value" unit="bool" type="num" get="true" set="true"/>
+        <feature index="1" name="Mode" enum="0,1,2" type="num" get="true" set="true">
+          <enum name="Manual" value="1"/>
+        </feature>
+        <feature index="2" name="Unverified" unit="bool" type="num" get="true" set="true"/>
+      </features><methods>
+        <method call="set" index="0" name="SetValue"><param type="num"/></method>
+        <method call="set" index="1" name="SetMode"><param type="num"/></method>
+        <method call="execute" index="3" name="Reset"><param type="num"/></method>
+      </methods></interface>
+    </object>
+    <object class="3" count="8" name="DIN">
+      <interface><features>
+        <feature index="0" name="Value" unit="bool" type="num" get="true" set="false"/>
+        <feature index="1" name="Delay" range="0-500" unit="ms" type="num" get="true" set="true"/>
+        <feature index="2" name="Temperature" unit="°C" type="num" get="true" set="false"/>
+      </features><methods>
+        <method call="set" index="1" name="SetDelay"><param type="num" range="0-200"/></method>
+      </methods></interface>
+    </object>
+    <object class="6" count="1" name="MethodsOnly">
+      <interface><methods>
+        <method call="execute" index="0" name="Reset"/>
+      </methods></interface>
+    </object>
+    <object class="7" count="1" name="ConfigurationOnly">
+      <interface><features>
+        <feature index="1" name="Mode" type="num" get="true" set="true"/>
+      </features></interface>
+    </object>
+  </firmware>
+</module>'''
+SOURCE = b'''mm_330010841 = OBJECT:new(2, 330010841, 0x1e, "13ab90d9")
+_type = {}
+_type["Enabled"] = "boolean"
+_type["Temperature"] = "number"
+DOU6424 = OBJECT:new(4, mm_330010841, 4, "DOU6424")
+DIN2478 = OBJECT:new(3, mm_330010841, 4, "DIN2478")
+-- NAME_IO Kitchen lights=DOU6424
+--[[
+DOU7000 = OBJECT:new(4, mm_330010841, 0, "DOU7000")
+_type["Removed"] = "string"
+]]
+'''
+
+
+def interface_data():
+    return {
+        **import_interface(),
+        "clus": [{
+            "id": "clu1", "serialNumber": "221000921", "name": "Main CLU", "ip": "192.0.2.1",
+            "port": 1234, "connectionType": "LOCAL_ONLY",
+        }],
+    }
+
+
+def test_discovery_joins_inventory_and_project_and_builds_native_entities(tmp_path):
+    async def run():
+        entry = make_entry()
+        hass = await make_hass(tmp_path, [entry])
+        clu = make_clu("clu1")
+        (tmp_path / "module_test.xml").write_text(CATALOG)
+        report = {
+            "sn": clu.serial_number, "hwType": 19, "hwVer": 1, "fwType": 3,
+            "fwApiVer": 515, "fwVer": "5.15.24-2635",
+            "tfbusDevices": [{
+                "sn": 330010841, "hwType": 30, "hwVer": 1, "fwType": 2,
+                "fwApiVer": 2, "fwVer": "2.0.2", "status": "OK",
+            }],
+        }
+        with (
+            patch.object(async_get_interface_catalog(hass), "async_ensure_catalog", AsyncMock(return_value=tmp_path)),
+            patch("custom_components.homeassistant_grenton.physical_discovery.read_controller_inventory", AsyncMock(return_value=report)) as inventory,
+            patch("custom_components.homeassistant_grenton.variable_inventory.download_file", AsyncMock(return_value=SOURCE)) as project,
+        ):
+            discovered = await async_discover_physical_devices(hass, interface_data())
+        inventory.assert_awaited_once()
+        project.assert_awaited_once()
+        assert project.await_args.args[2] == r"a:\OM.LUA"
+        assert discovered.warning is None and discovered.profiles["clu1"]["fwApiVer"] == 515
+        assert discovered.variables == {
+            "clu1": {"sn": clu.serial_number, "variables": {"Enabled": "boolean", "Temperature": "number"}},
+        }
+
+        key, record = next(iter(discovered.modules.items()))
+        assert record["model"] == MODEL
+        assert [obj["id"] for obj in record["objects"]] == ["DOU6424", "DIN2478"]
+        assert PhysicalDeviceSelection(discovered).validate({}) == {}
+        selection = PhysicalDeviceSelection(discovered).validate({CONF_PHYSICAL_MODULES: [key]})
+        modules, controllers = load_native_definitions(tmp_path, selection, {})
+        native = modules[key]
+        assert MODEL in native.device_info().name
+        assert native.device_info().model == "TF-BUS"
+        assert native.diagnostics()["interfaces"][0]["methods"][-1]["name"] == "Reset"
+
+        coordinator = Mock(last_update_success=True)
+        coordinator.get_value_for_component.return_value = 1
+        coordinator.execute_action = AsyncMock()
+        coordinator.async_refresh_clu_state = AsyncMock(return_value=True)
+        entities = native_entities(coordinator, [clu], [], modules, controllers)
+        switch = next(entity for entity in entities if isinstance(entity, NativeSwitch))
+        setting = next(entity for entity in entities if isinstance(entity, NativeNumber))
+        options = next(entity for entity in entities if isinstance(entity, NativeSelect))
+        assert switch.entity_registry_enabled_default
+        assert setting.entity_category == EntityCategory.CONFIG and setting.native_max_value == 200
+        assert not setting.entity_registry_enabled_default
+        assert options.options == ["0", "Manual", "2"] and options.current_option == "Manual"
+        assert sum(isinstance(entity, NativeBinaryAttribute) for entity in entities) == 2
+        assert any(isinstance(entity, NativeReadout) for entity in entities)
+        with pytest.raises(ServiceValidationError):
+            await setting.async_set_native_value(201)
+        coordinator.execute_action.assert_not_awaited()
+        await switch.async_turn_on()
+        action = coordinator.execute_action.await_args.args[0]
+        assert (action.object_name, action.index, action.lua_value) == ("DOU6424", "0", "1")
+
+        devices = dr.async_get(hass)
+        async_register_native_modules(hass, entry.entry_id, None, [clu], modules)
+        device = devices.async_get_device_by_identifier(("grenton", key), entry.entry_id)
+        assert device.via_device_id is not None
+        assert (device.manufacturer, device.model_id, device.sw_version, device.hw_version) == (
+            "Grenton", MODEL, "2.0.2", "1",
+        )
+        assert device.disabled_by is None
+        deselected = PhysicalDeviceSelection(discovered, selection).validate({CONF_PHYSICAL_MODULES: []})
+        disabled_modules, _ = load_native_definitions(tmp_path, deselected, {})
+        async_register_native_modules(hass, entry.entry_id, None, [clu], disabled_modules)
+        assert devices.async_get(device.id).disabled_by == dr.DeviceEntryDisabler.INTEGRATION
+        coordinator.register_component_state.reset_mock()
+        native_entities(coordinator, [clu], [], disabled_modules, {})
+        coordinator.register_component_state.assert_not_called()
+        async_register_native_modules(hass, entry.entry_id, None, [clu], modules)
+        assert devices.async_get(device.id).disabled_by is None
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
+def test_offline_catalog_still_discovers_variables_during_setup(tmp_path):
+    async def run():
+        hass = await make_hass(tmp_path, [])
+        hass.config_entries.flow = SimpleNamespace(async_progress_by_handler=Mock(return_value=[]))
+        hass.config_entries.async_entry_for_domain_unique_id = Mock(return_value=None)
+        flow = GrentonConfigFlow()
+        flow.hass = hass
+        flow.handler = "grenton"
+        flow.context = {"source": "user"}
+        with (
+            patch.object(flow, "_validate_and_fetch", AsyncMock(return_value={"interface": interface_data()})),
+            patch.object(async_get_interface_catalog(hass), "async_ensure_catalog", AsyncMock(side_effect=TimeoutError)),
+            patch("custom_components.homeassistant_grenton.physical_discovery.read_controller_inventory", AsyncMock()) as inventory,
+            patch("custom_components.homeassistant_grenton.variable_inventory.download_file", AsyncMock(return_value=SOURCE)) as project,
+            patch("custom_components.homeassistant_grenton.config_flow.collect_setup_inventory", AsyncMock(return_value={})),
+            patch("custom_components.homeassistant_grenton.config_flow.async_physical_title", AsyncMock(return_value="Physical devices")),
+        ):
+            form = await flow.async_step_user({"pin": "1234"})
+            assert form["step_id"] == PHYSICAL
+            assert form["errors"] == {"base": "physical_catalog_unavailable"}
+            assert form["data_schema"]({}) == {}
+            inventory.assert_not_awaited()
+            result = await flow.async_step_physical_devices({})
+        assert result["type"] == "create_entry"
+        assert result["subentries"][0]["data"] == {CONF_PHYSICAL_MODULES: {}}
+        project.assert_awaited_once()
+        assert result["data"][CONF_CLU_VARIABLE_INVENTORY]["clu1"]["variables"]["Enabled"] == "boolean"
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
+def test_selection_preserves_incomplete_or_missing_modules():
+    previous = {"module": {
+        "clu_id": "clu1", "enabled": True, "present": True,
+        "objects": [{"id": "DOU6424", "class": 4, "channel": 0}],
+    }}
+    incomplete = PhysicalDeviceSelection(PhysicalDiscovery(warning="physical_controller_unavailable"), previous)
+    assert incomplete.validate({CONF_PHYSICAL_MODULES: ["module"]}) == previous
+    absent = PhysicalDeviceSelection(PhysicalDiscovery(complete_clus={"clu1"}), previous)
+    assert not absent.validate({CONF_PHYSICAL_MODULES: ["module"]})["module"]["present"]
+
+
+def test_discovery_omits_inventory_only_modules_and_keeps_optional_entities(tmp_path):
+    async def run():
+        entry = make_entry()
+        hass = await make_hass(tmp_path, [entry])
+        clu = make_clu("clu1")
+        (tmp_path / "module_test.xml").write_text(CATALOG)
+        inventory = {
+            "sn": clu.serial_number, "hwType": 19, "hwVer": 1, "fwType": 3,
+            "fwApiVer": 515, "fwVer": "5.15.24-2635",
+            "tfbusDevices": [
+                {"sn": serial, "hwType": 30, "hwVer": rev, "fwType": 2, "fwApiVer": 2}
+                for serial, rev in ((100, 1), (101, 1), (102, 2), (103, 1))
+            ],
+        }
+        source = b'''
+mm_100 = OBJECT:new(2, 100, 0x1e, "abcd")
+CFG100 = OBJECT:new(7, mm_100, 0, "CFG100")
+mm_101 = OBJECT:new(2, 101, 0x1e, "abcd")
+ACT101 = OBJECT:new(6, mm_101, 0, "ACT101")
+mm_102 = OBJECT:new(2, 102, 0x1e, "abcd")
+DOU102 = OBJECT:new(4, mm_102, 0, "DOU102")
+mm_103 = OBJECT:new(2, 103, 0x1e, "abcd")
+'''
+        with (
+            patch.object(async_get_interface_catalog(hass), "async_ensure_catalog", AsyncMock(return_value=tmp_path)),
+            patch("custom_components.homeassistant_grenton.physical_discovery.read_controller_inventory", AsyncMock(return_value=inventory)),
+            patch("custom_components.homeassistant_grenton.variable_inventory.download_file", AsyncMock(return_value=source)),
+        ):
+            discovered = await async_discover_physical_devices(hass, interface_data())
+
+        supported, methods_only, unmatched, empty = [
+            module_identifier(clu.id, "TF-BUS", str(serial)) for serial in range(100, 104)
+        ]
+        assert discovered.modules.keys() == {supported}
+        assert discovered.unsupported_modules == {methods_only, unmatched, empty}
+        previous = {
+            methods_only: {
+                **discovered.modules[supported], "serial": "101", "enabled": True,
+                "objects": [{"id": "ACT101", "class": 6, "channel": 0, "name": None}],
+            },
+            empty: {**discovered.modules[supported], "serial": "103", "objects": []},
+        }
+        selection = PhysicalDeviceSelection(discovered, previous)
+        assert selection.candidates.keys() == {supported}
+        with (
+            patch.object(async_get_interface_catalog(hass), "async_ensure_catalog", AsyncMock(return_value=tmp_path)),
+            patch("custom_components.homeassistant_grenton.physical_discovery.read_controller_inventory", AsyncMock(side_effect=TimeoutError)),
+            patch("custom_components.homeassistant_grenton.variable_inventory.download_file", AsyncMock(side_effect=TimeoutError)),
+        ):
+            offline = await async_discover_physical_devices(
+                hass, interface_data(), {**previous, **discovered.modules},
+            )
+        assert offline.warning == "physical_controller_unavailable"
+        assert offline.candidates({**previous, **discovered.modules}).keys() == {supported}
+        selected = selection.validate({CONF_PHYSICAL_MODULES: [supported]})
+        native_modules, controllers = load_native_definitions(tmp_path, {**previous, **selected}, {})
+        assert native_modules.keys() == {supported}
+        entities = native_entities(Mock(), [clu], [], native_modules, controllers)
+        assert len(entities) == 1
+        assert not entities[0].entity_registry_enabled_default
+        assert entities[0].entity_category == EntityCategory.CONFIG
+        async_register_native_modules(hass, entry.entry_id, None, [clu], native_modules)
+        devices = dr.async_get(hass)
+        assert devices.async_get_device_by_identifier(("grenton", supported), entry.entry_id)
+        assert devices.async_get_device_by_identifier(("grenton", empty), entry.entry_id) is None
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
+def test_variable_inventory_refresh_uses_cached_results_for_unreachable_clus(tmp_path):
+    async def run():
+        hass = await make_hass(tmp_path, [])
+        interface = interface_data()
+        interface["clus"].append({
+            "id": "gate", "name": "Gate", "serialNumber": "521000922", "ip": "192.0.2.2",
+            "port": 1234, "connectionType": "LOCAL_ONLY",
+        })
+        cached_gate = {"sn": "521000922", "variables": {"Status": "string"}}
+        previous = {
+            "clu1": {"sn": "221000921", "variables": {"Deleted": "string"}},
+            "gate": cached_gate,
+        }
+
+        async def download(clu, *args, **kwargs):
+            if clu.id == "gate":
+                raise TimeoutError
+            return SOURCE
+
+        with patch(
+            "custom_components.homeassistant_grenton.variable_inventory.download_file",
+            AsyncMock(side_effect=download),
+        ) as read:
+            inventory = await async_collect_clu_variables(hass, interface, previous, refresh=True)
+            assert read.await_count == 2
+            assert inventory["gate"] == cached_gate
+            assert inventory["clu1"]["variables"] == {"Enabled": "boolean", "Temperature": "number"}
+            assert await async_collect_clu_variables(hass, interface, inventory) == inventory
+            assert read.await_count == 2
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "object_type, feature, writable, controller, category",
+    [
+        ("DIN", "Value", False, False, None),
+        ("POWER_SUPPLY_VOLTAGE", "Value", False, False, EntityCategory.DIAGNOSTIC),
+        ("PowerSupplyVoltage", "MinValue", True, False, EntityCategory.CONFIG),
+        ("DOUT", "Power", False, False, None),
+        ("DOUT", "Load", True, False, EntityCategory.CONFIG),
+        ("DOUT", "Load", False, False, None),
+        ("AnalogIN", "RawValue", False, False, EntityCategory.DIAGNOSTIC),
+        ("ZWAVE_BATTERY", "BatteryLevel", False, False, EntityCategory.DIAGNOSTIC),
+        ("ZWAVE_CONFIG", "FailCount", False, False, EntityCategory.DIAGNOSTIC),
+        ("WAKE_UP", "LastWakeup", False, False, EntityCategory.DIAGNOSTIC),
+        ("ZWAVE_THERMOSTAT", "PointValue", True, False, None),
+        ("CLU", "ResetReason", False, True, EntityCategory.DIAGNOSTIC),
+        ("CLU", "UseNTP", True, True, EntityCategory.CONFIG),
+    ],
+)
+def test_native_categories_follow_the_object_and_attribute(object_type, feature, writable, controller, category):
+    definition = ET.Element("object", name=object_type)
+    features = ET.SubElement(ET.SubElement(definition, "interface"), "features")
+    ET.SubElement(features, "feature", name=feature, index="0", get="true", set=str(writable).lower(), type="num")
+    if object_type == "AnalogIN":
+        ET.SubElement(features, "feature", name="Value", index="1", get="true", set="false", type="num")
+    readouts = native_attribute_entities(
+        Mock(), uid="test", clu_id="clu1", object_name="OBJ1234", label="Test",
+        definition=definition, device_info=dr.DeviceInfo(), controller=controller,
+    )
+    assert readouts[0].entity_category == category
+
+
+@pytest.mark.parametrize("step", ["user", "reconfigure"])
+@pytest.mark.parametrize("remove_deselected", [False, True])
+def test_physical_subentry_uses_existing_interface_and_applies_selection(tmp_path, step, remove_deselected):
+    async def run():
+        entry_data = interface_data()
+        entry = make_entry(interface=entry_data)
+        hass = await make_hass(tmp_path, [])
+        hass.config_entries = ConfigEntries(hass, {})
+        await hass.config_entries.async_initialize()
+        with patch.object(hass.config_entries, "async_setup", new_callable=AsyncMock):
+            await hass.config_entries.async_add(entry)
+        clu = make_clu("clu1")
+        old_id = module_identifier(clu.id, "TF-BUS", "100")
+        kept_id = module_identifier(clu.id, "TF-BUS", "101")
+        new_id = module_identifier(clu.id, "Z-WAVE", "200")
+        metadata = {
+            "clu_id": clu.id, "clu_serial": clu.serial_number,
+            "hardware_type": 30, "hardware_revision": 1, "firmware_type": 2, "firmware_api": 2,
+        }
+        (tmp_path / "module_test.xml").write_text(CATALOG)
+        saved = {
+            identifier: {
+                **metadata, "bus": "TF-BUS", "serial": serial, "enabled": True,
+                "objects": [{"id": f"DOU{serial}", "name": None, "class": 4, "channel": 0}],
+            }
+            for identifier, serial in ((old_id, "100"), (kept_id, "101"))
+        }
+        subentry = ConfigSubentry(
+            data=MappingProxyType({CONF_PHYSICAL_MODULES: saved}),
+            subentry_type=PHYSICAL, unique_id=PHYSICAL, title="Physical devices",
+        )
+        hass.config_entries.async_add_subentry(entry, subentry)
+        devices = dr.async_get(hass)
+        entities = er.async_get(hass)
+        native_modules, _ = load_native_definitions(tmp_path, saved, {})
+        async_register_native_modules(hass, entry.entry_id, subentry.subentry_id, [clu], native_modules)
+        old_device = devices.async_get_device_by_identifier(("grenton", old_id), entry.entry_id)
+        kept_device = devices.async_get_device_by_identifier(("grenton", kept_id), entry.entry_id)
+        old_entity = entities.async_get_or_create(
+            "sensor", "grenton", f"{old_id}_4_0_0", config_entry=entry,
+            config_subentry_id=subentry.subentry_id, device_id=old_device.id,
+            disabled_by=er.RegistryEntryDisabler.USER,
+        )
+        flow = GrentonPhysicalDevicesFlow()
+        flow.hass = hass
+        flow.context = {"source": step, "subentry_id": subentry.subentry_id}
+        flow.handler = (entry.entry_id, PHYSICAL)
+        flow.flow_id = "physical-flow"
+        current = PhysicalDiscovery(
+            modules={
+                kept_id: saved[kept_id],
+                new_id: {
+                    **metadata, "bus": "Z-WAVE", "serial": "200",
+                    "objects": [{"id": "DOU200", "name": None, "class": 4, "channel": 0}],
+                },
+            },
+            complete_clus={"clu1"},
+            variables={clu.id: {"sn": clu.serial_number, "variables": {"Enabled": "boolean"}}},
+        )
+        scan_ready = asyncio.Event()
+
+        async def scan(*_):
+            await scan_ready.wait()
+            return current
+
+        with (
+            patch("custom_components.homeassistant_grenton.physical_flow.async_discover_physical_devices", AsyncMock(side_effect=scan)) as discover,
+            patch.object(hass.config_entries, "async_schedule_reload") as reload,
+        ):
+            run_step = getattr(flow, f"async_step_{step}")
+            menu = await run_step()
+            assert menu["type"] == FlowResultType.MENU
+            assert menu["menu_options"] == ["discover_devices"]
+            discover.assert_not_awaited()
+            progress = await flow.async_step_discover_devices()
+            assert progress["type"] == FlowResultType.SHOW_PROGRESS
+            scan_ready.set()
+            await progress["progress_task"]
+            done = await flow.async_step_discover_devices()
+            assert done["type"] == FlowResultType.SHOW_PROGRESS_DONE
+            assert done["step_id"] == "select_devices"
+            form = await flow.async_step_select_devices()
+            assert form["data_schema"]({}) == {
+                CONF_PHYSICAL_MODULES: [kept_id, old_id], CONF_REMOVE_DESELECTED: False,
+            }
+            selector = form["data_schema"].schema[CONF_PHYSICAL_MODULES].config
+            assert selector["multiple"] and selector["mode"] == "list"
+            assert {option["value"] for option in selector["options"]} == {old_id, kept_id, new_id}
+            result = await flow.async_step_select_devices({
+                CONF_PHYSICAL_MODULES: [kept_id, new_id], CONF_REMOVE_DESELECTED: remove_deselected,
+            })
+            assert result["reason"] == "reconfigure_successful"
+            discover.assert_awaited_once_with(hass, entry_data, saved)
+            reload.assert_called_once_with(entry.entry_id)
+        await hass.async_block_till_done()
+        modules = entry.subentries[subentry.subentry_id].data[CONF_PHYSICAL_MODULES]
+        assert entry.data[CONF_CLU_VARIABLE_INVENTORY] == current.variables
+        native_modules, _ = load_native_definitions(tmp_path, modules, {})
+        async_register_native_modules(hass, entry.entry_id, subentry.subentry_id, [clu], native_modules)
+        assert modules[kept_id]["enabled"] and modules[new_id]["enabled"]
+        assert devices.async_get(kept_device.id).disabled_by is None
+        assert devices.async_get(kept_device.via_device_id) is not None
+        if remove_deselected:
+            assert old_id not in modules
+            assert devices.async_get(old_device.id) is None
+            assert entities.async_get(old_entity.entity_id) is None
+        else:
+            assert not modules[old_id]["enabled"] and not modules[old_id]["present"]
+            assert devices.async_get(old_device.id).disabled_by == dr.DeviceEntryDisabler.INTEGRATION
+            assert entities.async_get(old_entity.entity_id) is not None
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
+def test_zwave_generic_api_requires_the_same_catalog_product(tmp_path):
+    (tmp_path / "module_zwave.xml").write_text('''
+<module name="ZWAVE_TEST" typeId="008600030084">
+  <firmware typeId="0" version="ff">
+    <object class="52" count="2" name="ZWAVE_DOUT"/>
+  </firmware>
+</module>''')
+    signature = (0x008600030084, 2, 0, 7)
+    metadata = dict(zip(("hardware_type", "hardware_revision", "firmware_type", "firmware_api"), signature))
+    profiles = catalog_objects(tmp_path, [{"bus": "Z-WAVE", **metadata}])
+    assert native_object(profiles[signature], {"class": 52, "channel": 1}).model == "ZWAVE_TEST"
+    assert not catalog_objects(tmp_path, [{"bus": "Z-WAVE", **metadata, "hardware_type": 0x008600030085}])
+
+
+def test_catalog_update_checks_without_installing_then_applies_on_request(tmp_path):
+    def archive():
+        stream = io.BytesIO()
+        with ZipFile(stream, "w") as package:
+            package.writestr("device-interfaces/module_test.xml", CATALOG)
+        return stream.getvalue()
+
+    async def run():
+        hass = await make_hass(tmp_path, [])
+        entry = make_entry()
+        catalog = async_get_interface_catalog(hass)
+        assert catalog is async_get_interface_catalog(hass)
+        entity = GrentonInterfaceCatalogUpdate(catalog, entry)
+        old, new = "device-interfaces-1.0.70-2648.zip", "device-interfaces-1.0.72-2650.zip"
+        hass.config_entries.async_entries = Mock(return_value=[
+            SimpleNamespace(entry_id=entry.entry_id, state=ConfigEntryState.LOADED),
+        ])
+        hass.config_entries.async_schedule_reload = Mock()
+        with (
+            patch("custom_components.homeassistant_grenton.interface_updates.async_get_clientsession"),
+            patch("custom_components.homeassistant_grenton.interface_updates.fetch_catalog_name", AsyncMock(side_effect=[old, new, new])),
+            patch("custom_components.homeassistant_grenton.interface_updates.fetch_catalog_archive", AsyncMock(return_value=archive())) as fetch,
+        ):
+            installed = await catalog.async_ensure_catalog()
+            assert (installed / "module_test.xml").is_file()
+            assert entity.installed_version == entity.latest_version == "1.0.70-2648"
+            await catalog.async_refresh()
+            assert entity.installed_version == "1.0.70-2648"
+            assert entity.latest_version == "1.0.72-2650" and entity.state == "on"
+            fetch.assert_awaited_once()
+            await entity.async_install(None, False)
+            assert entity.installed_version == entity.latest_version == "1.0.72-2650"
+            assert entity.state == "off"
+        hass.config_entries.async_schedule_reload.assert_called_once_with(entry.entry_id)
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
+def test_update_platform_registers_firmware_and_catalog_in_physical_devices(tmp_path):
+    async def run():
+        hass = await make_hass(tmp_path, [])
+        catalog = async_get_interface_catalog(hass)
+        firmware = SimpleNamespace(start=Mock())
+        tasks = []
+
+        def start_background(_hass, coroutine, name):
+            tasks.append(asyncio.create_task(coroutine, name=name))
+
+        entry = SimpleNamespace(
+            entry_id="entry", unique_id="entry",
+            subentries={"physical": SimpleNamespace(subentry_type=PHYSICAL, subentry_id="physical")},
+            async_create_background_task=start_background,
+        )
+        firmware_entity = GrentonFirmwareUpdate(firmware, make_clu("clu1"))
+        catalog_entity = GrentonInterfaceCatalogUpdate(catalog, entry)
+        entry.runtime_data = SimpleNamespace(
+            devices=[], clu_entities=[firmware_entity], physical_entities=[catalog_entity],
+            firmware_checks=firmware, interface_catalog=catalog,
+        )
+
+        add_entities = Mock()
+        with patch.object(catalog, "async_request_refresh", AsyncMock()) as refresh:
+            await setup_updates(hass, entry, add_entities)
+            await asyncio.gather(*tasks)
+        add_entities.assert_called_once_with([firmware_entity, catalog_entity], config_subentry_id="physical")
+        firmware.start.assert_called_once()
+        refresh.assert_awaited_once()
+        await hass.async_stop()
+
+    asyncio.run(run())

@@ -53,6 +53,9 @@ def test_clu_menu_header_needs_no_placeholders_and_description_identifies_select
             == name
         )
         assert set(menu["menu_options"]) == {"clu_read_interval", "clu_variables"}
+        assert translations["menu_options"]["clu_variables"] == {
+            "en": "Edit variables", "pl": "Edycja zmiennych",
+        }[language]
         manager.async_abort(menu["flow_id"])
         await hass.async_stop()
 

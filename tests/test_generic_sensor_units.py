@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 from homeassistant.data_entry_flow import InvalidData
+from homeassistant.helpers import entity_registry as er
 from test_clu_scripts import make_entry, make_hass
 from test_clu_state import coordinator, make_clu, register_platforms
 from test_clu_variables import (
@@ -111,15 +112,15 @@ def test_generic_clu_variable_unit_saved_without_device_class(
     tmp_path, grenton_type, unit, expected
 ):
     async def run():
-        entry = variable_entry()
+        entry = variable_entry({"Opening": "number"})
         other = {"variable_name": "Other", "label": "Other", "grenton_type": "INTEGER"}
         set_options(entry, {"clu_variables": {"clu2": {"other": other}}})
         hass = await make_hass(tmp_path, [entry])
         manager = configure_manager(hass, entry)
         form = await open_clu_variables(manager, entry)
-        form = await manager.async_configure(form["flow_id"], {"operation": "add"})
+        form = await manager.async_configure(form["flow_id"], {"variable_id": "project_Opening"})
         form = await manager.async_configure(
-            form["flow_id"], {"variable_name": "Opening", "grenton_type": grenton_type}
+            form["flow_id"], {"grenton_type": grenton_type}
         )
         form = await manager.async_configure(form["flow_id"], {"device_class": "none"})
         assert form["step_id"] == "configure_sensor_unit"
@@ -133,6 +134,9 @@ def test_generic_clu_variable_unit_saved_without_device_class(
         coord = coordinator(hass, entry, [clu])
         entity = custom_variable_entities(coord, clu)[0]
         entry.runtime_data = RuntimeData(coord, [], [entity])
+        er.async_get(hass).async_get_or_create(
+            "sensor", "grenton", entity.unique_id, config_entry=entry,
+        )
         await coord._process_report(
             clu.id, [coord._state_key(entity.state_object)], [96]
         )

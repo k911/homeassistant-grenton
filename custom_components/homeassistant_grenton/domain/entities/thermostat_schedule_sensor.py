@@ -11,6 +11,7 @@ from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
 
+from ..state_object import GrentonStateObject
 from ..thermostat_schedule import DAYS
 from .base import BaseGrentonEntity
 from .thermostat_v2 import GrentonEntityThermostatV2
@@ -32,6 +33,15 @@ class GrentonThermostatScheduleSensor(BaseGrentonEntity, SensorEntity):
             cast(DeviceInfo | None, thermostat.device_info),
         )
         self.thermostat = thermostat
+
+    @property
+    def read_sources(self) -> list[GrentonStateObject]:
+        states = self.thermostat.states
+        return [
+            states[name]
+            for name in ("state", "mode", "controlDirection", "scheduleData", "maxTemperature")
+            if name in states
+        ]
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

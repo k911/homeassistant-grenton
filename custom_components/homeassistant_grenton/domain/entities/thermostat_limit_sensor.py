@@ -6,6 +6,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import UnitOfTemperature
 from homeassistant.helpers.device_registry import DeviceInfo
 
+from ..state_object import GrentonStateObject
 from .base import BaseGrentonEntity
 from .thermostat_v2 import GrentonEntityThermostatV2
 
@@ -31,6 +32,10 @@ class GrentonThermostatLimitSensor(BaseGrentonEntity, SensorEntity):
         self._attr_translation_key = (
             "thermostat_minimum" if minimum else "thermostat_maximum"
         )
+
+    @property
+    def read_sources(self) -> list[GrentonStateObject]:
+        return [self.thermostat.states[self._binding]]
 
     @property
     def native_value(self) -> float | None:

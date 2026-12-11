@@ -1,8 +1,8 @@
 """Native integration configuration and migration of removed device links."""
 
 import asyncio
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, PropertyMock, patch
+from types import MappingProxyType, SimpleNamespace
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -16,8 +16,10 @@ from test_on_off_configuration import coordinator, widget
 
 from custom_components.homeassistant_grenton import _cleanup_orphans, async_setup_entry
 from custom_components.homeassistant_grenton.domain.entities.clu import GrentonCluEntity
+from custom_components.homeassistant_grenton.domain.entities.clu_variables import GrentonCluVariableSwitch
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
 from custom_components.homeassistant_grenton.options_flow import GrentonOptionsFlow
+from custom_components.homeassistant_grenton.variable_inventory import CONF_CLU_VARIABLE_INVENTORY
 
 
 def fields(result):
@@ -86,7 +88,7 @@ def test_integration_options_lists_all_widgets_and_preserves_sibling_configurati
     asyncio.run(run())
 
 
-def test_setup_does_not_attach_device_configuration_links(tmp_path):
+def test_setup_discovers_variables_without_attaching_configuration_links(tmp_path):
     async def run():
         hass = HomeAssistant(str(tmp_path))
         interface = {
@@ -114,7 +116,12 @@ def test_setup_does_not_attach_device_configuration_links(tmp_path):
         coord.config_entry = entry
         coord.async_setup = AsyncMock()
         device = DeviceMapper.to_domain(widget(double=True), coord)
-        hass.config_entries = SimpleNamespace(async_forward_entry_setups=AsyncMock())
+        def update_entry(current, *, data):
+            object.__setattr__(current, "data", MappingProxyType(data))
+
+        hass.config_entries = SimpleNamespace(
+            async_forward_entry_setups=AsyncMock(), async_update_entry=Mock(side_effect=update_entry),
+        )
         with (
             patch(
                 "custom_components.homeassistant_grenton.GrentonCoordinator",
@@ -125,8 +132,19 @@ def test_setup_does_not_attach_device_configuration_links(tmp_path):
                 return_value=[device],
             ),
             patch("custom_components.homeassistant_grenton._cleanup_orphans"),
+            patch("custom_components.homeassistant_grenton.async_prepare_entity_groups", new_callable=AsyncMock),
+            patch("custom_components.homeassistant_grenton.async_register_native_modules"),
+            patch("custom_components.homeassistant_grenton.async_track_entity_reads"),
+            patch(
+                "custom_components.homeassistant_grenton.variable_inventory.download_file",
+                AsyncMock(return_value=b'_type = {}\n_type["Enabled"] = "boolean"\n'),
+            ) as download,
         ):
             await async_setup_entry(hass, entry)
+        download.assert_awaited_once()
+        assert entry.data[CONF_CLU_VARIABLE_INVENTORY]["clu1"]["variables"] == {"Enabled": "boolean"}
+        variable = next(entity for entity in entry.runtime_data.clu_entities if isinstance(entity, GrentonCluVariableSwitch))
+        assert variable.device_info == entry.runtime_data.clu_entities[0].device_info
         for entity in [*device.entities, *entry.runtime_data.clu_entities]:
             assert "configuration_url" not in entity.device_info
 

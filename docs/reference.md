@@ -261,6 +261,10 @@ Home Assistant converts Celsius temperatures to the installation's preferred uni
 While Auto hides the editable target control, the effective scheduled target is
 available as the read-only `scheduled_target_temperature_celsius` attribute.
 
+The **Target temperature** sensor reports the active setpoint from the CLU in
+manual and Auto modes. It supports Home Assistant long-term statistics, so you
+can graph it alongside the room temperature.
+
 Activity comes from `controlOutValue`: 1 means heating or cooling according to
 direction, and 0 means idle when enabled. Unsupported or missing values remain unknown.
 When enabled, modes 1 and 3 are retained in the `grenton_mode` attribute with an

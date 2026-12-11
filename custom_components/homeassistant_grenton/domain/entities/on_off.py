@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import dataclass
+from math import inf
 from typing import Any, ClassVar
 from unicodedata import combining, normalize
 
@@ -216,7 +217,7 @@ class GrentonEntityOnOff(
         value = self.coordinator.get_value_for_component(self.state_object)
         if value is None:
             return None
-        return value == "ON" or value == 1
+        return value == "ON" or (isinstance(value, (int, float)) and 0 < value < inf)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self.coordinator.execute_action(self.action_on)

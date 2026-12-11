@@ -1,5 +1,46 @@
 {
   "title": "Grenton Home Assistant",
+  "config_subentries": {
+    "widgets": {
+      "title": "Widgets and virtual objects"
+    },
+    "physical_devices": {
+      "title": "Physical devices",
+      "step": {
+        "manage": {
+          "title": "Physical devices",
+          "menu_options": {
+            "discover_devices": "Run devices discovery"
+          }
+        },
+        "discover_devices": {
+          "title": "Discover physical devices"
+        },
+        "select_devices": {
+          "title": "Select physical devices",
+          "description": "Check the TF-BUS and Z-WAVE modules you want Home Assistant to use.",
+          "data": {
+            "modules": "Physical devices",
+            "remove_deselected": "Remove deselected devices"
+          },
+          "data_description": {
+            "remove_deselected": "Remove unchecked modules and their entities from Home Assistant."
+          }
+        }
+      },
+      "progress": {
+        "discover_devices": "Discovering devices connected to your CLUs."
+      },
+      "error": {
+        "physical_catalog_unavailable": "Could not download the interface catalog. You can continue with widgets and controllers and try physical device discovery later.",
+        "physical_controller_unavailable": "Some CLU inventories or project files could not be read. You can continue with the devices shown.",
+        "physical_invalid_selection": "Select devices from the list."
+      },
+      "abort": {
+        "physical_discovery_skipped": "Physical device discovery was skipped. Your saved selection is unchanged."
+      }
+    }
+  },
   "issues": {
     "clu_unreachable": {
       "title": "Cannot reach {clu_name}",
@@ -25,13 +66,23 @@
           "port": "Port",
           "pin": "PIN"
         }
+      },
+      "physical_devices": {
+        "title": "Select physical devices",
+        "description": "Choose the TF-BUS and Z-WAVE modules to add. You can rediscover devices from the Physical devices menu.",
+        "data": {
+          "modules": "Physical devices"
+        }
       }
     },
     "error": {
       "invalid_auth": "Invalid PIN or authentication failed.",
       "invalid_data": "Data from the device was missing or malformed.",
       "cannot_connect": "Unable to connect to the Grenton Object Manager at the given address.",
-      "unknown": "Unknown error occurred."
+      "unknown": "Unknown error occurred.",
+      "physical_catalog_unavailable": "Could not download the interface catalog. You can continue with widgets and controllers and try physical device discovery later.",
+      "physical_controller_unavailable": "Some CLU inventories or project files could not be read. You can continue with the devices shown.",
+      "physical_invalid_selection": "Select devices from the list."
     },
     "abort": {
       "reconfigure_successful": "Interface refreshed successfully.",
@@ -150,31 +201,15 @@
         }
       },
       "clu_variables": {
-        "title": "Configure {clu_name} variables",
-        "description": "Add, edit, or remove custom CLU variables exposed in Home Assistant.",
-        "data": {
-          "operation": "Operation"
-        }
-      },
-      "clu_variable_select": {
-        "title": "Edit a CLU variable",
-        "description": "Select the variable to configure.",
-        "data": {
-          "variable_id": "Variable"
-        }
-      },
-      "clu_variable_remove": {
-        "title": "Remove a CLU variable entity",
-        "description": "Remove the selected variable from Home Assistant. Its value on the CLU is kept.",
+        "title": "Edit variables",
+        "description": "Select a variable from {clu_name}.",
         "data": {
           "variable_id": "Variable"
         }
       },
       "configure_clu_variable": {
-        "title": "Configure a CLU variable",
-        "description": "Enter the variable name exactly as defined in Grenton and select its value type. Boolean variables become switches; other types become sensors.",
+        "title": "Configure {entity_name}",
         "data": {
-          "variable_name": "Variable name",
           "label": "Display name",
           "grenton_type": "Grenton type",
           "read_mode": "Read mode"
@@ -247,7 +282,7 @@
         "description": "{clu_name}",
         "menu_options": {
           "clu_read_interval": "Connection and polling",
-          "clu_variables": "Variables"
+          "clu_variables": "Edit variables"
         }
       },
       "clu_read_interval": {
@@ -451,6 +486,7 @@
     },
     "abort": {
       "no_configurable_entities": "No configurable entities found.",
+      "no_clu_variables": "No variables were discovered on this CLU.",
       "entity_not_found": "Selected entity not found.",
       "entity_not_configurable": "This entity cannot be configured.",
       "calibration_unavailable": "Calibration is unavailable.",
@@ -550,6 +586,11 @@
     }
   },
   "entity": {
+    "update": {
+      "interface_catalog": {
+        "name": "Grenton interfaces"
+      }
+    },
     "sensor": {
       "roller_shutter_state": {
         "state": {
@@ -682,6 +723,9 @@
       },
       "thermostat_maximum": {
         "name": "Maximum temperature"
+      },
+      "thermostat_target_temperature": {
+        "name": "Target temperature"
       }
     },
     "binary_sensor": {
@@ -711,15 +755,28 @@
   },
   "selector": {
     "firmware_catalog_interval": {
-      "options": { "off": "Off", "8_hours": "Every 8 hours", "daily": "Every 24 hours" }
+      "options": {
+        "off": "Off",
+        "8_hours": "Every 8 hours",
+        "daily": "Every 24 hours"
+      }
     },
     "firmware_inventory_interval": {
-      "options": { "off": "Off", "daily": "Daily", "weekly": "Weekly" }
+      "options": {
+        "off": "Off",
+        "daily": "Daily",
+        "weekly": "Weekly"
+      }
     },
     "firmware_inventory_day": {
       "options": {
-        "monday": "Monday", "tuesday": "Tuesday", "wednesday": "Wednesday",
-        "thursday": "Thursday", "friday": "Friday", "saturday": "Saturday", "sunday": "Sunday"
+        "monday": "Monday",
+        "tuesday": "Tuesday",
+        "wednesday": "Wednesday",
+        "thursday": "Thursday",
+        "friday": "Friday",
+        "saturday": "Saturday",
+        "sunday": "Sunday"
       }
     },
     "slider_modes": {
@@ -962,13 +1019,6 @@
       "options": {
         "switch": "Switch",
         "light": "Light"
-      }
-    },
-    "clu_variable_operations": {
-      "options": {
-        "add": "Add variable",
-        "edit": "Edit variable",
-        "remove": "Remove variable"
       }
     },
     "grenton_variable_types": {

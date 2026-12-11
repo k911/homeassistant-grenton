@@ -19,7 +19,8 @@ def clu_device_info(clu: GrentonClu) -> DeviceInfo:
     return DeviceInfo(
         identifiers={(DOMAIN, f"clu_{clu.id}")},
         manufacturer="Grenton",
-        model=clu.device_type or "CLU",
+        model="CLU",
+        model_id=clu.device_type,
         name=clu.name,
         serial_number=clu.serial_number,
     )

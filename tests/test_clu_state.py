@@ -116,7 +116,8 @@ async def register_platforms(hass, entry):
         platform.platform_data.default_language_platform_translations = names
         collected = Mock()
         await setup(hass, entry, collected)
-        await platform.async_add_entities(collected.call_args.args[0])
+        for call in collected.call_args_list:
+            await platform.async_add_entities(*call.args, **call.kwargs)
         platforms.append(platform)
     return platforms
 
@@ -175,7 +176,8 @@ def test_supported_attributes_poll_on_each_clu_and_update_native_entities(tmp_pa
             controller, uptime, cloud, use_cloud, firmware = group[:5]
             device = device_registry.async_get(next(iter(device_ids)))
             assert device.sw_version == "3.1.0"
-            assert device.model == clu.device_type
+            assert device.model == "CLU"
+            assert device.model_id == clu.device_type
             if clu.device_type == CLU_Z_WAVE:
                 voltage = group[5]
                 assert hass.states.get(voltage.entity_id).state == "24.5"
@@ -427,7 +429,8 @@ def test_serial_detection_and_unknown_type_preserves_controller(
         assert clu.device_type == expected
         assert clu.object_name == clu.id
         assert entities[0].unique_id == "clu_clu1"
-        assert entities[0].device_info.model == (expected or "CLU")
+        assert entities[0].device_info.model == "CLU"
+        assert entities[0].device_info.model_id == expected
         if expected is None:
             assert len(entities) == 4
             assert not coord.state.clus[clu.id].get_subscription_order()
