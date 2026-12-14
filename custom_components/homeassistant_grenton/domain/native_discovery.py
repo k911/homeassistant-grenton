@@ -210,6 +210,7 @@ def module_catalog(catalog: Path, devices: Iterable[dict]) -> ModuleCatalog:
         if (profile := hardware_profile(device)) is not None:
             requested.setdefault(profile[0], {})[profile] = device.get("bus") == "Z-WAVE"
     objects: dict[HardwareProfile, ObjectProfiles] = {}
+    analog_revision_fallback: dict[HardwareProfile, ObjectProfiles] = {}
     generic_zwave: dict[HardwareProfile, ObjectProfiles] = {}
     names: dict[int, set[str]] = {}
     if not requested:
@@ -244,8 +245,16 @@ def module_catalog(catalog: Path, devices: Iterable[dict]) -> ModuleCatalog:
             for profile, zwave in requested[hardware].items():
                 _, revision, firmware_type, firmware_api = profile
                 if revision not in revisions and (revisions or not zwave):
-                    continue
-                if firmware_selector == (firmware_type, firmware_api):
+                    # ANALOG_DIN rev 2 uses the same class and channel layout on
+                    # API 1, but the vendor descriptor is marked rev 1.
+                    if (
+                        zwave or profile != (25, 2, 2, 1)
+                        or root.get("name") != "ANALOG_DIN" or revisions != {1}
+                        or firmware_selector != (firmware_type, firmware_api)
+                    ):
+                        continue
+                    matching = analog_revision_fallback
+                elif firmware_selector == (firmware_type, firmware_api):
                     matching = objects
                 elif zwave and firmware_selector == (firmware_type, 0xFF):
                     # The Z-Wave catalog supplies generic API descriptors per product ID.
@@ -263,7 +272,7 @@ def module_catalog(catalog: Path, devices: Iterable[dict]) -> ModuleCatalog:
                         CatalogObject(path.name, root.get("name"), channels, native)
                     )
     models = {hardware: next(iter(matches)) for hardware, matches in names.items() if len(matches) == 1}
-    return ModuleCatalog(generic_zwave | objects, models)
+    return ModuleCatalog(generic_zwave | analog_revision_fallback | objects, models)
 
 
 def catalog_objects(catalog: Path, devices: Iterable[dict]) -> dict[HardwareProfile, ObjectProfiles]:

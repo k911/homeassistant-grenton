@@ -493,6 +493,32 @@ def test_physical_subentry_uses_existing_interface_and_applies_selection(tmp_pat
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("exact", [False, True])
+def test_analog_din_api_1_accepts_the_shared_descriptor_for_revision_2(tmp_path, exact):
+    descriptor = """<module name="ANALOG_DIN" typeId="19">
+      <!-- hwVer=0x1 -->
+      <firmware typeId="2" version="1">
+        <object class="12" count="7" name="AnalogIN"/>
+        <object class="13" count="4" name="AnalogOUT"/>
+      </firmware>
+    </module>"""
+    (tmp_path / "module_analog_shared.xml").write_text(descriptor)
+    if exact:
+        (tmp_path / "module_analog_exact.xml").write_text(descriptor.replace("hwVer=0x1", "hwVer=0x2"))
+    module = {
+        "bus": "TF-BUS", "hardware_type": 25, "hardware_revision": 2,
+        "firmware_type": 2, "firmware_api": 1, "firmware": "1.2.13",
+    }
+
+    profiles = catalog_objects(tmp_path, [module, {**module, "hardware_revision": 3}])
+
+    assert set(profiles) == {(25, 2, 2, 1)}
+    for object_class, channel in ((12, 6), (13, 3)):
+        binding = native_object(profiles[(25, 2, 2, 1)], {"class": object_class, "channel": channel})
+        assert binding.model == "ANALOG_DIN"
+        assert binding.descriptor == ("module_analog_exact.xml" if exact else "module_analog_shared.xml")
+
+
 def test_zwave_generic_api_requires_the_same_catalog_product(tmp_path):
     (tmp_path / "module_zwave.xml").write_text('''
 <module name="ZWAVE_TEST" typeId="008600030084">
