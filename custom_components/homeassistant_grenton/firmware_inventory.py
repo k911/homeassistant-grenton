@@ -30,6 +30,9 @@ class CluModule(TypedDict):
     bus: str
     sn: str
     fwVer: NotRequired[str]
+    hwType: NotRequired[int]
+    hwVer: NotRequired[int]
+    fwType: NotRequired[int]
 
 
 class CluProfile(TypedDict):
@@ -87,6 +90,9 @@ def _read_modules(report: dict[str, Any]) -> list[CluModule]:
             module: CluModule = {"bus": bus, "sn": serial}
             if isinstance(version := record.get("fwVer"), str) and version.strip():
                 module["fwVer"] = version.strip()
+            selectors = [str(record.get(key)) for key in ("hwType", "hwVer", "fwType")]
+            if all(value.isascii() and value.isdecimal() for value in selectors):
+                module["hwType"], module["hwVer"], module["fwType"] = map(int, selectors)
             modules[bus, serial] = module
     return list(modules.values())
 

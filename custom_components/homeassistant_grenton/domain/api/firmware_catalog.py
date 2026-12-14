@@ -23,6 +23,14 @@ def version_key(value: str) -> VersionKey:
     return (*map(int, match.groups()[:4]), match[5])
 
 
+def module_version_key(value: str) -> tuple[int, int, int] | VersionKey:
+    """Some TF-BUS inventories report the release without a build number."""
+    if match := re.fullmatch(_RELEASE, value):
+        major, minor, patch = map(int, match.groups())
+        return major, minor, patch
+    return version_key(value)
+
+
 def firmware_display_version(value: str | None) -> str | None:
     """Unpad the CLU's major version for display."""
     if value is not None and (match := re.fullmatch(_VERSION, value)):
@@ -68,13 +76,18 @@ def compatible_release(
     catalog: FirmwareCatalog,
     signature: HardwareSignature,
     installed: str,
+    *,
+    allow_release_only: bool = False,
 ) -> str | None:
     """Report the latest stable version for the controller's hardware."""
     versions = catalog.get(signature)
     if not versions:
         return None
     try:
-        version_key(installed)
+        if allow_release_only:
+            module_version_key(installed)
+        else:
+            version_key(installed)
     except ValueError:
         return None
     return versions[max(versions)][0]

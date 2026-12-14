@@ -148,6 +148,23 @@ class FirmwareChecks:
             return latest
         return None
 
+    def module_installed(self, inventory: dict, signature: HardwareSignature) -> str | None:
+        """Use the newest inventory for this module on its owning CLU."""
+        profile = self.profiles.get(inventory["clu_id"])
+        if profile and "modules" in profile and profile["read_at"] >= inventory.get("read_at", ""):
+            for module in profile["modules"]:
+                if module["bus"] != "TF-BUS" or module["sn"] != inventory["serial"]:
+                    continue
+                if "hwType" not in module:
+                    break  # Older saved profiles did not include hardware identity.
+                if (module["hwType"], module.get("hwVer"), module.get("fwType")) == signature:
+                    return module.get("fwVer")
+                return None
+            else:
+                return None
+        version = inventory.get("firmware")
+        return version.strip() if isinstance(version, str) and version.strip() else None
+
     @callback
     def start(self) -> None:
         if not self.clus:

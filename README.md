@@ -69,6 +69,8 @@ Home Assistant compares the installed firmware with the latest stable version fo
 
 Gate HTTP checks compare the saved inventory with the running firmware version reported by the controller.
 
+Configured TF-BUS modules have their own firmware update entities. Home Assistant compares the module version from its parent CLU's inventory with Grenton's catalog for the matching hardware and refreshes it with the controller inventory. Install module updates in Grenton Object Manager.
+
 ## Configure entities
 
 Open **Settings → Devices & services → Grenton → Configure → Configure entities**. Select an entity, optionally filtering by type.

@@ -24,7 +24,8 @@ from custom_components.homeassistant_grenton.firmware_inventory import (
     read_clu_profile,
 )
 from custom_components.homeassistant_grenton.options_flow import GrentonOptionsFlow
-from custom_components.homeassistant_grenton.update import GrentonFirmwareUpdate
+from custom_components.homeassistant_grenton.physical_entities import NativeModule
+from custom_components.homeassistant_grenton.update import GrentonFirmwareUpdate, GrentonModuleFirmwareUpdate
 
 CATALOG = parse_versions(
     "CLU_ZWAVE_2-19-1-3-5.15.22-2600.fw\n"
@@ -107,6 +108,41 @@ def test_firmware_update_summary_uses_polish_translation(tmp_path):
         await hass.async_stop()
 
     asyncio.run(run())
+
+
+def test_tfbus_firmware_offer_uses_module_hardware_and_latest_controller_inventory():
+    checks, clu = checks_for("5.16.03-2644")
+    checks.catalog = parse_versions(
+        "ANALOG_IN_DIN-25-2-2-2.0.1-2640A.fw\n"
+        "ANALOG_IN_DIN-25-1-2-3.0.0-2650.fw\n"
+    )
+    module = NativeModule("module_CLU1_TF-BUS_461000001", {
+        "clu_id": clu.id, "bus": "TF-BUS", "serial": "461000001", "firmware": "1.2.13",
+        "hardware_type": 25, "hardware_revision": 2, "firmware_type": 2, "firmware_api": 1,
+        "read_at": "2026-11-25T01:00:00+00:00",
+    }, [])
+    entity = GrentonModuleFirmwareUpdate(checks, module)
+
+    assert entity.installed_version == "1.2.13"
+    assert entity.latest_version == "2.0.1-2640A"
+    assert entity.state == "on"
+    assert not entity.supported_features
+    assert entity.device_info.identifiers == module.device_info().identifiers
+    assert entity.release_summary == "Install firmware updates through Grenton Object Manager."
+
+    checks.profiles[clu.id] = {
+        **profile("5.16.03-2644"), "read_at": "2026-11-25T02:00:00+00:00",
+        "modules": [{
+            "bus": "TF-BUS", "sn": "461000001", "hwType": 25, "hwVer": 2, "fwType": 2,
+            "fwVer": "2.0.1",
+        }],
+    }
+    assert entity.installed_version == "2.0.1"
+    assert entity.state == "off"
+    checks.profiles[clu.id]["modules"][0]["fwVer"] = "2.0.1-2640"
+    assert entity.state == "on"
+    checks.profiles[clu.id]["modules"] = []
+    assert entity.state is None
 
 
 def test_firmware_update_compares_release_before_build_number():

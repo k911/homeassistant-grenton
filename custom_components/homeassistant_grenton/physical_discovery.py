@@ -145,6 +145,9 @@ async def _scan_clu(
             discovered.modules, discovered.unsupported_modules = await hass.async_add_executor_job(
                 _bind_modules, clu, devices, source, catalog,
             )
+            if profile := discovered.profiles.get(clu.id):
+                for module in discovered.modules.values():
+                    module["read_at"] = profile["read_at"]
     return discovered
 
 

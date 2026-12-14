@@ -30,7 +30,7 @@ from .mappers.device_mapper import DeviceMapper
 from .physical_discovery import CONF_PHYSICAL_MODULES, MODULE_ID_PREFIX
 from .physical_entities import async_register_native_modules, load_native_definitions, native_entities
 from .services import async_setup_services
-from .update import GrentonFirmwareUpdate, GrentonInterfaceCatalogUpdate
+from .update import GrentonFirmwareUpdate, GrentonInterfaceCatalogUpdate, GrentonModuleFirmwareUpdate
 from .variable_inventory import CONF_CLU_VARIABLE_INVENTORY, async_collect_clu_variables
 
 _LOGGER = logging.getLogger(__name__)
@@ -112,6 +112,11 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
             _LOGGER.warning("Could not load Grenton's cached interfaces (%s)", error)
             native_modules, controllers = {}, {}
         physical_entities.extend(native_entities(coordinator, clus, clu_entities, native_modules, controllers))
+        physical_entities.extend(
+            GrentonModuleFirmwareUpdate(firmware_checks, module)
+            for module in native_modules.values()
+            if module.inventory["bus"] == "TF-BUS"
+        )
     config_entry.runtime_data = RuntimeData(
         coordinator=coordinator, devices=devices, clu_entities=clu_entities,
         firmware_checks=firmware_checks, physical_entities=physical_entities,

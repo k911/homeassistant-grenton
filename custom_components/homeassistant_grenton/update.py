@@ -1,4 +1,4 @@
-"""Expose CLU firmware checks and installs for the local interface catalog."""
+"""Expose firmware checks and installs for the local interface catalog."""
 
 from homeassistant.components.update import UpdateDeviceClass, UpdateEntity, UpdateEntityFeature
 from homeassistant.core import HomeAssistant
@@ -9,34 +9,31 @@ from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .domain.api.firmware_catalog import firmware_display_version, version_key
+from .domain.api.firmware_catalog import (
+    HardwareSignature,
+    compatible_release,
+    firmware_display_version,
+    module_version_key,
+    version_key,
+)
 from .domain.clu import GrentonClu
 from .domain.entities.clu import clu_device_info
+from .domain.native_discovery import hardware_profile
 from .entity_groups import async_add_platform_entities
 from .firmware import FirmwareChecks
 from .integration_config import GrentonConfigEntry
 from .interface_updates import CATALOG_ERRORS, InterfaceCatalogCoordinator, catalog_version
+from .physical_entities import NativeModule
 
 
-class GrentonFirmwareUpdate(UpdateEntity):
+class _GrentonFirmwareUpdate(UpdateEntity):
     _attr_device_class = UpdateDeviceClass.FIRMWARE
     _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_release_summary = "Install firmware updates through Grenton Object Manager."
 
-    def __init__(self, checks: FirmwareChecks, clu: GrentonClu) -> None:
+    def __init__(self, checks: FirmwareChecks) -> None:
         self.checks = checks
-        self.clu_id = clu.id
-        self._attr_unique_id = f"clu_{clu.id}_firmware_update"
-        self._attr_device_info = clu_device_info(clu)
-
-    @property
-    def installed_version(self) -> str | None:
-        return firmware_display_version(self.checks.installed(self.clu_id))
-
-    @property
-    def latest_version(self) -> str | None:
-        return firmware_display_version(self.checks.latest(self.clu_id))
 
     def version_is_newer(self, latest_version: str, installed_version: str) -> bool:
         try:
@@ -55,6 +52,52 @@ class GrentonFirmwareUpdate(UpdateEntity):
         self.async_on_remove(async_dispatcher_connect(
             self.hass, self.checks.signal, self.async_write_ha_state
         ))
+
+
+class GrentonFirmwareUpdate(_GrentonFirmwareUpdate):
+    def __init__(self, checks: FirmwareChecks, clu: GrentonClu) -> None:
+        super().__init__(checks)
+        self.clu_id = clu.id
+        self._attr_unique_id = f"clu_{clu.id}_firmware_update"
+        self._attr_device_info = clu_device_info(clu)
+
+    @property
+    def installed_version(self) -> str | None:
+        return firmware_display_version(self.checks.installed(self.clu_id))
+
+    @property
+    def latest_version(self) -> str | None:
+        return firmware_display_version(self.checks.latest(self.clu_id))
+
+
+class GrentonModuleFirmwareUpdate(_GrentonFirmwareUpdate):
+    def __init__(self, checks: FirmwareChecks, module: NativeModule) -> None:
+        super().__init__(checks)
+        self.module = module
+        profile = hardware_profile(module.inventory)
+        assert profile is not None
+        self.signature: HardwareSignature = profile[:3]
+        self._attr_unique_id = f"{module.identifier}_firmware_update"
+        self._attr_device_info = module.device_info()
+
+    @property
+    def installed_version(self) -> str | None:
+        return firmware_display_version(self.checks.module_installed(self.module.inventory, self.signature))
+
+    @property
+    def latest_version(self) -> str | None:
+        if (catalog := self.checks.catalog) and (installed := self.installed_version):
+            return firmware_display_version(compatible_release(
+                catalog, self.signature, installed, allow_release_only=True,
+            ))
+        return None
+
+    def version_is_newer(self, latest_version: str, installed_version: str) -> bool:
+        try:
+            installed = module_version_key(installed_version)
+            return version_key(latest_version)[:len(installed)] > installed
+        except ValueError:
+            return False
 
 
 class GrentonInterfaceCatalogUpdate(CoordinatorEntity[InterfaceCatalogCoordinator], UpdateEntity):
