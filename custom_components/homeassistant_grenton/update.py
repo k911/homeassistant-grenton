@@ -5,9 +5,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .domain.api.firmware_catalog import version_key
+from .const import DOMAIN
+from .domain.api.firmware_catalog import firmware_display_version, version_key
 from .domain.clu import GrentonClu
 from .domain.entities.clu import clu_device_info
 from .entity_groups import async_add_platform_entities
@@ -30,11 +32,11 @@ class GrentonFirmwareUpdate(UpdateEntity):
 
     @property
     def installed_version(self) -> str | None:
-        return self.checks.installed(self.clu_id)
+        return firmware_display_version(self.checks.installed(self.clu_id))
 
     @property
     def latest_version(self) -> str | None:
-        return self.checks.latest(self.clu_id)
+        return firmware_display_version(self.checks.latest(self.clu_id))
 
     def version_is_newer(self, latest_version: str, installed_version: str) -> bool:
         try:
@@ -44,6 +46,12 @@ class GrentonFirmwareUpdate(UpdateEntity):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
+        translations = await async_get_translations(
+            self.hass, self.hass.config.language, "common", {DOMAIN},
+        )
+        self._attr_release_summary = translations.get(
+            f"component.{DOMAIN}.common.firmware_update_summary", self._attr_release_summary,
+        )
         self.async_on_remove(async_dispatcher_connect(
             self.hass, self.checks.signal, self.async_write_ha_state
         ))

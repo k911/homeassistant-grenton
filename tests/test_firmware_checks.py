@@ -3,6 +3,7 @@
 import asyncio
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
@@ -73,24 +74,71 @@ def checks_for(version, *, gate=False):
     [
         ((19, 1, 3), "05.15.22-2600", "5.15.24-2635"),
         ((19, 1, 3), "5.15.32-2647", "5.15.24-2635"),
-        ((19, 1, 3), "5.15.23-2610", None),  # Older, but absent from the index.
+        ((19, 1, 3), "5.15.23-2610", "5.15.24-2635"),
         ((19, 1, 3), "5.15.22", None),      # Build unknown.
-        ((19, 2, 3), "5.15.22-2600", None),  # Known on different hardware.
+        ((19, 2, 3), "5.15.22-2600", "5.15.28-2640"),
+        ((19, 3, 3), "5.15.22-2600", None),  # No catalog versions for this hardware.
     ],
 )
-def test_catalog_comparison_accepts_listed_and_ahead_of_stable_builds(signature, installed, expected):
+def test_catalog_comparison_uses_the_matching_hardware(signature, installed, expected):
     assert compatible_release(CATALOG, signature, installed) == expected
 
 
+def test_firmware_update_summary_uses_polish_translation(tmp_path):
+    async def run():
+        checks, clu = checks_for("5.15.32-2647")
+        entity = GrentonFirmwareUpdate(checks, clu)
+        hass = await make_hass(tmp_path, [])
+        hass.config.language = "pl"
+        entity.hass = hass
+        integration = SimpleNamespace(
+            file_path=Path(__file__).parents[1] / "custom_components/homeassistant_grenton",
+            has_translations=True,
+            name="Grenton",
+        )
+        with patch(
+            "homeassistant.helpers.translation.async_get_integrations",
+            AsyncMock(return_value={"grenton": integration}),
+        ):
+            await entity.async_added_to_hass()
+        assert entity.release_summary == (
+            "Zainstaluj aktualizację oprogramowania sprzętowego w Grenton Object Manager."
+        )
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
+def test_firmware_update_compares_release_before_build_number():
+    catalog = parse_versions(
+        "CLU_ZWAVE_2-19-1-3-5.16.03-2644.fw\n"
+    )
+
+    async def run():
+        installed = "05.15.32-2647"
+        checks, clu = checks_for(installed)
+        checks.catalog = catalog
+        entity = GrentonFirmwareUpdate(checks, clu)
+        with (
+            patch.object(firmware, "read_clu_profile", AsyncMock(return_value=profile(installed))),
+            patch.object(firmware, "async_dispatcher_send"),
+        ):
+            await checks._refresh_inventory()
+        assert entity.latest_version == "5.16.03-2644"
+        assert entity.state == "on"
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize(
-    ("installed", "expected_state", "latest"),
+    ("installed", "expected_installed", "expected_state", "latest"),
     [
-        ("05.15.22-2600", "on", "5.15.24-2635"),
-        ("5.15.23-2610", None, None),
-        ("5.15.32-2647", "off", "5.15.24-2635"),
+        ("05.15.22-2600", "5.15.22-2600", "on", "5.15.24-2635"),
+        ("5.15.23-2610", "5.15.23-2610", "on", "5.15.24-2635"),
+        ("5.15.32-2647", "5.15.32-2647", "off", "5.15.24-2635"),
     ],
 )
-def test_new_offer_is_confirmed_once(installed, expected_state, latest):
+def test_new_offer_is_confirmed_once(installed, expected_installed, expected_state, latest):
     async def run():
         checks, clu = checks_for(installed)
         entity = GrentonFirmwareUpdate(checks, clu)
@@ -103,7 +151,7 @@ def test_new_offer_is_confirmed_once(installed, expected_state, latest):
             await checks._refresh_inventory()
         assert read.await_count == int(expected_state == "on")
         assert entity.state == expected_state
-        assert entity.installed_version == installed
+        assert entity.installed_version == expected_installed
         assert entity.latest_version == latest
 
     asyncio.run(run())

@@ -65,7 +65,7 @@ Supported CLUs also expose controller status and diagnostic entities, including 
 
 For CLU Z-Wave and Gate HTTP, open **Grenton → Configure → Firmware checks** to choose how often to check Grenton's stable catalog and when to check the local controller inventory. The defaults are a daily catalog check and an inventory check on Sunday at 04:00 in Home Assistant's time zone. The integration checks the installed version again after a controller restart.
 
-Home Assistant offers a newer stable build when the installed build is listed for the controller's hardware. When the installed build is ahead of stable, such as a newer beta, the entity shows both versions and reports no update available. Install updates in Object Manager.
+Home Assistant compares the installed firmware with the latest stable version for the controller's hardware, including when the public catalog omits the installed build. It compares major, minor, patch, and build numbers in that order. When the installed build is ahead of stable, such as a newer beta, the entity shows both versions and reports no update available. Install updates in Object Manager.
 
 Gate HTTP checks compare the saved inventory with the running firmware version reported by the controller.
 

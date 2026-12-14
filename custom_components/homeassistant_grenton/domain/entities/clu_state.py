@@ -26,6 +26,7 @@ from homeassistant.helpers.entity import Entity
 from ...coordinator import GrentonCoordinator
 from ...state import GrentonValue
 from ..action import GrentonActionAttribute
+from ..api.firmware_catalog import firmware_display_version
 from ..clu import GrentonClu
 from ..device_types import attribute_index
 from ..enums import GrentonActionEventType
@@ -136,7 +137,7 @@ class GrentonCluFirmwareVersion(GrentonCluStateEntity, SensorEntity):
     def native_value(self) -> str | None:
         value = self._value
         return (
-            str(value)
+            firmware_display_version(str(value))
             if value is not None and value != "" and not isinstance(value, bool)
             else None
         )

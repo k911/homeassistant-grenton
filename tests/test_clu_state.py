@@ -202,7 +202,7 @@ def test_supported_attributes_poll_on_each_clu_and_update_native_entities(tmp_pa
 
         # A poll changes only its own CLU, including a reboot and new firmware.
         coord._apis["clu1"].poll_component_states = AsyncMock(
-            return_value=[0, False, True, "3.2.0", 24.5, 1, 4]
+            return_value=[0, False, True, "05.15.32-2647", 24.5, 1, 4]
         )
         await coord._send_slow_poll("clu1")
         assert entities[1].native_value == 0
@@ -213,7 +213,7 @@ def test_supported_attributes_poll_on_each_clu_and_update_native_entities(tmp_pa
         )
         assert second_uptime.native_value == 123
         first_device_id = entities[0].registry_entry.device_id
-        assert device_registry.async_get(first_device_id).sw_version == "3.2.0"
+        assert device_registry.async_get(first_device_id).sw_version == "5.15.32-2647"
 
         # The run_script device target still runs once for its own CLU.
         await async_setup(hass, {})
@@ -240,7 +240,7 @@ def test_supported_attributes_poll_on_each_clu_and_update_native_entities(tmp_pa
         assert all(registry.async_get(entity_id) for entity_id in kept)
         assert all(registry.async_get(entity_id) is None for entity_id in removed)
         assert device_registry.async_get(removed_device_id) is None
-        assert device_registry.async_get(first_device_id).sw_version == "3.2.0"
+        assert device_registry.async_get(first_device_id).sw_version == "5.15.32-2647"
         entry.runtime_data.clu_entities = replacement
         reloaded = await register_platforms(hass, entry)
         assert {entity.entity_id for entity in replacement} == kept

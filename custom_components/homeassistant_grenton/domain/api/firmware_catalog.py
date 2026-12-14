@@ -7,7 +7,7 @@ import aiohttp
 FIRMWARE_INDEX_URL = "https://objectmanager.grenton.com/firmware/v5/firmware.list"
 MAX_INDEX_BYTES = 65536
 _RELEASE = r"(\d+)\.(\d+)\.(\d+)"
-_VERSION = rf"{_RELEASE}-(\d{{4,6}})([A-Z]?)"
+_VERSION = rf"{_RELEASE}-(\d+)([A-Z]?)"
 _FILE = re.compile(rf"([A-Z0-9_]+)-(\d+)-(\d+)-(\d+)-({_VERSION})\.fw")
 
 type HardwareSignature = tuple[int, int, int]
@@ -21,6 +21,13 @@ def version_key(value: str) -> VersionKey:
     if match is None:
         raise ValueError("Unrecognized installed firmware version")
     return (*map(int, match.groups()[:4]), match[5])
+
+
+def firmware_display_version(value: str | None) -> str | None:
+    """Unpad the CLU's major version for display."""
+    if value is not None and (match := re.fullmatch(_VERSION, value)):
+        return f"{int(match[1])}{value[match.end(1):]}"
+    return value
 
 
 def parse_versions(text: str) -> FirmwareCatalog:
@@ -62,15 +69,12 @@ def compatible_release(
     signature: HardwareSignature,
     installed: str,
 ) -> str | None:
-    """Report stable for listed builds and builds already ahead of stable."""
+    """Report the latest stable version for the controller's hardware."""
     versions = catalog.get(signature)
     if not versions:
         return None
     try:
-        key = version_key(installed)
+        version_key(installed)
     except ValueError:
         return None
-    latest = max(versions)
-    if key not in versions and key < latest:
-        return None
-    return versions[latest][0]
+    return versions[max(versions)][0]

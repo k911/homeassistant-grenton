@@ -1,5 +1,8 @@
 {
   "title": "Grenton Home Assistant",
+  "common": {
+    "firmware_update_summary": "Install firmware updates through Grenton Object Manager."
+  },
   "config_subentries": {
     "widgets": {
       "title": "Widgets and virtual objects"
