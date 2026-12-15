@@ -374,7 +374,7 @@ def test_inventory_extracts_module_identity_and_optional_firmware():
             **profile("5.15.24-2635"),
             "mac": "02-AB-CD-EF-01-23",
             "tfbusDevices": [
-                {"sn": 261000002, "fwVer": " 1.2.7 "}, {"sn": 0},
+                {"sn": 261000002, "fwVer": " 1.2.7 ", "fwApiVer": "2"}, {"sn": 0},
                 {"sn": 110}, {"sn": "110", "fwVer": "1.2.7"}, {"sn": 111},
             ],
             "zwaveDevices": [{"sn": "330000004"}, {"sn": True}, {"sn": "111"}, {}],
@@ -386,7 +386,7 @@ def test_inventory_extracts_module_identity_and_optional_firmware():
             captured = await read_clu_profile(clu, object())
         assert captured["mac"] == "02:ab:cd:ef:01:23"
         assert captured["modules"] == [
-            {"bus": "TF-BUS", "sn": "261000002", "fwVer": "1.2.7"},
+            {"bus": "TF-BUS", "sn": "261000002", "fwVer": "1.2.7", "fwApiVer": 2},
             {"bus": "Z-WAVE", "sn": "330000004"},
         ]
 

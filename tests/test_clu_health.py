@@ -17,7 +17,7 @@ from test_clu_scripts import make_entry, make_hass
 from test_clu_state import coordinator, make_clu, register_platforms
 from test_on_off_configuration import widget
 
-from custom_components.homeassistant_grenton.entity_registry import async_cleanup_orphans
+from custom_components.homeassistant_grenton.coordinator import GrentonCoordinator
 from custom_components.homeassistant_grenton.domain.api.clu import (
     GrentonCluApiProtocol,
     _SubscriptionGroup,
@@ -28,6 +28,7 @@ from custom_components.homeassistant_grenton.domain.api.clu_messages import (
 from custom_components.homeassistant_grenton.entities.clu.clu_diagnostics import (
     connection_diagnostics,
 )
+from custom_components.homeassistant_grenton.entity_registry import async_cleanup_orphans
 from custom_components.homeassistant_grenton.integration_config import RuntimeData
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
 from custom_components.homeassistant_grenton.state import GrentonCluStateVariableKey
@@ -67,9 +68,11 @@ def test_outage_changes_only_affected_clu_entities_and_recovers_without_recreati
             entry = make_entry()
             hass = await make_hass(tmp_path, [entry])
             registry = ir.async_get(hass)
-            issue_id = f"clu_unreachable_{entry.entry_id}_clu1"
             clus = [make_clu("clu1", "Main CLU"), make_clu("clu2", "Other CLU")]
             coord = coordinator(hass, entry, clus)
+            issue_id = coord._clu_unreachable_issue_id("clu1")
+            assert "clu1" not in issue_id
+            assert issue_id != coord._clu_unreachable_issue_id("clu2")
             devices = []
             for index, clu in enumerate(clus):
                 dto = widget()
@@ -143,7 +146,7 @@ def test_unreachable_clu_at_startup_has_one_repair_until_unload(tmp_path):
         with health_clock, state_clock:
             hass, entry, coord, api = await fixture(tmp_path)
             registry = ir.async_get(hass)
-            issue_id = f"clu_unreachable_{entry.entry_id}_clu1"
+            issue_id = coord._clu_unreachable_issue_id("clu1")
             api.ping = AsyncMock(return_value=False)
             try:
                 await coord._send_ping("clu1")
@@ -156,6 +159,41 @@ def test_unreachable_clu_at_startup_has_one_repair_until_unload(tmp_path):
                 await coord.async_shutdown()
                 await hass.async_stop()
             assert not registry.issues
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("preflight", [False, True])
+def test_setup_clears_legacy_connection_issue_ids(tmp_path, preflight):
+    async def run():
+        hass, entry, coord, _ = await fixture(tmp_path)
+        replacement = GrentonCoordinator(
+            hass, entry, coord.clus, coord.encryption, preflight=preflight
+        )
+        legacy_id = f"clu_unreachable_{entry.entry_id}_private_clu_id"
+        issue_id = coord._clu_unreachable_issue_id("clu1")
+        assert replacement._clu_unreachable_issue_id("clu1") == issue_id
+        registry = ir.async_get(hass)
+        for domain, identifier in (("grenton", legacy_id), ("grenton", issue_id), ("other", legacy_id)):
+            ir.async_create_issue(
+                hass, domain, identifier, config_entry_id=entry.entry_id,
+                is_fixable=False, severity=ir.IssueSeverity.WARNING,
+                translation_key="clu_unreachable",
+            )
+        try:
+            with (
+                patch.object(replacement, "_connect_api", new_callable=AsyncMock),
+                patch.object(replacement, "_send_ping", new_callable=AsyncMock),
+                patch.object(replacement, "_send_register", new_callable=AsyncMock),
+            ):
+                await replacement.async_setup()
+            assert (registry.async_get_issue("grenton", legacy_id) is not None) == preflight
+            assert registry.async_get_issue("grenton", issue_id) is not None
+            assert registry.async_get_issue("other", legacy_id) is not None
+        finally:
+            await replacement.async_shutdown()
+            await coord.async_shutdown()
+            await hass.async_stop()
 
     asyncio.run(run())
 

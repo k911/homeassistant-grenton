@@ -33,6 +33,7 @@ class CluModule(TypedDict):
     hwType: NotRequired[int]
     hwVer: NotRequired[int]
     fwType: NotRequired[int]
+    fwApiVer: NotRequired[int]
 
 
 def inventory_number(value: object) -> int | None:
@@ -78,6 +79,8 @@ class ModuleInventory:
             record: CluModule = {"bus": module["bus"], "sn": module["serial"]}
             if version := module["firmware"]:
                 record["fwVer"] = version
+            if (firmware_api := module["firmware_api"]) is not None:
+                record["fwApiVer"] = firmware_api
             hardware_type = module["hardware_type"]
             hardware_revision = module["hardware_revision"]
             firmware_type = module["firmware_type"]

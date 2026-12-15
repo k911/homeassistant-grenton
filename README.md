@@ -159,6 +159,14 @@ Leave **Initial subscription ID** at its default unless troubleshooting a subscr
 
 ### Controller diagnostics and logs
 
+Choose **Download diagnostics** from the Grenton config entry menu for a report
+covering every CLU in that entry. Report-local labels such as **CLU 1** tie
+each controller's firmware, last observed uptime, restart evidence, connection
+health, subscription freshness, and TF-BUS inventory together. The report uses
+cached observations and marks stale or unavailable data. For a single
+controller, use its device menu. Grenton's diagnostic data omits network
+addresses, project names, and device serial numbers.
+
 Open a CLU's device page to inspect **Connection**, **Request timeouts**, **Uptime**, **Last restart**, and other supported diagnostics. A detected restart identifies an uptime reset; it does not identify the cause. Restart tracking establishes a new baseline whenever the integration reloads.
 
 For troubleshooting, supported controllers provide these optional switches:

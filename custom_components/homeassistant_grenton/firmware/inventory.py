@@ -37,6 +37,7 @@ class CluProfile(TypedDict):
     fwVer: str
     read_at: str
     modules: NotRequired[list[CluModule]]
+    tfbus_modules: NotRequired[list[CluModule]]
     mac: NotRequired[str]
 
 
@@ -143,6 +144,8 @@ def clu_profile(
         modules = modules if modules is not None else parse_module_inventory(report)
         if modules.buses == {"TF-BUS", "Z-WAVE"}:
             profile["modules"] = modules.firmware_records()
+        elif "TF-BUS" in modules.buses:
+            profile["tfbus_modules"] = modules.firmware_records()
     if mac := _normalized_mac(report.get("mac")):
         profile["mac"] = mac
     return profile

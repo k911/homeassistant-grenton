@@ -53,6 +53,13 @@ def test_startup_window_and_estimated_boot_time(
         record = coord.restarts.records[clu.id]
         assert record.boot_time == now - timedelta(seconds=seconds)
         assert (record.detected_at is not None) is detected
+        assert coord.restarts.diagnostics(clu.id)["restart"] == {
+            "boot_time": record.boot_time.isoformat(),
+            "detected_at": now.isoformat() if detected else None,
+            "previous_uptime_seconds": None,
+            "uptime_at_detection_seconds": seconds if detected else None,
+            "evidence": "recent_boot_after_startup" if detected else None,
+        }
         assert sum("restart" in rec.message for rec in caplog.records) == int(detected)
         sensor = CluLastRestart(coord, clu, "clu_last_restart")
         assert sensor.native_value == record.boot_time
