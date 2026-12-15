@@ -19,7 +19,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import EntityPlatform
 from probatio import to_field_list
 
-from custom_components.homeassistant_grenton import _cleanup_orphans
+from custom_components.homeassistant_grenton.entity_registry import async_cleanup_orphans
 from custom_components.homeassistant_grenton.domain.api.clu_messages.action import (
     GrentonCluApiActionRequest,
 )
@@ -362,7 +362,7 @@ def test_native_ha_domain_change_cleans_old_registration_and_keeps_device(
             if automatic and domain == "light":
                 dto.components[0].label = "Office Light"
             device = DeviceMapper.to_domain(dto, coord)
-            _cleanup_orphans(hass, entry, [device], [])
+            async_cleanup_orphans(hass, entry, [device], [])
             if previous_id:
                 assert (registry.async_get(previous_id) is None) == (
                     domain != previous_domain

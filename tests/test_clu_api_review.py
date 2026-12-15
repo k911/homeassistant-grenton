@@ -18,7 +18,7 @@ from custom_components.homeassistant_grenton.domain.api.clu_messages import (
     GrentonCluApiPingRequest,
 )
 from custom_components.homeassistant_grenton.domain.enums import GrentonActionEventType
-from custom_components.homeassistant_grenton.domain.entities.led import GrentonEntityLed
+from custom_components.homeassistant_grenton.entities.widgets.led import GrentonEntityLed
 from custom_components.homeassistant_grenton.domain.state_object import GrentonAttributeValueObject, GrentonVariableValueObject
 from custom_components.homeassistant_grenton.state import (
     MISSING_STATE,

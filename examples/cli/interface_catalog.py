@@ -4,8 +4,8 @@ import asyncio
 import logging
 from pathlib import Path
 
+import _integration_path  # noqa: F401
 import aiohttp
-
 from homeassistant_grenton.domain.api.interface_catalog import (
     cached_catalog as _cached_catalog,
     fetch_catalog_archive,

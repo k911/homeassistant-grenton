@@ -14,12 +14,13 @@ from probatio import Invalid, to_field_list
 from test_clu_scripts import make_clu, make_entry, make_hass
 from test_on_off_configuration import coordinator, widget
 
-from custom_components.homeassistant_grenton import _cleanup_orphans, async_setup_entry
-from custom_components.homeassistant_grenton.domain.entities.clu import GrentonCluEntity
-from custom_components.homeassistant_grenton.domain.entities.clu_variables import GrentonCluVariableSwitch
+from custom_components.homeassistant_grenton import async_setup_entry
+from custom_components.homeassistant_grenton.entity_registry import async_cleanup_orphans
+from custom_components.homeassistant_grenton.entities.clu.clu import GrentonCluEntity
+from custom_components.homeassistant_grenton.entities.clu.clu_variables import GrentonCluVariableSwitch
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
 from custom_components.homeassistant_grenton.options_flow import GrentonOptionsFlow
-from custom_components.homeassistant_grenton.variable_inventory import CONF_CLU_VARIABLE_INVENTORY
+from custom_components.homeassistant_grenton.discovery.variables import CONF_CLU_VARIABLE_INVENTORY
 
 
 def fields(result):
@@ -115,28 +116,33 @@ def test_setup_discovers_variables_without_attaching_configuration_links(tmp_pat
         coord = coordinator()
         coord.config_entry = entry
         coord.async_setup = AsyncMock()
+        coord.async_shutdown = AsyncMock()
+        coord.clus = []
         device = DeviceMapper.to_domain(widget(double=True), coord)
         def update_entry(current, *, data):
             object.__setattr__(current, "data", MappingProxyType(data))
 
         hass.config_entries = SimpleNamespace(
-            async_forward_entry_setups=AsyncMock(), async_update_entry=Mock(side_effect=update_entry),
+            async_forward_entry_setups=AsyncMock(), async_unload_platforms=AsyncMock(),
+            async_update_entry=Mock(side_effect=update_entry),
         )
         with (
             patch(
-                "custom_components.homeassistant_grenton.GrentonCoordinator",
+                "custom_components.homeassistant_grenton.runtime.GrentonCoordinator",
                 return_value=coord,
             ),
             patch(
-                "custom_components.homeassistant_grenton.DeviceMapper.from_mobile_interface",
+                "custom_components.homeassistant_grenton.runtime.DeviceMapper.from_mobile_interface",
                 return_value=[device],
             ),
-            patch("custom_components.homeassistant_grenton._cleanup_orphans"),
-            patch("custom_components.homeassistant_grenton.async_prepare_entity_groups", new_callable=AsyncMock),
+            patch("custom_components.homeassistant_grenton.async_cleanup_orphans"),
+            patch("custom_components.homeassistant_grenton.async_prepare_entity_groups", AsyncMock(return_value={"physical_devices": "physical"})),
+            patch("custom_components.homeassistant_grenton.async_migrate_registry_entries", return_value=()),
+            patch("custom_components.homeassistant_grenton.async_cleanup_native_registry"),
             patch("custom_components.homeassistant_grenton.async_register_native_modules"),
             patch("custom_components.homeassistant_grenton.async_track_entity_reads"),
             patch(
-                "custom_components.homeassistant_grenton.variable_inventory.download_file",
+                "custom_components.homeassistant_grenton.discovery.variables.download_file",
                 AsyncMock(return_value=b'_type = {}\n_type["Enabled"] = "boolean"\n'),
             ) as download,
         ):
@@ -205,7 +211,7 @@ def test_reload_clears_legacy_widget_and_clu_links_without_changing_registry_dat
             identifiers={("grenton", "other")},
             configuration_url="homeassistant://grenton-configure/other/other",
         )
-        _cleanup_orphans(hass, entry, [device], [controller])
+        async_cleanup_orphans(hass, entry, [device], [controller])
         expected = (
             None
             if (configuration_url or "").startswith(
@@ -226,7 +232,7 @@ def test_reload_clears_legacy_widget_and_clu_links_without_changing_registry_dat
             == unrelated.configuration_url
         )
         # Reloading again is harmless.
-        _cleanup_orphans(hass, entry, [device], [controller])
+        async_cleanup_orphans(hass, entry, [device], [controller])
         assert all(
             registry.async_get(device_id) is not None for device_id in registered
         )

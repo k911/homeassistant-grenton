@@ -17,7 +17,7 @@ from test_clu_scripts import make_entry, make_hass
 from test_clu_state import coordinator, make_clu, register_platforms
 from test_on_off_configuration import widget
 
-from custom_components.homeassistant_grenton import _cleanup_orphans
+from custom_components.homeassistant_grenton.entity_registry import async_cleanup_orphans
 from custom_components.homeassistant_grenton.domain.api.clu import (
     GrentonCluApiProtocol,
     _SubscriptionGroup,
@@ -25,7 +25,7 @@ from custom_components.homeassistant_grenton.domain.api.clu import (
 from custom_components.homeassistant_grenton.domain.api.clu_messages import (
     GrentonCluApiPingRequest,
 )
-from custom_components.homeassistant_grenton.domain.entities.clu_diagnostics import (
+from custom_components.homeassistant_grenton.entities.clu.clu_diagnostics import (
     connection_diagnostics,
 )
 from custom_components.homeassistant_grenton.integration_config import RuntimeData
@@ -210,7 +210,7 @@ def test_diagnostics_add_no_reads_remain_available_offline_and_remove_their_list
             obsolete = registry.async_get_or_create(
                 "sensor", "grenton", f"clu_{clu.id}_last_seen", config_entry=entry
             )
-            _cleanup_orphans(hass, entry, [], diagnostics)
+            async_cleanup_orphans(hass, entry, [], diagnostics)
             assert registry.async_get(obsolete.entity_id) is None
             entry.runtime_data = RuntimeData(coord, [], diagnostics)
             platforms = await register_platforms(hass, entry)

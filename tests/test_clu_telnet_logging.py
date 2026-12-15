@@ -13,10 +13,10 @@ from test_clu_state import coordinator, make_clu, register_platforms
 from custom_components.homeassistant_grenton.domain.api.clu_messages.action import (
     GrentonCluApiActionRequest,
 )
-from custom_components.homeassistant_grenton.domain.entities.clu_diagnostics import (
+from custom_components.homeassistant_grenton.entities.clu.clu_diagnostics import (
     CluTelnetLoggingSwitch,
 )
-from custom_components.homeassistant_grenton.domain.entities.clu_state import (
+from custom_components.homeassistant_grenton.entities.clu.clu_state import (
     clu_entities,
 )
 from custom_components.homeassistant_grenton.integration_config import RuntimeData

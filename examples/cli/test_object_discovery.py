@@ -7,7 +7,13 @@ import pytest
 from commands import create_parser
 from commands.discover import _discover
 from homeassistant_grenton.domain.clu import GrentonClu
-from object_discovery import MAX_FILE_BYTES, discover_clu, discover_object, discover_variables, find_object
+from object_discovery import (
+    MAX_FILE_BYTES,
+    discover_clu,
+    discover_object,
+    discover_variables,
+    find_object,
+)
 
 SOURCE = b'''mm_330010841 = OBJECT:new(2, 0x13ab90d9, 0x1e, "13ab90d9") -- 330010841 02 02
  DOU6424 = OBJECT:new(4, mm_330010841, 4, "DOU6424")

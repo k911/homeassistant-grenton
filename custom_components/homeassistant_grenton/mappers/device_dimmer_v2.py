@@ -1,11 +1,11 @@
 """Mapper for converting DimmerV2 widget DTO to domain device."""
 
 from ..coordinator import GrentonCoordinator
-from ..domain.devices.dimmer_v2 import GrentonDeviceDimmerV2
-from ..domain.state_object import GrentonStateObject
 from ..domain.action import GrentonAction
-from ..domain.entities.dimmer import GrentonEntityDimmer
+from ..domain.state_object import GrentonStateObject
 from ..dto.widgets.dimmer_v2 import GrentonWidgetDimmerV2Dto
+from ..entities.widgets.devices.dimmer_v2 import GrentonDeviceDimmerV2
+from ..entities.widgets.dimmer import GrentonEntityDimmer
 
 
 class DeviceDimmerV2Mapper:

@@ -15,7 +15,7 @@ from test_clu_variables import configure_manager, fields, set_options
 from test_on_off_configuration import coordinator as widget_coordinator
 from test_value_v2_configuration import double_widget, widget
 
-from custom_components.homeassistant_grenton.domain.entities.clu_variables import (
+from custom_components.homeassistant_grenton.entities.clu.clu_variables import (
     GrentonCluVariableSensor,
     normalize_variable,
 )

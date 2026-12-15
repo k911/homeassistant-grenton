@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import json
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from xml.etree import ElementTree as ET
@@ -19,7 +20,8 @@ from test_clu_state import make_clu
 from test_object_manager_api import import_interface
 
 from custom_components.homeassistant_grenton.config_flow import GrentonConfigFlow
-from custom_components.homeassistant_grenton.domain.entities.native_attributes import (
+from custom_components.homeassistant_grenton.diagnostics import async_get_device_diagnostics
+from custom_components.homeassistant_grenton.entities.modules.native_attributes import (
     NativeBinaryAttribute,
     NativeNumber,
     NativeReadout,
@@ -29,15 +31,16 @@ from custom_components.homeassistant_grenton.domain.entities.native_attributes i
 )
 from custom_components.homeassistant_grenton.domain.native_discovery import catalog_objects, native_object
 from custom_components.homeassistant_grenton.entity_groups import PHYSICAL
+from custom_components.homeassistant_grenton.firmware.inventory import CONF_CLU_INVENTORY
 from custom_components.homeassistant_grenton.interface_updates import async_get_interface_catalog
-from custom_components.homeassistant_grenton.physical_discovery import (
+from custom_components.homeassistant_grenton.discovery.physical import (
     CONF_PHYSICAL_MODULES,
     PhysicalDiscovery,
     async_discover_physical_devices,
     module_identifier,
 )
-from custom_components.homeassistant_grenton.physical_entities import (
-    async_register_native_modules,
+from custom_components.homeassistant_grenton.entity_registry import async_register_native_modules
+from custom_components.homeassistant_grenton.entities.modules.physical_devices import (
     load_native_definitions,
     native_entities,
 )
@@ -51,7 +54,7 @@ from custom_components.homeassistant_grenton.update import (
     GrentonInterfaceCatalogUpdate,
     async_setup_entry as setup_updates,
 )
-from custom_components.homeassistant_grenton.variable_inventory import (
+from custom_components.homeassistant_grenton.discovery.variables import (
     CONF_CLU_VARIABLE_INVENTORY,
     async_collect_clu_variables,
 )
@@ -134,8 +137,8 @@ def test_discovery_joins_inventory_and_project_and_builds_native_entities(tmp_pa
         }
         with (
             patch.object(async_get_interface_catalog(hass), "async_ensure_catalog", AsyncMock(return_value=tmp_path)),
-            patch("custom_components.homeassistant_grenton.physical_discovery.read_controller_inventory", AsyncMock(return_value=report)) as inventory,
-            patch("custom_components.homeassistant_grenton.variable_inventory.download_file", AsyncMock(return_value=SOURCE)) as project,
+            patch("custom_components.homeassistant_grenton.discovery.physical.read_controller_inventory", AsyncMock(return_value=report)) as inventory,
+            patch("custom_components.homeassistant_grenton.discovery.variables.download_file", AsyncMock(return_value=SOURCE)) as project,
         ):
             discovered = await async_discover_physical_devices(hass, interface_data())
         inventory.assert_awaited_once()
@@ -155,7 +158,28 @@ def test_discovery_joins_inventory_and_project_and_builds_native_entities(tmp_pa
         native = modules[key]
         assert MODEL in native.device_info().name
         assert native.device_info().model == "TF-BUS"
-        assert native.diagnostics()["interfaces"][0]["methods"][-1]["name"] == "Reset"
+        diagnostic_entry = SimpleNamespace(
+            runtime_data=SimpleNamespace(native_modules=modules),
+            subentries={"physical": SimpleNamespace(
+                subentry_type=PHYSICAL, data={CONF_PHYSICAL_MODULES: selection},
+            )},
+        )
+        device = SimpleNamespace(identifiers=native.device_info().identifiers)
+        diagnostics = await async_get_device_diagnostics(hass, diagnostic_entry, device)
+        assert diagnostics["catalog_match"] is True
+        assert diagnostics["object_classes"] == [3, 4]
+        assert diagnostics["inventory"] == {
+            "bus": "TF-BUS", "model": MODEL, "hardware_type": 30,
+            "hardware_revision": 1, "firmware_type": 2, "firmware_api": 2,
+            "firmware": "2.0.2",
+        }
+        assert diagnostics["interfaces"][0]["methods"][-1]["name"] == "Reset"
+        output = json.dumps(diagnostics)
+        for identifier in ("330010841", clu.id, clu.serial_number, "Kitchen lights", "DOU6424"):
+            assert identifier not in output
+        diagnostic_entry.runtime_data.native_modules = {}
+        unmatched = await async_get_device_diagnostics(hass, diagnostic_entry, device)
+        assert unmatched == {**diagnostics, "catalog_match": False, "interfaces": []}
 
         coordinator = Mock(last_update_success=True)
         coordinator.get_value_for_component.return_value = 1
@@ -168,6 +192,9 @@ def test_discovery_joins_inventory_and_project_and_builds_native_entities(tmp_pa
         assert switch.entity_registry_enabled_default
         assert setting.entity_category == EntityCategory.CONFIG and setting.native_max_value == 200
         assert not setting.entity_registry_enabled_default
+        coordinator.get_value_for_component.return_value = True
+        assert setting.native_value is None and setting.value is None
+        coordinator.get_value_for_component.return_value = 1
         assert options.options == ["0", "Manual", "2"] and options.current_option == "Manual"
         assert sum(isinstance(entity, NativeBinaryAttribute) for entity in entities) == 2
         assert any(isinstance(entity, NativeReadout) for entity in entities)
@@ -212,8 +239,8 @@ def test_offline_catalog_still_discovers_variables_during_setup(tmp_path):
         with (
             patch.object(flow, "_validate_and_fetch", AsyncMock(return_value={"interface": interface_data()})),
             patch.object(async_get_interface_catalog(hass), "async_ensure_catalog", AsyncMock(side_effect=TimeoutError)),
-            patch("custom_components.homeassistant_grenton.physical_discovery.read_controller_inventory", AsyncMock()) as inventory,
-            patch("custom_components.homeassistant_grenton.variable_inventory.download_file", AsyncMock(return_value=SOURCE)) as project,
+            patch("custom_components.homeassistant_grenton.discovery.physical.read_controller_inventory", AsyncMock()) as inventory,
+            patch("custom_components.homeassistant_grenton.discovery.variables.download_file", AsyncMock(return_value=SOURCE)) as project,
             patch("custom_components.homeassistant_grenton.config_flow.collect_setup_inventory", AsyncMock(return_value={})),
             patch("custom_components.homeassistant_grenton.config_flow.async_physical_title", AsyncMock(return_value="Physical devices")),
         ):
@@ -233,14 +260,64 @@ def test_offline_catalog_still_discovers_variables_during_setup(tmp_path):
 
 
 def test_selection_preserves_incomplete_or_missing_modules():
-    previous = {"module": {
-        "clu_id": "clu1", "enabled": True, "present": True,
+    module = {
+        "clu_id": "clu1", "enabled": True, "present": True, "bus": "TF-BUS",
         "objects": [{"id": "DOU6424", "class": 4, "channel": 0}],
-    }}
+    }
+    previous = {"module": module, "zwave": {**module, "bus": "Z-WAVE"}}
+    selected = {CONF_PHYSICAL_MODULES: list(previous)}
     incomplete = PhysicalDeviceSelection(PhysicalDiscovery(warning="physical_controller_unavailable"), previous)
-    assert incomplete.validate({CONF_PHYSICAL_MODULES: ["module"]}) == previous
-    absent = PhysicalDeviceSelection(PhysicalDiscovery(complete_clus={"clu1"}), previous)
-    assert not absent.validate({CONF_PHYSICAL_MODULES: ["module"]})["module"]["present"]
+    assert incomplete.validate(selected) == previous
+    absent = PhysicalDeviceSelection(PhysicalDiscovery(complete_buses={"clu1": frozenset({"TF-BUS"})}), previous)
+    assert not absent.validate(selected)["module"]["present"]
+    assert absent.validate(selected)["zwave"] == previous["zwave"]
+
+
+def test_rediscovery_uses_new_catalog_descriptors_without_replacing_saved_identity(tmp_path):
+    async def run():
+        hass = await make_hass(tmp_path, [])
+        clu = make_clu("clu1")
+        device = {
+            "sn": 330010841, "hwType": "30", "hwVer": "01", "fwType": 2,
+            "fwApiVer": 2, "fwVer": "2.0.2",
+        }
+        report = {
+            "sn": clu.serial_number, "hwType": 19, "hwVer": 1,
+            "fwType": 3, "fwApiVer": 515, "fwVer": "5.15.24-2635",
+            "tfbusDevices": [device], "zwaveDevices": [],
+        }
+        interface = interface_data()
+        catalog = async_get_interface_catalog(hass)
+        with (
+            patch.object(catalog, "async_ensure_catalog", AsyncMock(return_value=tmp_path)),
+            patch("custom_components.homeassistant_grenton.discovery.physical.read_controller_inventory", AsyncMock(return_value=report)),
+            patch("custom_components.homeassistant_grenton.discovery.variables.download_file", AsyncMock(return_value=SOURCE)),
+        ):
+            key = module_identifier(clu.id, "TF-BUS", str(device["sn"]))
+            without_descriptor = await async_discover_physical_devices(hass, interface)
+            assert without_descriptor.unsupported_modules == {key}
+
+            (tmp_path / "module_test.xml").write_text(CATALOG)
+            supported = await async_discover_physical_devices(hass, interface)
+            assert supported.modules.keys() == {key}
+            saved = PhysicalDeviceSelection(supported).validate({CONF_PHYSICAL_MODULES: [key]})
+            assert saved[key]["hardware_revision"] == 1
+
+            report["zwaveDevices"] = [device]
+            ambiguous = await async_discover_physical_devices(hass, interface, saved)
+            assert ambiguous.modules == {}
+            assert ambiguous.profiles[clu.id]["modules"] == []
+            retained = PhysicalDeviceSelection(ambiguous, saved).validate({CONF_PHYSICAL_MODULES: [key]})
+            assert retained[key]["enabled"] and not retained[key]["present"]
+
+            report["zwaveDevices"] = []
+            recovered = await async_discover_physical_devices(hass, interface, retained)
+            restored = PhysicalDeviceSelection(recovered, retained).validate({CONF_PHYSICAL_MODULES: [key]})
+            assert restored[key]["enabled"] and restored[key]["present"]
+            assert restored[key]["objects"] == saved[key]["objects"]
+        await hass.async_stop()
+
+    asyncio.run(run())
 
 
 def test_discovery_omits_inventory_only_modules_and_keeps_optional_entities(tmp_path):
@@ -268,8 +345,8 @@ mm_103 = OBJECT:new(2, 103, 0x1e, "abcd")
 '''
         with (
             patch.object(async_get_interface_catalog(hass), "async_ensure_catalog", AsyncMock(return_value=tmp_path)),
-            patch("custom_components.homeassistant_grenton.physical_discovery.read_controller_inventory", AsyncMock(return_value=inventory)),
-            patch("custom_components.homeassistant_grenton.variable_inventory.download_file", AsyncMock(return_value=source)),
+            patch("custom_components.homeassistant_grenton.discovery.physical.read_controller_inventory", AsyncMock(return_value=inventory)),
+            patch("custom_components.homeassistant_grenton.discovery.variables.download_file", AsyncMock(return_value=source)),
         ):
             discovered = await async_discover_physical_devices(hass, interface_data())
 
@@ -289,8 +366,8 @@ mm_103 = OBJECT:new(2, 103, 0x1e, "abcd")
         assert selection.candidates.keys() == {supported}
         with (
             patch.object(async_get_interface_catalog(hass), "async_ensure_catalog", AsyncMock(return_value=tmp_path)),
-            patch("custom_components.homeassistant_grenton.physical_discovery.read_controller_inventory", AsyncMock(side_effect=TimeoutError)),
-            patch("custom_components.homeassistant_grenton.variable_inventory.download_file", AsyncMock(side_effect=TimeoutError)),
+            patch("custom_components.homeassistant_grenton.discovery.physical.read_controller_inventory", AsyncMock(side_effect=TimeoutError)),
+            patch("custom_components.homeassistant_grenton.discovery.variables.download_file", AsyncMock(side_effect=TimeoutError)),
         ):
             offline = await async_discover_physical_devices(
                 hass, interface_data(), {**previous, **discovered.modules},
@@ -333,7 +410,7 @@ def test_variable_inventory_refresh_uses_cached_results_for_unreachable_clus(tmp
             return SOURCE
 
         with patch(
-            "custom_components.homeassistant_grenton.variable_inventory.download_file",
+            "custom_components.homeassistant_grenton.discovery.variables.download_file",
             AsyncMock(side_effect=download),
         ) as read:
             inventory = await async_collect_clu_variables(hass, interface, previous, refresh=True)
@@ -434,7 +511,11 @@ def test_physical_subentry_uses_existing_interface_and_applies_selection(tmp_pat
                     "objects": [{"id": "DOU200", "name": None, "class": 4, "channel": 0}],
                 },
             },
-            complete_clus={"clu1"},
+            complete_buses={"clu1": frozenset({"TF-BUS", "Z-WAVE"})},
+            profiles={clu.id: {
+                "sn": clu.serial_number, "hwType": 19, "hwVer": 1, "fwType": 3,
+                "fwApiVer": 515, "fwVer": "5.15.24-2635", "read_at": "2026-11-25T02:00:00+00:00",
+            }},
             variables={clu.id: {"sn": clu.serial_number, "variables": {"Enabled": "boolean"}}},
         )
         scan_ready = asyncio.Event()
@@ -475,6 +556,7 @@ def test_physical_subentry_uses_existing_interface_and_applies_selection(tmp_pat
         await hass.async_block_till_done()
         modules = entry.subentries[subentry.subentry_id].data[CONF_PHYSICAL_MODULES]
         assert entry.data[CONF_CLU_VARIABLE_INVENTORY] == current.variables
+        assert entry.data[CONF_CLU_INVENTORY] == current.profiles
         native_modules, _ = load_native_definitions(tmp_path, modules, {})
         async_register_native_modules(hass, entry.entry_id, subentry.subentry_id, [clu], native_modules)
         assert modules[kept_id]["enabled"] and modules[new_id]["enabled"]

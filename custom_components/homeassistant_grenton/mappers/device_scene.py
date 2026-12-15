@@ -2,11 +2,11 @@
 
 from ..coordinator import GrentonCoordinator
 from ..domain.action import GrentonAction, GrentonActionScript
-from ..domain.devices.scene import GrentonDeviceScene
-from ..domain.entities.base import BaseGrentonEntity
-from ..domain.entities.scene_button import GrentonEntitySceneButton
 from ..domain.enums import GrentonActionEventType
 from ..dto.widgets.scene import GrentonWidgetSceneDto
+from ..entities.base import BaseGrentonEntity
+from ..entities.widgets.devices.scene import GrentonDeviceScene
+from ..entities.widgets.scene_button import GrentonEntitySceneButton
 
 
 class DeviceSceneMapper:

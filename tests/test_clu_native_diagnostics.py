@@ -13,7 +13,7 @@ from test_clu_state import coordinator, make_clu
 from custom_components.homeassistant_grenton.domain.api.clu_messages.action import (
     GrentonCluApiActionRequest,
 )
-from custom_components.homeassistant_grenton.domain.entities.clu_state import (
+from custom_components.homeassistant_grenton.entities.clu.clu_state import (
     GrentonCluDebugLogging,
     GrentonCluNativeState,
     GrentonCluResetReason,

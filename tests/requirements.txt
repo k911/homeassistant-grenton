@@ -1,8 +1,10 @@
 homeassistant==2026.11.1
-pytest>=8
+pytest==9.2.0
+ruff==0.17.7
+mypy==2.4.0
 # Integration requirements.
-pydantic>=2.12.2
+pydantic==2.14.3
 # Imported by Home Assistant's camera platform during integration import.
-numpy>=2.3
-av>=16
-PyTurboJPEG>=1.8
+numpy==2.5.4
+av==19.0.2
+PyTurboJPEG==2.6.1

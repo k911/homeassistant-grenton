@@ -23,7 +23,7 @@ class GrentonClu:
         return self.id
 
     @staticmethod
-    def from_dto(dto: GrentonCluDto) -> "GrentonClu":
+    def from_dto(dto: GrentonCluDto) -> GrentonClu:
         return GrentonClu(
             id=dto.id,
             serial_number=dto.serialNumber,

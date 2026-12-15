@@ -2,7 +2,12 @@ from abc import ABC
 from dataclasses import dataclass, field
 from typing import Literal
 
-from ..dto.value import GrentonValueUnionDto, GrentonValueAttributeDto, GrentonValueVariableDto
+from ..dto.value import (
+    GrentonValueAttributeDto,
+    GrentonValueUnionDto,
+    GrentonValueVariableDto,
+)
+
 
 @dataclass
 class GrentonStateObject(ABC):
@@ -28,7 +33,7 @@ class GrentonStateObject(ABC):
         }
 
     @staticmethod
-    def from_dto(dto: GrentonValueUnionDto) -> "GrentonStateObject":
+    def from_dto(dto: GrentonValueUnionDto) -> GrentonStateObject:
         if isinstance(dto, GrentonValueAttributeDto):
             return GrentonAttributeValueObject.create(dto)
         elif isinstance(dto, GrentonValueVariableDto): # type: ignore
@@ -40,7 +45,7 @@ class GrentonAttributeValueObject(GrentonStateObject):
     call_type: Literal["ATTRIBUTE"] = "ATTRIBUTE"
 
     @staticmethod
-    def create(dto: GrentonValueAttributeDto) -> "GrentonAttributeValueObject":
+    def create(dto: GrentonValueAttributeDto) -> GrentonAttributeValueObject:
         return GrentonAttributeValueObject(
             clu_id=dto.cluId,
             object_name=dto.objectName,
@@ -51,7 +56,7 @@ class GrentonVariableValueObject(GrentonStateObject):
     call_type: Literal["VARIABLE"] = "VARIABLE"
 
     @staticmethod
-    def create(dto: GrentonValueVariableDto) -> "GrentonVariableValueObject":
+    def create(dto: GrentonValueVariableDto) -> GrentonVariableValueObject:
         return GrentonVariableValueObject(
             clu_id=dto.cluId,
             object_name=dto.objectName,

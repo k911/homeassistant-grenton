@@ -23,7 +23,7 @@ from custom_components.homeassistant_grenton.domain.api.clu_messages import (
     GrentonCluApiFetchValuesRequest,
     GrentonCluApiGetValueRequest,
 )
-from custom_components.homeassistant_grenton.domain.entities.clu_state import (
+from custom_components.homeassistant_grenton.entities.clu.clu_state import (
     clu_entities,
 )
 from custom_components.homeassistant_grenton.domain.state_object import (

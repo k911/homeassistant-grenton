@@ -3,6 +3,9 @@
 import math
 import re
 
+_WORD = re.compile(r"\w+")
+_DECIMAL_ESCAPE = re.compile(r"\d{1,3}")
+
 
 def split_lua_arguments(value: str) -> list[str]:
     """Split only top-level commas, preserving strings and nested expressions.
@@ -40,10 +43,11 @@ def split_lua_arguments(value: str) -> list[str]:
         if value.startswith("--", position):
             return [value]
         if char.isalpha() or char == "_":
-            word = re.match(r"[\w]+", value[position:])[0]
-            if word in ("function", "end"):
+            word = _WORD.match(value, position)
+            assert word is not None
+            if word[0] in ("function", "end"):
                 return [value]
-            position += len(word)
+            position = word.end()
             continue
         if char in "([{":
             stack.append(char)
@@ -105,11 +109,13 @@ def imported_lua_argument(expression: str) -> dict:
                 result.append(escapes[char])
                 position += 1
             elif char.isascii() and char.isdigit():
-                match = re.match(r"\d{1,3}", contents[position:])[0]
-                if int(match) > 255:
+                match = _DECIMAL_ESCAPE.match(contents, position)
+                assert match is not None
+                codepoint = int(match[0])
+                if codepoint > 255:
                     break
-                result.append(chr(int(match)))
-                position += len(match)
+                result.append(chr(codepoint))
+                position = match.end()
             else:
                 break
         else:

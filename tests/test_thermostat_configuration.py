@@ -15,7 +15,7 @@ from test_on_off_configuration import coordinator
 from test_scene_configuration import make_flow, ui_fields
 from test_thermostat_v2 import payloads, widget
 
-from custom_components.homeassistant_grenton.domain.entities.thermostat_configuration import (
+from custom_components.homeassistant_grenton.entities.widgets.thermostat_configuration import (
     GrentonThermostatSelector,
     schedule_sections,
     sections_schedule,

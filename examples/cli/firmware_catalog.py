@@ -1,22 +1,17 @@
 """Compare installed versions with Grenton's stable Object Manager index."""
 
 import re
-import sys
-from pathlib import Path
 
+import _integration_path  # noqa: F401
 import aiohttp
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "custom_components"))
-
 from homeassistant_grenton.domain.api.firmware_catalog import (
     FIRMWARE_INDEX_URL,
     MAX_INDEX_BYTES as MAX_INDEX_BYTES,
     fetch_versions,
+    module_version_key,
     parse_versions,
     version_key,
 )
-
-_RELEASE = r"(\d+)\.(\d+)\.(\d+)"
 
 
 def parse_catalog(text: str) -> dict[tuple[int, int, int], tuple[str, str]]:
@@ -34,7 +29,7 @@ async def fetch_catalog(timeout: float) -> dict:
         return _latest_releases(await fetch_versions(session, timeout))
 
 
-def compare_device(device: dict, catalog: dict) -> dict:
+def compare_device(device: dict, catalog: dict, *, allow_release_only: bool = True) -> dict:
     """Match all hardware/firmware type fields; never infer from a device name."""
     result = {"installed_version": device.get("fwVer")}
     try:
@@ -46,14 +41,11 @@ def compare_device(device: dict, catalog: dict) -> dict:
         # TF-bus exports commonly omit the repository's build/revision suffix.
         # Compare only the reported components; never invent build zero or
         # claim that matching releases establish an exact installed build.
-        release_only = (
-            isinstance(installed_version, str)
-            and re.fullmatch(_RELEASE, installed_version) is not None
-        )
         installed = (
-            tuple(map(int, installed_version.split(".")))
-            if release_only else version_key(installed_version)
+            module_version_key(installed_version)
+            if allow_release_only else version_key(installed_version)
         )
+        release_only = len(installed) == 3
     except (TypeError, ValueError) as error:
         return {**result, "status": "unknown", "reason": str(error)}
     latest = catalog.get(signature)
@@ -80,7 +72,7 @@ async def check_firmware(report: dict, kind: str, *, timeout: float) -> dict:
         catalog = await fetch_catalog(timeout)
     except (aiohttp.ClientError, TimeoutError, ValueError, UnicodeError) as error:
         return {**result, "status": "unavailable", "reason": str(error) or type(error).__name__}
-    result.update(compare_device(report, catalog))
+    result.update(compare_device(report, catalog, allow_release_only=False))
     arrays = ("tfbusDiagnostic", "zwaveDiagnostic") if kind == "diagnostics" else (
         "tfbusDevices", "zwaveDevices"
     )

@@ -2,11 +2,6 @@
 """CLI application for Grenton connection configuration."""
 import logging
 import sys
-from pathlib import Path
-
-# Setup path to import from custom_components
-custom_components_path = Path(__file__).parent.parent.parent / "custom_components"
-sys.path.insert(0, str(custom_components_path))
 
 from commands import create_parser
 

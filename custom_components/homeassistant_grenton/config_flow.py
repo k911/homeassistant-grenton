@@ -2,30 +2,41 @@ import base64
 import logging
 from typing import Any
 
-import voluptuous as vol
-
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, ConfigSubentryFlow
-from homeassistant.const import (CONF_IP_ADDRESS, CONF_PORT, CONF_PIN)
+import probatio as vol
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    ConfigSubentryFlow,
+)
+from homeassistant.const import CONF_IP_ADDRESS, CONF_PIN, CONF_PORT
 from homeassistant.core import callback
 
 from .const import DOMAIN
 from .coordinator import GrentonCoordinator
+from .discovery.physical import CONF_PHYSICAL_MODULES, async_discover_physical_devices
+from .discovery.variables import (
+    CONF_CLU_VARIABLE_INVENTORY,
+    async_collect_clu_variables,
+)
 from .domain.api.object_manager import (
     GrentonObjectManagerApi,
     GrentonObjectManagerAuthError,
     GrentonObjectManagerConnectionError,
-    GrentonObjectManagerDataError
+    GrentonObjectManagerDataError,
 )
 from .domain.clu import GrentonClu
 from .domain.encryption import GrentonEncryption
 from .dto.mobile_interface import GrentonMobileInterfaceDto
 from .entity_groups import PHYSICAL
-from .firmware_inventory import CONF_CLU_INVENTORY, collect_setup_inventory
+from .firmware.inventory import CONF_CLU_INVENTORY, collect_setup_inventory
 from .mappers.device_mapper import DeviceMapper
 from .options_flow import GrentonOptionsFlow
-from .physical_discovery import CONF_PHYSICAL_MODULES, async_discover_physical_devices
-from .physical_flow import GrentonPhysicalDevicesFlow, PhysicalDeviceSelection, async_physical_title
-from .variable_inventory import CONF_CLU_VARIABLE_INVENTORY, async_collect_clu_variables
+from .physical_flow import (
+    GrentonPhysicalDevicesFlow,
+    PhysicalDeviceSelection,
+    async_physical_title,
+)
 
 _LOGGER = logging.getLogger(__name__)
 

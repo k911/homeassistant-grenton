@@ -13,16 +13,18 @@ from test_clu_state import coordinator, make_clu, register_platforms
 from test_on_off_configuration import widget
 from test_value_v2_configuration import double_widget, widget as value_widget
 
-from custom_components.homeassistant_grenton import _cleanup_orphans
-from custom_components.homeassistant_grenton.domain.entities.clu_state import clu_entities
-from custom_components.homeassistant_grenton.entity_groups import (
-    async_prepare_entity_groups,
+from custom_components.homeassistant_grenton.entities.clu.clu_state import clu_entities
+from custom_components.homeassistant_grenton.entity_groups import PHYSICAL, async_prepare_entity_groups
+from custom_components.homeassistant_grenton.entity_registry import (
+    async_cleanup_native_registry,
+    async_cleanup_orphans,
+    async_migrate_registry_entries,
+    async_register_native_modules,
     async_track_entity_reads,
 )
 from custom_components.homeassistant_grenton.integration_config import RuntimeData
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
-from custom_components.homeassistant_grenton.physical_discovery import module_identifier
-from custom_components.homeassistant_grenton.physical_entities import async_register_native_modules
+from custom_components.homeassistant_grenton.discovery.physical import module_identifier
 
 
 @pytest.mark.parametrize("slow", [False, True])
@@ -101,6 +103,46 @@ def test_disabled_double_value_reads_follow_entity_and_device_registry(tmp_path,
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("current_disabled", [False, True])
+def test_read_tracking_uses_current_domain_for_reconfigured_widget(tmp_path, current_disabled):
+    async def run():
+        entry = make_entry()
+        hass = await make_hass(tmp_path, [entry])
+        coord = coordinator(hass, entry, [make_clu("clu1")])
+        dto = widget()
+        dto.components[0].label = "Office Light"
+        device = DeviceMapper.to_domain(dto, coord)
+        entity = device.entities[0]
+        entry.runtime_data = RuntimeData(coord, [device])
+
+        registry = er.async_get(hass)
+        disabled = er.RegistryEntryDisabler.USER
+        registry.async_get_or_create(
+            "light", "grenton", entity.unique_id, config_entry=entry,
+            disabled_by=disabled if current_disabled else None,
+        )
+        stale = registry.async_get_or_create(
+            "switch", "grenton", entity.unique_id, config_entry=entry,
+            disabled_by=None if current_disabled else disabled,
+        )
+        unrelated = registry.async_get_or_create(
+            "light", "other_integration", entity.unique_id, config_entry=entry,
+            disabled_by=None if current_disabled else disabled,
+        )
+        with patch.object(coord, "set_enabled_entity_reads") as set_reads:
+            async_track_entity_reads(hass, entry, ())
+            args = (entity.read_sources, []) if current_disabled else ([], entity.read_sources)
+            set_reads.assert_called_once_with(*args)
+            async_cleanup_orphans(hass, entry, [device], [])
+            assert registry.async_get(stale.entity_id) is None
+            assert registry.async_get(unrelated.entity_id) is not None
+
+        await entry._async_process_on_unload(hass)
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("language, widgets_title, physical_title", [
     ("en", "Widgets and virtual objects", "Physical devices"),
     ("pl", "Widżety i wirtualne obiekty", "Urządzenia fizyczne"),
@@ -169,9 +211,12 @@ def test_group_setup_preserves_legacy_registry_and_cleans_unselected_placeholder
             "homeassistant.helpers.translation.async_get_integrations",
             AsyncMock(return_value={"grenton": integration}),
         ) as load_labels:
-            physical_id = await async_prepare_entity_groups(hass, entry)
-            assert await async_prepare_entity_groups(hass, entry) == physical_id
+            subentry_ids = await async_prepare_entity_groups(hass, entry)
+            assert await async_prepare_entity_groups(hass, entry) == subentry_ids
             load_labels.assert_awaited_once()
+        physical_id = subentry_ids[PHYSICAL]
+        duplicate_clus = async_migrate_registry_entries(hass, entry, subentry_ids)
+        async_cleanup_native_registry(hass, entry.entry_id, physical_id, {}, duplicate_clus)
         assert len(entry.subentries) == 2
         groups = {sub.subentry_type: sub for sub in entry.subentries.values()}
         assert {key: sub.title for key, sub in groups.items()} == {
@@ -219,7 +264,8 @@ def test_group_setup_preserves_legacy_registry_and_cleans_unselected_placeholder
         ]
         async_register_native_modules(hass, entry.entry_id, physical_id, [clu], {})
         async_register_native_modules(hass, entry.entry_id, physical_id, [clu], {})
-        _cleanup_orphans(hass, entry, [device], built_ins, [])
+        async_cleanup_native_registry(hass, entry.entry_id, physical_id, {})
+        async_cleanup_orphans(hass, entry, [device], built_ins, [])
         hardware = [dev for dev in dr.async_entries_for_config_entry(devices, entry.entry_id)
                     if dev.config_subentry_id == physical_id]
         assert sorted(dev.model for dev in hardware) == ["CLU", "TF-BUS"]

@@ -1,8 +1,10 @@
 from __future__ import annotations
+
 from typing import Literal
 
-from .base import GrentonWidgetDto
 from ..objects.multisensor import GrentonObjectMultisensorDto
+from .base import GrentonWidgetDto
+
 
 class GrentonWidgetMultisensorDto(GrentonWidgetDto):
     type: Literal["MULTISENSOR"] = "MULTISENSOR"

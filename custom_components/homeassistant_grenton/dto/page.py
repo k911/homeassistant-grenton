@@ -1,7 +1,15 @@
 from __future__ import annotations
+
 import logging
-from typing import List, Any
-from pydantic import BaseModel, TypeAdapter, ValidationError, ValidationInfo, field_validator
+from typing import Any
+
+from pydantic import (
+    BaseModel,
+    TypeAdapter,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 
 from .widgets.union import GrentonWidgetUnionDto
 
@@ -11,7 +19,7 @@ class GrentonPageDto(BaseModel):
     name: str
     icon: str
     isFullscreenWidget: bool
-    widgets: List[GrentonWidgetUnionDto]
+    widgets: list[GrentonWidgetUnionDto]
     
     @field_validator("widgets", mode="before")
     @classmethod
@@ -19,7 +27,7 @@ class GrentonPageDto(BaseModel):
         if not isinstance(v, list):
             return v
         widget_adapter: TypeAdapter[GrentonWidgetUnionDto] = TypeAdapter(GrentonWidgetUnionDto)
-        result: List[GrentonWidgetUnionDto] = []
+        result: list[GrentonWidgetUnionDto] = []
 
         for item in v:
             try:

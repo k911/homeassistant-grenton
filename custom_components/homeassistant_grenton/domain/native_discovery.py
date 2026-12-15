@@ -2,12 +2,14 @@
 
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NotRequired, TypedDict
 from xml.etree import ElementTree as ET
 
 from .api.interface_catalog import MAX_INTERFACE_FILE_BYTES
+from .module_inventory import InventoryModule, inventory_number, module_records
 
 IDENTIFIER = r"[A-Za-z_][A-Za-z_0-9]*"
 NUMBER = r"(?:0[xX][0-9a-fA-F]+|[0-9]+)"
@@ -33,7 +35,22 @@ def lua_number(value: str) -> int:
     return int(value, 16 if value.lower().startswith("0x") else 10)
 
 
-def _describe_object(obj: dict[str, str], labels: dict[str, set[str]]) -> dict:
+ProjectObject = TypedDict("ProjectObject", {"id": str, "name": str | None, "class": int, "channel": int})
+
+
+class NativeModuleRecord(InventoryModule):
+    """Saved identity and project bindings for a discovered module."""
+
+    clu_id: str
+    clu_serial: str
+    objects: list[ProjectObject]
+    model: NotRequired[str | None]
+    present: NotRequired[bool]
+    enabled: NotRequired[bool]
+    read_at: NotRequired[str]
+
+
+def _describe_object(obj: dict[str, str], labels: dict[str, set[str]]) -> ProjectObject:
     names = labels.get(obj["id"], set())
     return {
         "id": obj["id"],
@@ -49,7 +66,7 @@ class ProjectDeclarations:
     labels: dict[str, set[str]]
     modules: dict[str, set[tuple[int, int]]]
 
-    def objects_on_module(self, module: str) -> list[dict]:
+    def objects_on_module(self, module: str) -> list[ProjectObject]:
         return [
             _describe_object(obj, self.labels)
             for obj in self.objects if obj["module"] == module
@@ -104,7 +121,7 @@ def project_variables(source: bytes) -> dict[str, str]:
     return variables
 
 
-def find_object(source: bytes, query: str, *, all_objects: bool = False) -> tuple[dict, list[dict]]:
+def find_object(source: bytes, query: str, *, all_objects: bool = False) -> tuple[dict[str, object], list[ProjectObject]]:
     project = read_project(source)
     id_matches = [obj for obj in project.objects if obj["id"] == query]
     matches = id_matches or [
@@ -126,14 +143,14 @@ def find_object(source: bytes, query: str, *, all_objects: bool = False) -> tupl
     return matched, related
 
 
-def read_inventory(inventory: bytes, clu_serial: str) -> dict:
+def read_inventory(inventory: bytes, clu_serial: str) -> dict[str, object]:
     report = json.loads(inventory)
     if not isinstance(report, dict) or str(report.get("sn")) != clu_serial:
         raise ValueError("CONFIG.JSON does not match the selected CLU serial")
     return report
 
 
-def hardware_metadata(record: dict) -> dict:
+def hardware_metadata(record: Mapping[str, object]) -> dict[str, object]:
     return {
         "hardware_type": record.get("hwType"),
         "hardware_revision": record.get("hwVer"),
@@ -144,12 +161,9 @@ def hardware_metadata(record: dict) -> dict:
     }
 
 
-def inventory_devices(report: dict) -> list[dict]:
+def inventory_devices(report: Mapping[str, object]) -> list[dict[str, object]]:
     devices = []
-    for key, bus in (("tfbusDevices", "TF-BUS"), ("zwaveDevices", "Z-WAVE")):
-        records = report.get(key, [])
-        if not isinstance(records, list) or any(not isinstance(record, dict) for record in records):
-            raise ValueError(f"Invalid {key} in CONFIG.JSON")
+    for bus, records in module_records(report).items():
         for record in records:
             serial = record.get("sn")
             devices.append({
@@ -160,12 +174,12 @@ def inventory_devices(report: dict) -> list[dict]:
     return devices
 
 
-def _check_hardware(device: dict, hardware: int) -> None:
-    if str(device["hardware_type"]) != str(hardware):
+def _check_hardware(device: Mapping[str, object], hardware: int) -> None:
+    if inventory_number(device.get("hardware_type")) != hardware:
         raise ValueError(f"Hardware type for module {device['serial']} differs between the two files")
 
 
-def objects_for_device(project: ProjectDeclarations, device: dict) -> list[dict]:
+def objects_for_device(project: ProjectDeclarations, device: Mapping[str, object]) -> list[ProjectObject]:
     if not device["serial"]:
         raise ValueError("Module serial unavailable in CONFIG.JSON")
     module = f"mm_{device['serial']}"
@@ -194,17 +208,17 @@ class ModuleCatalog:
     models: dict[int, str]
 
 
-def hardware_profile(device: dict) -> HardwareProfile | None:
-    selectors = tuple(str(device[key]) for key in (
-        "hardware_type", "hardware_revision", "firmware_type", "firmware_api",
-    ))
-    if not all(value.isascii() and value.isdecimal() for value in selectors):
+def hardware_profile(device: Mapping[str, object]) -> HardwareProfile | None:
+    hardware = inventory_number(device.get("hardware_type"))
+    revision = inventory_number(device.get("hardware_revision"))
+    firmware_type = inventory_number(device.get("firmware_type"))
+    api_version = inventory_number(device.get("firmware_api"))
+    if hardware is None or revision is None or firmware_type is None or api_version is None:
         return None
-    hardware, revision, firmware_type, version = (int(value) for value in selectors)
-    return hardware, revision, firmware_type, version
+    return hardware, revision, firmware_type, api_version
 
 
-def module_catalog(catalog: Path, devices: Iterable[dict]) -> ModuleCatalog:
+def module_catalog(catalog: Path, devices: Iterable[Mapping[str, object]]) -> ModuleCatalog:
     requested: dict[int, dict[HardwareProfile, bool]] = {}
     for device in devices:
         if (profile := hardware_profile(device)) is not None:
@@ -230,7 +244,7 @@ def module_catalog(catalog: Path, devices: Iterable[dict]) -> ModuleCatalog:
         except (ET.ParseError, ValueError):
             continue
         revisions = {
-            int(match[1], 16) for child in root if child.tag is ET.Comment
+            int(match[1], 16) for child in root if child.tag is ET.Comment  # type: ignore[comparison-overlap]
             if (match := _HARDWARE_REVISION.search(child.text or ""))
         }
         if len(revisions) > 1:
@@ -275,11 +289,11 @@ def module_catalog(catalog: Path, devices: Iterable[dict]) -> ModuleCatalog:
     return ModuleCatalog(generic_zwave | analog_revision_fallback | objects, models)
 
 
-def catalog_objects(catalog: Path, devices: Iterable[dict]) -> dict[HardwareProfile, ObjectProfiles]:
+def catalog_objects(catalog: Path, devices: Iterable[Mapping[str, object]]) -> dict[HardwareProfile, ObjectProfiles]:
     return module_catalog(catalog, devices).objects
 
 
-def catalog_model(catalog: ModuleCatalog, device: dict) -> str | None:
+def catalog_model(catalog: ModuleCatalog, device: Mapping[str, object]) -> str | None:
     if (profile := hardware_profile(device)) is None:
         return None
     classes = catalog.objects.get(profile, {})
@@ -287,15 +301,16 @@ def catalog_model(catalog: ModuleCatalog, device: dict) -> str | None:
     return next(iter(models)) if len(models) == 1 else catalog.models.get(profile[0])
 
 
-def native_object(objects: ObjectProfiles, obj: dict) -> CatalogObject | None:
+def native_object(objects: ObjectProfiles, obj: ProjectObject) -> CatalogObject | None:
     matches = [
         entry for entry in objects.get(obj["class"], ()) if 0 <= obj["channel"] < entry.channels
     ]
     return matches[0] if len(matches) == 1 else None
 
 
-def native_object_bindings(catalog: ModuleCatalog, module: dict) -> list[tuple[dict, CatalogObject]]:
-    profile = catalog.objects.get(hardware_profile(module), {})
+def native_object_bindings(catalog: ModuleCatalog, module: NativeModuleRecord) -> list[tuple[ProjectObject, CatalogObject]]:
+    hardware = hardware_profile(module)
+    profile = catalog.objects.get(hardware, {}) if hardware is not None else {}
     return [
         (obj, native)
         for obj in module.get("objects", ())
@@ -303,7 +318,7 @@ def native_object_bindings(catalog: ModuleCatalog, module: dict) -> list[tuple[d
     ]
 
 
-def has_native_entities(bindings: Iterable[tuple[dict, CatalogObject]]) -> bool:
+def has_native_entities(bindings: Iterable[tuple[ProjectObject, CatalogObject]]) -> bool:
     return any(
         re.fullmatch(IDENTIFIER, obj["id"]) is not None
         and next(readable_features(native.element), None) is not None
@@ -311,7 +326,7 @@ def has_native_entities(bindings: Iterable[tuple[dict, CatalogObject]]) -> bool:
     )
 
 
-def native_interface(objects: ObjectProfiles, obj: dict) -> dict | None:
+def native_interface(objects: ObjectProfiles, obj: ProjectObject) -> dict[str, object] | None:
     if (entry := native_object(objects, obj)) is None:
         return None
     native = entry.element
@@ -337,7 +352,7 @@ def readable_features(element: ET.Element) -> Iterator[tuple[str, str, ET.Elemen
             yield str(int(index)), name, feature
 
 
-def native_attributes(element: ET.Element) -> list[dict]:
+def native_attributes(element: ET.Element) -> list[dict[str, str]]:
     fields = ("index", "name", "type", "unit", "range", "get", "set")
     return [
         {key: feature.attrib[key] for key in fields if key in feature.attrib}
@@ -345,7 +360,7 @@ def native_attributes(element: ET.Element) -> list[dict]:
     ]
 
 
-def native_methods(element: ET.Element) -> list[dict]:
+def native_methods(element: ET.Element) -> list[dict[str, str | list[dict[str, str]]]]:
     return [
         {**method.attrib, "parameters": [dict(param.attrib) for param in method.findall("param")]}
         for method in interface_container(element).findall("methods/method")

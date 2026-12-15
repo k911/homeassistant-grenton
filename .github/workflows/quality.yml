@@ -1,0 +1,41 @@
+name: Quality checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14.10"
+          cache: pip
+          cache-dependency-path: |
+            tests/requirements.txt
+            examples/cli/requirements.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22.22.1"
+          package-manager-cache: false
+      - name: Install test dependencies
+        run: python -m pip install -r tests/requirements.txt -r examples/cli/requirements.txt
+      - name: Lint Python
+        run: ruff check custom_components/homeassistant_grenton examples/cli
+      - name: Check types
+        run: mypy
+      - name: Integration tests
+        run: python -m pytest tests
+      - name: CLI tests
+        working-directory: examples/cli
+        run: python -m pytest
+      - name: Frontend tests
+        run: node --test tests/*.test.mjs

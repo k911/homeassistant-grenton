@@ -20,7 +20,7 @@ from test_on_off_configuration import coordinator
 from test_thermostat_v2 import widget
 
 from custom_components.homeassistant_grenton import sensor as sensor_platform
-from custom_components.homeassistant_grenton.domain.entities.thermostat_schedule_sensor import (
+from custom_components.homeassistant_grenton.entities.widgets.thermostat_schedule_sensor import (
     GrentonThermostatScheduleSensor,
 )
 from custom_components.homeassistant_grenton.domain.thermostat_schedule import (
@@ -246,7 +246,7 @@ def test_native_sensor_registration_shares_device_preserves_climate_id_and_remov
         platforms = []
         cancel = Mock()
         with patch(
-            "custom_components.homeassistant_grenton.domain.entities.thermostat_schedule_sensor.async_track_time_change",
+            "custom_components.homeassistant_grenton.entities.widgets.thermostat_schedule_sensor.async_track_time_change",
             return_value=cancel,
         ) as track:
             for domain, entities in (("climate", [climate]), ("sensor", [schedule])):

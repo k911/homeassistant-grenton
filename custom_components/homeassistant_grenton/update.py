@@ -1,6 +1,11 @@
 """Expose firmware checks and installs for the local interface catalog."""
 
-from homeassistant.components.update import UpdateDeviceClass, UpdateEntity, UpdateEntityFeature
+from homeassistant.components.update import (
+    UpdateDeviceClass,
+    UpdateEntity,
+    UpdateEntityFeature,
+)
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -17,13 +22,17 @@ from .domain.api.firmware_catalog import (
     version_key,
 )
 from .domain.clu import GrentonClu
-from .domain.entities.clu import clu_device_info
 from .domain.native_discovery import hardware_profile
+from .entities.clu.clu import clu_device_info
+from .entities.modules.physical_devices import NativeModule
 from .entity_groups import async_add_platform_entities
-from .firmware import FirmwareChecks
+from .firmware.checks import FirmwareChecks
 from .integration_config import GrentonConfigEntry
-from .interface_updates import CATALOG_ERRORS, InterfaceCatalogCoordinator, catalog_version
-from .physical_entities import NativeModule
+from .interface_updates import (
+    CATALOG_ERRORS,
+    InterfaceCatalogCoordinator,
+    catalog_version,
+)
 
 
 class _GrentonFirmwareUpdate(UpdateEntity):
@@ -138,7 +147,7 @@ async def async_setup_entry(
     config_entry: GrentonConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_platform_entities(config_entry, async_add_entities, UpdateEntity)
+    async_add_platform_entities(config_entry, async_add_entities, Platform.UPDATE)
     if firmware_checks := config_entry.runtime_data.firmware_checks:
         firmware_checks.start()
     if catalog := config_entry.runtime_data.interface_catalog:

@@ -53,9 +53,9 @@ Keep each change focused and tested. Update docs and translations when behavior 
 ### 4. Development Setup
 
 Recommended environment:
-- Python 3.14.2+
+- Python 3.14 (CI uses 3.14.10)
 - Home Assistant 2026.11.1 (pinned in `tests/requirements.txt`)
-- Node.js 20 or newer for frontend tests
+- Node.js 22 for frontend tests (CI uses 22.22.1)
 
 Create a virtual environment and install dependencies:
 
@@ -63,7 +63,7 @@ Create a virtual environment and install dependencies:
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-pip install -r tests/requirements.txt
+python -m pip install -r tests/requirements.txt -r examples/cli/requirements.txt
 ```
 
 ### 5. Testing & Quality
@@ -80,11 +80,11 @@ python -m pytest tests
 # Frontend regression tests (Node.js; no additional packages)
 node --test tests/*.test.mjs
 
-# Static type checking
-mypy custom_components/homeassistant_grenton
+# Type check the integration with stricter checks at its inventory boundaries
+mypy
 
 # Linting
-ruff check custom_components/homeassistant_grenton
+ruff check custom_components/homeassistant_grenton examples/cli
 ```
 
 The integration suite uses mocked CLUs and does not move real devices. Check
@@ -92,6 +92,13 @@ shutter calibration and thermostat limit changes on supported hardware before
 releasing changes to their native write paths. Protocol details and action
 examples belong in [the reference](docs/reference.md); keep the README focused
 on installation and everyday use.
+
+### Integration layout
+
+- The package root contains Home Assistant entry points. `runtime.py` assembles a config entry, `entity_groups.py` routes entities to their subentries, and `entity_registry.py` reconciles saved settings and polling.
+- `entities/` contains the Home Assistant implementations for widgets, CLUs, and physical modules.
+- `discovery/` scans the configured CLUs. `firmware/` contains firmware checks, inventory, and scheduling. Both use the shared inventory model in `domain/`.
+- `domain/api/` contains the wire protocol, UDP transport, and file parsers shared by the integration and CLI.
 
 ### Commit Message Format
 

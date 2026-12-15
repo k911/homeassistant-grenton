@@ -19,10 +19,10 @@ from custom_components.homeassistant_grenton.domain.action import (
 from custom_components.homeassistant_grenton.domain.api.clu_messages.action import (
     GrentonCluApiActionRequest,
 )
-from custom_components.homeassistant_grenton.domain.entities.binary_sensor import (
+from custom_components.homeassistant_grenton.entities.widgets.binary_sensor import (
     GrentonEntityBinarySensor,
 )
-from custom_components.homeassistant_grenton.domain.entities.scene_button import (
+from custom_components.homeassistant_grenton.entities.widgets.scene_button import (
     GrentonEntitySceneButton,
 )
 from custom_components.homeassistant_grenton.domain.enums import GrentonActionEventType

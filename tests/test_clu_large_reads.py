@@ -33,7 +33,7 @@ def no_pacing_delay(monkeypatch):
     # Real send pacing is covered by protocol lifecycle tests. These tests
     # advance tasks without sleeping while deliberately withholding replies.
     monkeypatch.setattr(
-        "custom_components.homeassistant_grenton.domain.api.clu.MIN_SEND_INTERVAL", 0
+        "custom_components.homeassistant_grenton.domain.api.clu_transport.MIN_SEND_INTERVAL", 0
     )
 
 

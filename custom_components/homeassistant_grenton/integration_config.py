@@ -8,14 +8,15 @@ from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 from homeassistant.config_entries import ConfigEntry
 
 if TYPE_CHECKING:
-    from .coordinator import GrentonCoordinator
-    from .domain.devices.base import BaseGrentonDevice
-    from .firmware import FirmwareChecks
-    from .firmware_inventory import CluProfile
-    from .interface_updates import InterfaceCatalogCoordinator
-    from .physical_entities import NativeModule
-    from .variable_inventory import CluVariableInventory
     from homeassistant.helpers.entity import Entity
+
+    from .coordinator import GrentonCoordinator
+    from .discovery.variables import CluVariableInventory
+    from .entities.modules.physical_devices import NativeModule
+    from .entities.widgets.devices.base import BaseGrentonDevice
+    from .firmware.checks import FirmwareChecks
+    from .firmware.inventory import CluProfile
+    from .interface_updates import InterfaceCatalogCoordinator
 
 
 class GrentonConfigEntryData(TypedDict):

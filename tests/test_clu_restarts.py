@@ -9,11 +9,11 @@ from test_clu_scripts import make_entry, make_hass
 from test_clu_state import coordinator, make_clu
 from test_clu_variables import set_options
 
-from custom_components.homeassistant_grenton.domain.entities.clu_diagnostics import (
+from custom_components.homeassistant_grenton.entities.clu.clu_diagnostics import (
     CluLastRestart,
     connection_diagnostics,
 )
-from custom_components.homeassistant_grenton.domain.entities.clu_state import (
+from custom_components.homeassistant_grenton.entities.clu.clu_state import (
     GrentonCluUptime,
 )
 from custom_components.homeassistant_grenton.restarts import CluRestartMonitor

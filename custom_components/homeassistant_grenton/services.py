@@ -6,15 +6,14 @@ import voluptuous as vol
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import service
+from homeassistant.helpers import config_validation as cv, service
 from homeassistant.helpers.entity import Entity
 
 from .const import DOMAIN
-from .domain.entities.clu import GrentonCluEntity
-from .domain.entities.scene_button import GrentonEntitySceneButton
-from .domain.entities.scene_configuration import scene_arguments_selector
-from .domain.entities.thermostat_v2 import GrentonEntityThermostatV2
+from .entities.clu.clu import GrentonCluEntity
+from .entities.widgets.scene_button import GrentonEntitySceneButton
+from .entities.widgets.scene_configuration import scene_arguments_selector
+from .entities.widgets.thermostat_v2 import GrentonEntityThermostatV2
 
 SERVICE_RUN_SCRIPT = "run_script"
 SERVICE_RUN_SCENE = "run_scene"
@@ -39,7 +38,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         DOMAIN,
         SERVICE_RUN_SCRIPT,
         entity_domain=Platform.SENSOR,
-        schema=SERVICE_RUN_SCRIPT_SCHEMA,
+        schema=cv.make_entity_service_schema(SERVICE_RUN_SCRIPT_SCHEMA),
         func=_async_run_script,
     )
     service.async_register_batched_platform_entity_service(
@@ -47,7 +46,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         DOMAIN,
         SERVICE_RUN_SCENE,
         entity_domain=Platform.BUTTON,
-        schema=SERVICE_RUN_SCENE_SCHEMA,
+        schema=cv.make_entity_service_schema(SERVICE_RUN_SCENE_SCHEMA),
         func=_async_run_scene,
     )
     service.async_register_batched_platform_entity_service(

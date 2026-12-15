@@ -13,7 +13,7 @@ from test_thermostat_schedule import constant_week
 from test_thermostat_schedule_sensor import make_sensor
 from test_thermostat_v2 import payloads
 
-from custom_components.homeassistant_grenton.domain.entities.thermostat_configuration import (
+from custom_components.homeassistant_grenton.entities.widgets.thermostat_configuration import (
     GrentonThermostatSelector,
 )
 from custom_components.homeassistant_grenton.domain.thermostat_schedule import (

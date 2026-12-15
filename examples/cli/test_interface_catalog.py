@@ -4,7 +4,6 @@ from unittest.mock import AsyncMock, patch
 from zipfile import ZipFile
 
 import pytest
-
 from commands import create_parser  # noqa: F401 - initializes the CLI import path
 from interface_catalog import cached_catalog, update_catalog
 

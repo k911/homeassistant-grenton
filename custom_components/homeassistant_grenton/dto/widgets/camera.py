@@ -1,9 +1,11 @@
 from __future__ import annotations
-from typing import Literal, List
 
-from .base import GrentonWidgetDto
+from typing import Literal
+
 from ..components.camera import GrentonComponentCameraStreamDto
+from .base import GrentonWidgetDto
+
 
 class GrentonWidgetCameraDto(GrentonWidgetDto):
     type: Literal["CAMERA"] = "CAMERA"
-    components: List[GrentonComponentCameraStreamDto]
+    components: list[GrentonComponentCameraStreamDto]

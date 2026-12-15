@@ -1,13 +1,14 @@
 """Native options-flow steps for user-directed shutter calibration."""
 
 import logging
-import voluptuous as vol
+
+import probatio as vol
 from homeassistant import data_entry_flow
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 
-from .domain.entities.roller_shutter_configuration import (
+from .entities.widgets.roller_shutter_configuration import (
     SETTING_LIMITS,
     OppositeTimingAdjustment,
     milliseconds,
@@ -15,7 +16,6 @@ from .domain.entities.roller_shutter_configuration import (
 )
 from .shutter_measurement import ShutterMeasurementSelector
 from .shutter_timings import ShutterTimingsSelector
-
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ class RollerShutterOptionsMixin:
             self.hass.async_create_task(cleanup(), 'grenton shutter calibration cleanup')
 
     def _shutter(self):
-        from .domain.entities.roller_shutter_v3 import GrentonEntityRollerShutterV3
+        from .entities.widgets.roller_shutter_v3 import GrentonEntityRollerShutterV3
         entity = next((e for e in self._get_configurable_entities()
                        if e.unique_id == self.selected_entity_uid), None)
         if not isinstance(entity, GrentonEntityRollerShutterV3):
@@ -305,7 +305,7 @@ class RollerShutterOptionsMixin:
             else:
                 if session.tilt_enabled:
                     return await self.async_step_shutter_calibrated()
-                return self.async_create_entry(title='', data=entity._merge_config_into_options(entity._config))
+                return self.async_create_entry(title='', data=entity.configuration_options())
         configured = await self._shutter_configured_times()
         if configured is None:
             errors.setdefault('base', 'cannot_read_configuration')
@@ -379,7 +379,7 @@ class RollerShutterOptionsMixin:
         entity = self._shutter()
         if self._shutter_session.phase != 'saved':
             return self.async_abort(reason='calibration_expired')
-        return self.async_create_entry(title='', data=entity._merge_config_into_options(entity._config))
+        return self.async_create_entry(title='', data=entity.configuration_options())
 
     async def _shutter_prepare_tilt_test(self, next_step):
         if not self._shutter_tilt_test_available():

@@ -1,4 +1,4 @@
-from homeassistant.components.switch import SwitchEntity
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -11,4 +11,4 @@ async def async_setup_entry(
     config_entry: GrentonConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_platform_entities(config_entry, async_add_entities, SwitchEntity)
+    async_add_platform_entities(config_entry, async_add_entities, Platform.SWITCH)

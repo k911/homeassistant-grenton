@@ -19,8 +19,8 @@ from test_on_off_configuration import coordinator, widget
 from test_value_v2_configuration import double_widget
 from test_value_v2_configuration import widget as value_widget
 
-from custom_components.homeassistant_grenton import _cleanup_orphans
-from custom_components.homeassistant_grenton.domain.devices.base import (
+from custom_components.homeassistant_grenton.entity_registry import async_cleanup_orphans
+from custom_components.homeassistant_grenton.entities.widgets.devices.base import (
     BaseGrentonDevice,
 )
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
@@ -98,7 +98,7 @@ def test_native_device_name_migration_and_rename_preserve_ids_rooms_and_entity_n
                     entity._attr_has_entity_name = True
                     entity._use_device_name = False
             else:
-                _cleanup_orphans(hass, entry, [device], [])
+                async_cleanup_orphans(hass, entry, [device], [])
             platform = EntityPlatform(
                 hass=hass,
                 logger=logging.getLogger(__name__),

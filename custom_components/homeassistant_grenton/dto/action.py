@@ -1,8 +1,11 @@
 from __future__ import annotations
-from typing import Literal, Union, Annotated
+
+from typing import Annotated, Literal
+
 from pydantic import BaseModel, Field
 
 from ..domain.enums import GrentonActionCallType, GrentonActionEventType
+
 
 class GrentonActionDto(BaseModel):
     event: GrentonActionEventType
@@ -26,11 +29,6 @@ class GrentonActionScriptDto(GrentonActionDto):
     callType: Literal[GrentonActionCallType.SCRIPT] = GrentonActionCallType.SCRIPT
 
 GrentonActionUnionDto = Annotated[
-    Union[
-        GrentonActionVariableDto,
-        GrentonActionAttributeDto,
-        GrentonActionMethodDto,
-        GrentonActionScriptDto,
-    ],
+    GrentonActionVariableDto | GrentonActionAttributeDto | GrentonActionMethodDto | GrentonActionScriptDto,
     Field(discriminator="callType"),
 ]

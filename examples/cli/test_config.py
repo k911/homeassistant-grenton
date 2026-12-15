@@ -7,7 +7,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import yaml
-
 from config import save_configuration, save_interface_cache
 
 

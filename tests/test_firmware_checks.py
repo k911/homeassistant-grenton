@@ -11,20 +11,20 @@ import pytest
 from homeassistant.helpers import device_registry as dr
 from test_clu_scripts import make_entry, make_hass
 
-from custom_components.homeassistant_grenton import firmware
+from custom_components.homeassistant_grenton.firmware import checks as firmware
 from custom_components.homeassistant_grenton.domain.api.firmware_catalog import (
     compatible_release,
     parse_versions,
 )
 from custom_components.homeassistant_grenton.domain.clu import GrentonClu
-from custom_components.homeassistant_grenton.firmware_inventory import (
+from custom_components.homeassistant_grenton.firmware.inventory import (
     CONF_CLU_INVENTORY,
     async_register_clu_mac,
     collect_setup_inventory,
     read_clu_profile,
 )
 from custom_components.homeassistant_grenton.options_flow import GrentonOptionsFlow
-from custom_components.homeassistant_grenton.physical_entities import NativeModule
+from custom_components.homeassistant_grenton.entities.modules.physical_devices import NativeModule
 from custom_components.homeassistant_grenton.update import GrentonFirmwareUpdate, GrentonModuleFirmwareUpdate
 
 CATALOG = parse_versions(
@@ -141,6 +141,11 @@ def test_tfbus_firmware_offer_uses_module_hardware_and_latest_controller_invento
     assert entity.state == "off"
     checks.profiles[clu.id]["modules"][0]["fwVer"] = "2.0.1-2640"
     assert entity.state == "on"
+    checks.profiles[clu.id]["modules"][0]["fwVer"] = "2.0.1-264"
+    assert entity.latest_version is None
+    assert entity.state is None
+    checks.profiles[clu.id]["modules"].append({"bus": "Z-WAVE", "sn": "461000001"})
+    assert entity.installed_version is None
     checks.profiles[clu.id]["modules"] = []
     assert entity.state is None
 
@@ -352,7 +357,7 @@ def test_inventory_keeps_only_validated_profile_fields():
         _, clu = checks_for("5.15.24-2635")
         response = {**profile("5.15.24-2635"), "hwType": "19", "mac": "private"}
         with patch(
-            "custom_components.homeassistant_grenton.firmware_inventory.fetch_report",
+            "custom_components.homeassistant_grenton.firmware.inventory.fetch_report",
             AsyncMock(side_effect=[response, {**response, "sn": "wrong"}]),
         ):
             captured = await read_clu_profile(clu, object())
@@ -368,11 +373,14 @@ def test_inventory_extracts_module_identity_and_optional_firmware():
         response = {
             **profile("5.15.24-2635"),
             "mac": "02-AB-CD-EF-01-23",
-            "tfbusDevices": [{"sn": 261000002, "fwVer": " 1.2.7 "}, {"sn": 0}],
-            "zwaveDevices": [{"sn": "330000004"}, {"sn": True}, {}],
+            "tfbusDevices": [
+                {"sn": 261000002, "fwVer": " 1.2.7 "}, {"sn": 0},
+                {"sn": 110}, {"sn": "110", "fwVer": "1.2.7"}, {"sn": 111},
+            ],
+            "zwaveDevices": [{"sn": "330000004"}, {"sn": True}, {"sn": "111"}, {}],
         }
         with patch(
-            "custom_components.homeassistant_grenton.firmware_inventory.fetch_report",
+            "custom_components.homeassistant_grenton.firmware.inventory.fetch_report",
             AsyncMock(return_value=response),
         ):
             captured = await read_clu_profile(clu, object())
@@ -405,7 +413,7 @@ def test_setup_inventory_refreshes_fields_and_preserves_matching_cached_profiles
             **profile("1.4.2-2346"), "sn": "521000001", "hwType": 18, "mac": "02:00:00:00:00:01",
         }
         with patch(
-            "custom_components.homeassistant_grenton.firmware_inventory.read_clu_profile",
+            "custom_components.homeassistant_grenton.firmware.inventory.read_clu_profile",
             AsyncMock(side_effect=[new, previous_gate, None, None]),
         ) as read:
             assert await collect_setup_inventory(interface, {}) == {"CLU1": new, "GATE": previous_gate}
@@ -433,11 +441,11 @@ def test_gate_reads_saved_mac_without_requesting_an_inventory_refresh():
         encryption = object()
         with (
             patch(
-                "custom_components.homeassistant_grenton.firmware_inventory.fetch_report",
+                "custom_components.homeassistant_grenton.firmware.inventory.fetch_report",
                 new_callable=AsyncMock,
             ) as fetch,
             patch(
-                "custom_components.homeassistant_grenton.firmware_inventory.download_file",
+                "custom_components.homeassistant_grenton.firmware.inventory.download_file",
                 AsyncMock(side_effect=[
                     json.dumps(report).encode(), json.dumps({**report, "sn": "wrong"}).encode(),
                 ]),

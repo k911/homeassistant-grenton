@@ -1,16 +1,14 @@
 """Print CLU diagnostics using the shared Telnet transport."""
 
 import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "custom_components"))
-
+import _integration_path  # noqa: F401
 from homeassistant_grenton.domain.api.telnet import (
     INITIAL_NEGOTIATION,
     TelnetDecoder,
     TelnetSessionRejected,
+    stream_logs as _stream_logs,
 )
-from homeassistant_grenton.domain.api.telnet import stream_logs as _stream_logs
 
 __all__ = [
     "INITIAL_NEGOTIATION",

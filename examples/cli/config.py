@@ -2,18 +2,14 @@
 import json
 import logging
 import os
-import sys
 import tempfile
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
+import _integration_path  # noqa: F401
 import yaml
-
-custom_components_path = Path(__file__).parent.parent.parent / "custom_components"
-sys.path.insert(0, str(custom_components_path))
-
 from homeassistant_grenton.domain.clu import GrentonClu
 from homeassistant_grenton.domain.encryption import GrentonEncryption
 from homeassistant_grenton.dto.clu import GrentonCluDto
@@ -25,7 +21,7 @@ _DEFAULT_CONFIG_PATH = Path.home() / ".grenton" / "config.yaml"
 _INTERFACE_CONFIG_KEYS = ("id", "name", "version")
 
 
-def get_config_path(config_arg: Optional[str] = None) -> Path:
+def get_config_path(config_arg: str | None = None) -> Path:
     """Get configuration file path from argument or default."""
     return Path(config_arg).expanduser() if config_arg else _DEFAULT_CONFIG_PATH
 
@@ -161,7 +157,7 @@ def discover_tracked_objects(interface_data: dict) -> dict[str, dict[str, list[t
     seen_variables: set[tuple[str, str]] = set()
     seen_attributes: dict[tuple[str, str], dict] = {}
 
-    def visit(value: Any, inherited_label: str = "", field_name: Optional[str] = None) -> None:
+    def visit(value: Any, inherited_label: str = "", field_name: str | None = None) -> None:
         if isinstance(value, list):
             for item in value:
                 visit(item, inherited_label)
@@ -313,7 +309,7 @@ def _merge_discovered_tracked_objects(config_data: dict, discovered: dict) -> No
                     identities[identity] = item
 
 
-def save_interface_cache(interface_data: dict, cache_path: Optional[Path] = None) -> None:
+def save_interface_cache(interface_data: dict, cache_path: Path | None = None) -> None:
     """Save full mobile interface data to cache for analysis (JSON by spec)."""
     cache_path = cache_path or _DEFAULT_CACHE_PATH
     _write_private(cache_path, json.dumps(interface_data, indent=2))
@@ -361,7 +357,7 @@ def _extract_labeled_items(labeled_section: dict) -> dict[str, list[dict]]:
     return result
 
 
-def load_configuration(config_path: Path) -> Optional[GrentonConfig]:
+def load_configuration(config_path: Path) -> GrentonConfig | None:
     """Load configuration from YAML file and return a GrentonConfig object.
 
     The config YAML may include either a top-level 'cache_path' field or a 'cache' mapping with

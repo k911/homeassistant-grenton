@@ -1,11 +1,12 @@
 from __future__ import annotations
-from typing import Optional
+
 from pydantic import BaseModel
 
-from ..value import GrentonValueUnionDto
 from ..action import GrentonActionUnionDto
+from ..value import GrentonValueUnionDto
+
 
 class GrentonObjectSliderDto(BaseModel):
     value: GrentonValueUnionDto
     setValueAction: GrentonActionUnionDto
-    clickAction: Optional[GrentonActionUnionDto] = None
+    clickAction: GrentonActionUnionDto | None = None

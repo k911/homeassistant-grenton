@@ -19,7 +19,8 @@ from homeassistant.helpers.entity_platform import EntityPlatform
 from test_clu_scripts import make_clu as make_controller_clu
 from test_clu_scripts import make_entry, make_hass
 
-from custom_components.homeassistant_grenton import _cleanup_orphans, async_setup
+from custom_components.homeassistant_grenton import async_setup
+from custom_components.homeassistant_grenton.entity_registry import async_cleanup_orphans
 from custom_components.homeassistant_grenton.binary_sensor import (
     async_setup_entry as setup_binary_sensors,
 )
@@ -45,7 +46,7 @@ from custom_components.homeassistant_grenton.domain.device_types import (
     DEVICE_ATTRIBUTES,
 )
 from custom_components.homeassistant_grenton.domain.encryption import GrentonEncryption
-from custom_components.homeassistant_grenton.domain.entities.clu_state import (
+from custom_components.homeassistant_grenton.entities.clu.clu_state import (
     GrentonCluBusVoltage,
     GrentonCluCloudConnection,
     GrentonCluFirmwareVersion,
@@ -236,7 +237,7 @@ def test_supported_attributes_poll_on_each_clu_and_update_native_entities(tmp_pa
         for platform in platforms:
             await platform.async_reset()
         replacement = clu_entities(coord, clus[0])
-        _cleanup_orphans(hass, entry, [], replacement)
+        async_cleanup_orphans(hass, entry, [], replacement)
         assert all(registry.async_get(entity_id) for entity_id in kept)
         assert all(registry.async_get(entity_id) is None for entity_id in removed)
         assert device_registry.async_get(removed_device_id) is None

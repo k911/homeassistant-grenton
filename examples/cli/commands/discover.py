@@ -6,7 +6,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 import aiohttp
-
 from config import get_config_path, load_configuration
 from interface_catalog import cached_catalog, update_catalog
 from object_discovery import (

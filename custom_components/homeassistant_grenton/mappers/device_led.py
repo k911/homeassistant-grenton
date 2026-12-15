@@ -1,14 +1,18 @@
 """Mapper for converting DimmerV2 widget DTO to domain device."""
 
 from ..coordinator import GrentonCoordinator
-from ..domain.devices.led import GrentonDeviceLed
-from ..domain.state_object import GrentonStateObject
 from ..domain.action import GrentonAction
-from ..domain.entities.led import GrentonEntityLed
 from ..domain.enums import GrentonActionEventType
-
+from ..domain.state_object import GrentonStateObject
+from ..dto.components.led import (
+    GrentonComponentLedBrightnessDto,
+    GrentonComponentLedButtonDto,
+    GrentonComponentLedHueDto,
+    GrentonComponentLedSaturationDto,
+)
 from ..dto.widgets.led import GrentonWidgetLedDto
-from ..dto.components.led import GrentonComponentLedButtonDto, GrentonComponentLedHueDto, GrentonComponentLedSaturationDto, GrentonComponentLedBrightnessDto
+from ..entities.widgets.devices.led import GrentonDeviceLed
+from ..entities.widgets.led import GrentonEntityLed
 
 
 class DeviceLedMapper:

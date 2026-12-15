@@ -1,10 +1,10 @@
 """Mapper for converting ValueDouble widget DTO to domain device."""
 
 from ..coordinator import GrentonCoordinator
-from ..domain.devices.value_double import GrentonDeviceValueDouble
 from ..domain.state_object import GrentonStateObject
-from ..domain.entities.value_v2 import value_v2_entity
 from ..dto.widgets.value_double import GrentonWidgetValueDoubleDto
+from ..entities.widgets.devices.value_double import GrentonDeviceValueDouble
+from ..entities.widgets.value_v2 import value_v2_entity
 
 
 class DeviceValueDoubleMapper:

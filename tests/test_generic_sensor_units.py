@@ -16,7 +16,7 @@ from test_clu_variables import (
 from test_integration_configuration import fields
 from test_value_v2_configuration import double_widget, widget
 
-from custom_components.homeassistant_grenton.domain.entities.clu_variables import (
+from custom_components.homeassistant_grenton.entities.clu.clu_variables import (
     custom_variable_entities,
 )
 from custom_components.homeassistant_grenton.integration_config import RuntimeData

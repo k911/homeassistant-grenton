@@ -6,7 +6,6 @@ import logging
 import sys
 
 import yaml
-
 from config import get_config_path
 from grenton_api import GrentonManager
 

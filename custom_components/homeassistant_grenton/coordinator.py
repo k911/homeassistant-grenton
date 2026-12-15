@@ -17,8 +17,10 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .clu_settings import (
-    registration_interval, subscription_id,
-    validate_registration_interval, validate_subscription_id,
+    registration_interval,
+    subscription_id,
+    validate_registration_interval,
+    validate_subscription_id,
 )
 from .const import DOMAIN
 from .domain.action import GrentonAction, GrentonActionAttribute, GrentonActionVariable
@@ -67,6 +69,8 @@ def _next_periodic_deadline(deadline: float, interval: int, now: float) -> float
 
 
 class GrentonCoordinator(DataUpdateCoordinator):
+    config_entry: ConfigEntry
+
     def __init__(
         self,
         hass: HomeAssistant,

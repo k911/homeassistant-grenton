@@ -6,12 +6,9 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-custom_components_path = Path(__file__).parent.parent.parent / "custom_components"
-sys.path.insert(0, str(custom_components_path))
-
+import _integration_path  # noqa: F401
 from clu_logs import TelnetSessionRejected, stream_logs
-from clu_management import download_file as fetch_file
-from clu_management import fetch_report
+from clu_management import download_file as fetch_file, fetch_report
 from config import load_configuration, save_configuration, save_interface_cache
 from homeassistant_grenton.domain.api.clu import GrentonCluApi
 from homeassistant_grenton.domain.api.clu_health import KEEPALIVE_INTERVAL
@@ -28,6 +25,7 @@ from homeassistant_grenton.domain.encryption import GrentonEncryption
 from homeassistant_grenton.dto.clu import GrentonCluDto
 from homeassistant_grenton.dto.encryption import GrentonEncryptionDto
 from homeassistant_grenton.state import (
+    GrentonCluState,
     GrentonCluStateAttributeKey,
     GrentonCluStateVariableKey,
     MissingState,
@@ -547,8 +545,6 @@ class GrentonManager:
 
         Returns a dict with CLU info, variables, and attributes grouped by label.
         """
-        from homeassistant_grenton.state import GrentonState, GrentonCluState, GrentonCluStateVariableKey, GrentonCluStateAttributeKey
-
         config = load_configuration(config_path)
         if not config:
             sys.exit(1)

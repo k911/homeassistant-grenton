@@ -16,6 +16,7 @@ from homeassistant.config_entries import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.selector import (
     BooleanSelector,
+    SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
@@ -23,15 +24,20 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.translation import async_get_translations
 
 from .const import DOMAIN
-from .entity_groups import GROUP_TITLES, PHYSICAL
-from .physical_discovery import (
+from .discovery.physical import (
     CONF_PHYSICAL_MODULES,
     PhysicalDiscovery,
     async_discover_physical_devices,
     module_name,
 )
-from .physical_entities import async_remove_native_modules
-from .variable_inventory import CONF_CLU_VARIABLE_INVENTORY, merge_clu_variable_inventory
+from .discovery.variables import (
+    CONF_CLU_VARIABLE_INVENTORY,
+    merge_clu_variable_inventory,
+)
+from .domain.native_discovery import NativeModuleRecord
+from .entity_groups import GROUP_TITLES, PHYSICAL
+from .entity_registry import async_remove_native_modules
+from .firmware.inventory import CONF_CLU_INVENTORY, merge_clu_profiles
 
 CONF_REMOVE_DESELECTED = "remove_deselected"
 
@@ -42,21 +48,24 @@ async def async_physical_title(hass: HomeAssistant) -> str:
 
 
 class PhysicalDeviceSelection:
-    def __init__(self, result: PhysicalDiscovery, previous: dict[str, dict] | None = None) -> None:
+    def __init__(
+        self, result: PhysicalDiscovery, previous: dict[str, NativeModuleRecord] | None = None,
+    ) -> None:
         self.result = result
         self.previous = previous or {}
         self.candidates = result.candidates(self.previous)
 
     def form(self, user_input: dict[str, Any] | None, *, allow_removal: bool = False) -> dict:
-        fields = {}
+        fields: dict[vol.Optional, BooleanSelector | SelectSelector] = {}
         warning = self.result.warning
         if self.candidates and warning != "physical_catalog_unavailable":
             fields[vol.Optional(CONF_PHYSICAL_MODULES, default=[
-                key for key in self.candidates if self.previous.get(key, {}).get("enabled", False)
+                key for key in self.candidates
+                if key in self.previous and self.previous[key].get("enabled", False)
             ])] = SelectSelector(SelectSelectorConfig(
                 multiple=True, mode=SelectSelectorMode.LIST,
                 options=[
-                    {"value": key, "label": module_name(module)}
+                    SelectOptionDict(value=key, label=module_name(module))
                     for key, module in sorted(self.candidates.items(), key=lambda item: module_name(item[1]))
                 ],
             ))
@@ -66,7 +75,7 @@ class PhysicalDeviceSelection:
             warning = "physical_invalid_selection"
         return {"data_schema": vol.Schema(fields), "errors": {"base": warning} if warning else None}
 
-    def validate(self, user_input: dict[str, Any]) -> dict[str, dict]:
+    def validate(self, user_input: dict[str, Any]) -> dict[str, NativeModuleRecord]:
         if self.result.warning == "physical_catalog_unavailable":
             return self.previous
         selection = user_input.get(CONF_PHYSICAL_MODULES, [])
@@ -131,17 +140,27 @@ class GrentonPhysicalDevicesFlow(ConfigSubentryFlow):
             except ValueError:
                 pass
             else:
+                interface = entry.data["interface"]
                 previous_variables = entry.data.get(CONF_CLU_VARIABLE_INVENTORY, {})
                 variables = merge_clu_variable_inventory(
-                    entry.data["interface"], previous_variables, self._selection.result.variables,
+                    interface, previous_variables, self._selection.result.variables,
                 )
-                variables_changed = variables != previous_variables
-                if variables_changed:
+                previous_profiles = entry.data.get(CONF_CLU_INVENTORY, {})
+                profiles = merge_clu_profiles(
+                    {clu["id"]: str(clu["serialNumber"]) for clu in interface.get("clus", [])},
+                    previous_profiles, self._selection.result.profiles,
+                )
+                entry_updates: dict[str, Any] = {}
+                if variables != previous_variables:
+                    entry_updates[CONF_CLU_VARIABLE_INVENTORY] = variables
+                if profiles != previous_profiles:
+                    entry_updates[CONF_CLU_INVENTORY] = profiles
+                if entry_updates:
                     self.hass.config_entries.async_update_entry(
-                        entry, data={**entry.data, CONF_CLU_VARIABLE_INVENTORY: variables},
+                        entry, data={**entry.data, **entry_updates},
                     )
                 if self._selection.result.warning == "physical_catalog_unavailable":
-                    if variables_changed:
+                    if entry_updates:
                         self.hass.config_entries.async_schedule_reload(entry.entry_id)
                     return self.async_abort(reason="physical_discovery_skipped")
                 if subentry is None:
@@ -158,7 +177,7 @@ class GrentonPhysicalDevicesFlow(ConfigSubentryFlow):
                         self.hass, entry.entry_id, subentry.subentry_id,
                         self._selection.candidates.keys() - modules.keys(),
                     )
-                if variables_changed or subentry.data != previous_data:
+                if entry_updates or subentry.data != previous_data:
                     self.hass.config_entries.async_schedule_reload(entry.entry_id)
                 return result
         return self.async_show_form(

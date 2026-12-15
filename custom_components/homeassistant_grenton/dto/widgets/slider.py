@@ -1,10 +1,11 @@
 from __future__ import annotations
+
 from typing import Literal
 
-from .base import GrentonWidgetDto
-from ..objects.slider import GrentonObjectSliderDto
-
 from ...domain.enums import GrentonUnit
+from ..objects.slider import GrentonObjectSliderDto
+from .base import GrentonWidgetDto
+
 
 class GrentonWidgetSliderDto(GrentonWidgetDto):
     type: Literal["SLIDER"] = "SLIDER"

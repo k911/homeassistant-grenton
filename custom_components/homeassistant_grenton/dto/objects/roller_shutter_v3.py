@@ -1,41 +1,42 @@
 from __future__ import annotations
-from typing import Optional
+
 from pydantic import BaseModel
 
-from ..value import GrentonValueUnionDto
 from ..action import GrentonActionUnionDto
+from ..value import GrentonValueUnionDto
+
 
 class GrentonObjectRollerShutterV3Dto(BaseModel):
     state: GrentonValueUnionDto
-    up: Optional[GrentonValueUnionDto] = None
-    down: Optional[GrentonValueUnionDto] = None
-    loadCurrent: Optional[GrentonValueUnionDto] = None
-    overcurrent: Optional[GrentonValueUnionDto] = None
-    voltageType: Optional[GrentonValueUnionDto] = None
+    up: GrentonValueUnionDto | None = None
+    down: GrentonValueUnionDto | None = None
+    loadCurrent: GrentonValueUnionDto | None = None
+    overcurrent: GrentonValueUnionDto | None = None
+    voltageType: GrentonValueUnionDto | None = None
     position: GrentonValueUnionDto
     lamelPosition: GrentonValueUnionDto
-    lamelMoveTimeout: Optional[GrentonValueUnionDto] = None
-    distributedLogicGroup: Optional[GrentonValueUnionDto] = None
-    reversePosition: Optional[GrentonValueUnionDto] = None
-    blindsUpMaxTime: Optional[GrentonValueUnionDto] = None
-    blindsDownMaxTime: Optional[GrentonValueUnionDto] = None
-    mechanicalOffset: Optional[GrentonValueUnionDto] = None
+    lamelMoveTimeout: GrentonValueUnionDto | None = None
+    distributedLogicGroup: GrentonValueUnionDto | None = None
+    reversePosition: GrentonValueUnionDto | None = None
+    blindsUpMaxTime: GrentonValueUnionDto | None = None
+    blindsDownMaxTime: GrentonValueUnionDto | None = None
+    mechanicalOffset: GrentonValueUnionDto | None = None
     # Legacy shared travel time (attribute 9), fallback when per-direction times are zero.
-    maxTime: Optional[GrentonValueUnionDto] = None
+    maxTime: GrentonValueUnionDto | None = None
     setPositionAction: GrentonActionUnionDto
     setLamelPositionAction: GrentonActionUnionDto
-    calibrationAction: Optional[GrentonActionUnionDto] = None
-    setBlindsMaxTimeAction: Optional[GrentonActionUnionDto] = None
-    setLamelMoveTimeoutAction: Optional[GrentonActionUnionDto] = None
+    calibrationAction: GrentonActionUnionDto | None = None
+    setBlindsMaxTimeAction: GrentonActionUnionDto | None = None
+    setLamelMoveTimeoutAction: GrentonActionUnionDto | None = None
     moveUpAction: GrentonActionUnionDto
     moveDownAction: GrentonActionUnionDto
     startAction: GrentonActionUnionDto
-    stopAction: Optional[GrentonActionUnionDto] = None
-    holdAction: Optional[GrentonActionUnionDto] = None
-    holdUpAction: Optional[GrentonActionUnionDto] = None
-    holdDownAction: Optional[GrentonActionUnionDto] = None
+    stopAction: GrentonActionUnionDto | None = None
+    holdAction: GrentonActionUnionDto | None = None
+    holdUpAction: GrentonActionUnionDto | None = None
+    holdDownAction: GrentonActionUnionDto | None = None
     setRollerBlockedAction: GrentonActionUnionDto
-    lamelStartAction: Optional[GrentonActionUnionDto] = None
-    setMechanicalOffsetAction: Optional[GrentonActionUnionDto] = None
-    setBlindsUpMaxTimeAction: Optional[GrentonActionUnionDto] = None
-    setBlindsDownMaxTimeAction: Optional[GrentonActionUnionDto] = None
+    lamelStartAction: GrentonActionUnionDto | None = None
+    setMechanicalOffsetAction: GrentonActionUnionDto | None = None
+    setBlindsUpMaxTimeAction: GrentonActionUnionDto | None = None
+    setBlindsDownMaxTimeAction: GrentonActionUnionDto | None = None

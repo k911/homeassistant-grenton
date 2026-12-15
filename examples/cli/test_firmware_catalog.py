@@ -5,11 +5,16 @@ import io
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
-import commands
 from commands import create_parser
-from firmware_catalog import MAX_INDEX_BYTES, check_firmware, compare_device, fetch_catalog, parse_catalog
+from firmware_catalog import (
+    MAX_INDEX_BYTES,
+    check_firmware,
+    compare_device,
+    fetch_catalog,
+    parse_catalog,
+)
 
 # Representative unsorted entries from the vendor's captured firmware.list.
 INDEX = """curl https://objectmanager.grenton.com/firmware/v5/firmware.list
@@ -129,6 +134,16 @@ class CatalogTests(unittest.TestCase):
             result = compare_device({"hwType": 27, "hwVer": 2, "fwType": 2, "fwVer": version}, catalog)
             self.assertEqual(result["status"], "unknown")
 
+    def test_clu_build_is_numeric_without_a_module_width_requirement(self):
+        catalog = parse_catalog("CLU_ZWAVE_2-19-1-3-5.15.24-10.fw")
+        for version, expected in (("05.15.24-9", "update_available"),
+                                  ("5.15.24-10", "up_to_date"),
+                                  ("5.15.24-10A", "newer_than_stable"),
+                                  ("5.15.24", "unknown")):
+            with self.subTest(version=version):
+                result = compare_device(report(version), catalog, allow_release_only=False)
+                self.assertEqual(result["status"], expected)
+
     def test_both_cli_reports_show_release_only_comparisons_in_text_and_json(self):
         for kind in ("diagnostics", "firmware"):
             for output_format in ("text", "json"):
@@ -182,10 +197,13 @@ class FetchTests(unittest.IsolatedAsyncioTestCase):
             yield data
 
         for status, data, message in ((403, b"", "HTTP 403"), (200, b"x" * (MAX_INDEX_BYTES + 1), "64 KiB")):
-            response = SimpleNamespace(status=status, content=SimpleNamespace(iter_chunked=lambda _: chunks(data)))
+            response = SimpleNamespace(
+                status=status,
+                content=SimpleNamespace(iter_chunked=Mock(return_value=chunks(data))),
+            )
             response_context = AsyncMock()
             response_context.__aenter__.return_value = response
-            session = SimpleNamespace(get=lambda *args, **kwargs: response_context)
+            session = SimpleNamespace(get=Mock(return_value=response_context))
             session_context = AsyncMock()
             session_context.__aenter__.return_value = session
             with patch("firmware_catalog.aiohttp.ClientSession", return_value=session_context):

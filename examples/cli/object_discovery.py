@@ -11,6 +11,7 @@ from homeassistant_grenton.domain.native_discovery import (
     IDENTIFIER as _IDENTIFIER,
     NUMBER as _NUMBER,
     ObjectProfiles,
+    _check_hardware,
     active_source_lines as _active_source_lines,
     catalog_objects as _catalog_objects,
     clu_descriptor as _clu_descriptor,
@@ -26,7 +27,6 @@ from homeassistant_grenton.domain.native_discovery import (
     project_variables,
     read_inventory as _read_inventory,
     read_project as _read_project,
-    _check_hardware,
 )
 
 MAX_FILE_BYTES = 1_000_000

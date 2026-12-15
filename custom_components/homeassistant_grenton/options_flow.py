@@ -1,8 +1,9 @@
 """Options flow for Grenton integration."""
 
-from typing import Any
+from collections.abc import Awaitable, Callable
+from typing import Any, cast
 
-import voluptuous as vol
+import probatio as vol
 from homeassistant.config_entries import ConfigFlowResult, OptionsFlowWithReload
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
@@ -12,23 +13,26 @@ from .clu_settings import (
     CONF_SUBSCRIPTION_ID,
     MAX_REGISTRATION_INTERVAL,
     MAX_SUBSCRIPTION_ID,
-    MIN_SUBSCRIPTION_ID,
     MIN_REGISTRATION_INTERVAL,
+    MIN_SUBSCRIPTION_ID,
     registration_interval,
     subscription_id,
-    validate_subscription_id,
     validate_registration_interval,
+    validate_subscription_id,
 )
 from .domain.device_types import CLU_Z_WAVE, clu_device_type
-from .domain.entities.clu_variables import (
+from .entities.base import BaseGrentonEntity
+from .entities.clu.clu_variables import (
     CluVariableConfigurationSchema,
     normalize_variable,
     variable_definitions,
     variable_options,
 )
+from .entities.configurable import ConfigurableEntity, StepDefinition
+from .entities.widgets.roller_shutter_v3 import GrentonEntityRollerShutterV3
 from .entity_picker import GrentonEntitySelector
-from .firmware_inventory import firmware_check_index
-from .firmware_schedule import (
+from .firmware.inventory import firmware_check_index
+from .firmware.schedule import (
     CATALOG_INTERVALS,
     CONF_CATALOG_INTERVAL,
     CONF_FIRMWARE_SCHEDULE,
@@ -40,7 +44,7 @@ from .firmware_schedule import (
     FirmwareSchedule,
 )
 from .frontend import async_register_scene_editor
-from .roller_shutter_options import RollerShutterOptionsMixin
+from .integration_config import GrentonConfigEntry
 from .read_policy import (
     CONF_CLU_READ_SETTINGS,
     CONF_SLOW_READ_INTERVAL,
@@ -49,6 +53,7 @@ from .read_policy import (
     slow_read_interval,
     validate_slow_read_interval,
 )
+from .roller_shutter_options import RollerShutterOptionsMixin
 
 
 class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
@@ -63,17 +68,7 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
     # Current step index
     current_step_index: int = 0
 
-    # Dynamically redirect any unknown async_step_* methods to the generic handler
-    def __getattr__(self, name: str):
-        if name.startswith("async_step_"):
-
-            async def _redirect(
-                user_input: dict[str, Any] | None = None,
-            ) -> ConfigFlowResult:
-                return await self.async_step_configure_entity(user_input)
-
-            return _redirect
-        raise AttributeError(name)
+    _variable_id: str | None = None
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -118,7 +113,7 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
             self._firmware_schedule.update(user_input)
             return self._save_firmware_schedule()
         saved = self._firmware_schedule
-        fields = {
+        fields: dict[vol.Required, selector.Selector[Any]] = {
             vol.Required(CONF_INVENTORY_TIME, default=saved.get(CONF_INVENTORY_TIME, "04:00:00")):
                 selector.TimeSelector(),
         }
@@ -317,7 +312,9 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
                 if not matched:
                     return self.async_abort(reason="entity_not_found")
                 self.selected_entity_uid = matched.unique_id
-                from .domain.entities.roller_shutter_v3 import GrentonEntityRollerShutterV3
+                self._variable_id = None
+                self.entity_config = None
+                self.current_step_index = 0
                 if isinstance(matched, GrentonEntityRollerShutterV3):
                     return await self.async_step_shutter()
                 return await self.async_step_configure_entity()
@@ -339,24 +336,15 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
     async def async_step_configure_entity(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Configure entity - generic step handler."""
-        from .domain.entities.base import BaseGrentonEntity
-        from .domain.entities.configurable import ConfigurableEntity
-
-        entities = self._get_configurable_entities()
-        # Look up by stable unique_id captured during selection
-        entity: BaseGrentonEntity | None = next(
-            (e for e in entities if e.unique_id == self.selected_entity_uid),
+        """Open or continue the selected entity's configuration form."""
+        entity = next(
+            (e for e in self._get_configurable_entities() if e.unique_id == self.selected_entity_uid),
             None,
         )
-
-        if not entity or not isinstance(entity, ConfigurableEntity):
+        if not isinstance(entity, ConfigurableEntity):
             return self.async_abort(reason="entity_not_found")
 
-        current_config: dict[str, Any] = getattr(entity, "_config", {})
         errors: dict[str, str] = {}
-
-        # Initialize accumulated config if not exists
         if self.entity_config is None:
             self.entity_config = {}
             self.current_step_index = 0
@@ -365,105 +353,103 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
             except HomeAssistantError:
                 errors["base"] = "cannot_read_configuration"
 
-        # Get schema instance
-        schema_instance = entity._get_schema_instance()  # type: ignore[reportPrivateUsage]
-        if not schema_instance:
+        schema = entity.configuration_schema
+        if schema is None or not (steps := schema.steps):
             return self.async_abort(reason="entity_not_configurable")
+        return await self._async_edit_configuration(
+            steps,
+            entity.configuration,
+            entity.name or entity.label,
+            entity.apply_configuration,
+            entity.reload_after_configuration,
+            user_input,
+            errors,
+        )
 
-        # Get steps list (with explicit step_id defined per configurable)
-        steps = getattr(schema_instance, "steps", [])
-        if not steps:
-            return self.async_abort(reason="entity_not_configurable")
-
+    async def _async_edit_configuration(
+        self,
+        steps: list[StepDefinition],
+        current: dict[str, Any],
+        name: str,
+        apply: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
+        reload: bool,
+        user_input: dict[str, Any] | None,
+        errors: dict[str, str],
+    ) -> ConfigFlowResult:
+        """Validate the visible step, then save or advance the draft."""
+        index = self.current_step_index
+        draft = self.entity_config or {}
+        step = steps[index]
+        form = step.builder(current, draft)
+        candidate = draft
+        ready_to_apply = form.complete
         if user_input is not None:
-            result = steps[self.current_step_index].builder(
-                current_config,
-                self.entity_config,
-            )
             try:
-                validated = result.schema(user_input)
-                if result.validator is not None:
-                    validated = result.validator(validated)
-            except vol.Invalid as err:
-                field = str(err.path[0]) if err.path else "base"
-                errors[field] = "invalid_configuration"
-                # Keep entered values visible while the user fixes the error.
-                current_config = {**current_config, **user_input}
+                values = form.schema(user_input)
+                if form.validator is not None:
+                    values = form.validator(values)
+            except vol.Invalid as error:
+                errors[str(error.path[0]) if error.path else "base"] = "invalid_configuration"
+                form = step.builder({**current, **user_input}, draft)
+                ready_to_apply = False
             else:
-                self.entity_config.update(validated)
-                self.current_step_index += 1
+                candidate = {**draft, **values}
+                next_index = index + 1
+                if next_index < len(steps):
+                    next_step = steps[next_index]
+                    next_form = next_step.builder(current, candidate)
+                    ready_to_apply = next_form.complete
+                    if not ready_to_apply:
+                        self.entity_config = candidate
+                        self.current_step_index = index = next_index
+                        step, form = next_step, next_form
+                else:
+                    ready_to_apply = True
 
-        # Check if we're done with all steps
-        if self.current_step_index >= len(steps):
-            self.automatic_reload = getattr(entity, "reload_after_configuration", False)
+        if ready_to_apply:
             try:
-                options = await entity.apply_configuration(self.entity_config)
+                options = await apply(candidate)
             except HomeAssistantError:
-                # Keep the popup and draft open when a device write fails.
+                # Leave the last form shown to the user open for correction or retry.
                 errors["base"] = "cannot_apply_configuration"
-                self.current_step_index = len(steps) - 1
-                if len(steps) == 1:
-                    self.entity_config = {}
-                current_config = {**current_config, **(user_input or {})}
+                form = step.builder({**current, **(user_input or {})}, draft)
             else:
+                self.automatic_reload = reload
                 self.entity_config = None
                 self.current_step_index = 0
                 return self.async_create_entry(title="", data=options)
 
-        # Build schema for current step
-        step_def = steps[self.current_step_index]
-        result = step_def.builder(current_config, self.entity_config)
-        # If the schema signals completion, apply and finish
-        if getattr(result, "complete", False):
-            self.automatic_reload = getattr(entity, "reload_after_configuration", False)
-            options = await entity.apply_configuration(self.entity_config)
-            self.entity_config = None
-            self.current_step_index = 0
-            return self.async_create_entry(title="", data=options)
-        # Prefer schema-provided step_id override, else the definition's step_id
-        step_id = result.step_id or step_def.step_id
-
-        # Extract schema, description, and placeholders from StepResult
-        schema = result.schema
-        custom_description = result.description
-        schema_placeholders = result.placeholders
-
-        # Merge flow-level and schema-specific placeholders
-        placeholders: dict[str, Any] = {
-            "entity_name": entity.name or entity.label,
-            "step_number": str(self.current_step_index + 1),
-            "total_steps": str(len(steps)),
-            "custom_description": custom_description,
-            **schema_placeholders,  # Schema-specific placeholders override defaults
-        }
-
         return self.async_show_form(
-            step_id=step_id,
-            last_step=self.current_step_index == len(steps) - 1,
-            data_schema=schema,
-            description_placeholders=placeholders,
+            step_id=form.step_id or step.step_id,
+            last_step=index == len(steps) - 1,
+            data_schema=form.schema,
+            description_placeholders={
+                "entity_name": name,
+                "step_number": str(index + 1),
+                "total_steps": str(len(steps)),
+                "custom_description": form.description,
+                **form.placeholders,
+            },
             errors=errors,
         )
 
-    def _get_configurable_entities(self) -> list[Any]:
+    def _get_configurable_entities(self) -> list[BaseGrentonEntity]:
         """Get all configurable entities from the integration."""
-        from .domain.entities.configurable import ConfigurableEntity
-        from .integration_config import GrentonConfigEntry
-
-        config_entry: GrentonConfigEntry = self.config_entry  # type: ignore
+        config_entry = cast(GrentonConfigEntry, self.config_entry)
         runtime_data = getattr(config_entry, "runtime_data", None)
         if runtime_data is None:
             return []
 
-        entities: list[Any] = []
-        for device in runtime_data.devices:
-            for entity in device.entities:
-                if isinstance(entity, ConfigurableEntity):
-                    entities.append(entity)
-
-        for entity in getattr(runtime_data, "clu_entities", []):
-            if isinstance(entity, ConfigurableEntity):
-                entities.append(entity)
+        entities: list[BaseGrentonEntity] = [
+            entity
+            for device in runtime_data.devices
+            for entity in device.entities
+            if isinstance(entity, ConfigurableEntity) and isinstance(entity, BaseGrentonEntity)
+        ]
+        entities.extend(
+            entity for entity in getattr(runtime_data, "clu_entities", ())
+            if isinstance(entity, ConfigurableEntity) and isinstance(entity, BaseGrentonEntity)
+        )
         return entities
 
     async def async_step_clu_variables(self, user_input=None):
@@ -508,65 +494,49 @@ class GrentonOptionsFlow(RollerShutterOptionsMixin, OptionsFlowWithReload):
             ),
         )
 
-    async def async_step_configure_clu_variable(self, user_input=None):
-        # A normal entity selection uses the generic configurable-entity handler.
-        if not hasattr(self, "_variable_id"):
+    async def async_step_configure_clu_variable(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        variable_id = self._variable_id
+        if variable_id is None:
             return await self.async_step_configure_entity(user_input)
-        schema = CluVariableConfigurationSchema()
-        steps = schema.steps
+
         current = self._variable_current
-        errors = {}
-        if user_input is not None:
-            result = steps[self.current_step_index].builder(current, self.entity_config)
-            try:
-                validated = result.schema(user_input)
-                if result.validator:
-                    validated = result.validator(validated)
-            except vol.Invalid as error:
-                errors[str(error.path[0]) if error.path else "base"] = (
-                    "invalid_configuration"
-                )
-                current = {**current, **user_input}
-            else:
-                self.entity_config.update(validated)
-                self.current_step_index += 1
-        if self.current_step_index < len(steps):
-            step = steps[self.current_step_index]
-            result = step.builder(current, self.entity_config)
-            if not result.complete:
-                return self.async_show_form(
-                    step_id=step.step_id,
-                    last_step=self.current_step_index == len(steps) - 1,
-                    data_schema=result.schema,
-                    errors=errors,
-                    description_placeholders={
-                        "entity_name": current.get("label")
-                        or self._configured_clus()[self._clu_id]
-                    },
-                )
-        self.automatic_reload = True
-        return self.async_create_entry(
-            title="",
-            data=variable_options(
+
+        async def apply(draft: dict[str, Any]) -> dict[str, Any]:
+            return variable_options(
                 self.config_entry.options,
                 self._clu_id,
-                self._variable_id,
-                normalize_variable({
-                    **self.entity_config,
-                    "variable_name": current["variable_name"],
-                }),
-            ),
+                variable_id,
+                normalize_variable({**draft, "variable_name": current["variable_name"]}),
+            )
+
+        return await self._async_edit_configuration(
+            CluVariableConfigurationSchema().steps,
+            current,
+            current.get("label") or self._configured_clus()[self._clu_id],
+            apply,
+            True,
+            user_input,
+            {},
         )
 
-    async def async_step_configure_sensor_class(self, user_input=None):
-        if hasattr(self, "_variable_id"):
-            return await self.async_step_configure_clu_variable(user_input)
-        return await self.async_step_configure_entity(user_input)
-
-    async def async_step_configure_value_v2_type(self, user_input=None):
-        return await self.async_step_configure_entity(user_input)
-
-    async def async_step_configure_sensor_unit(self, user_input=None):
-        if hasattr(self, "_variable_id"):
-            return await self.async_step_configure_clu_variable(user_input)
-        return await self.async_step_configure_entity(user_input)
+    # Form IDs are used by Home Assistant's flow dispatcher and translations.
+    async_step_configure_sensor_class = async_step_configure_clu_variable
+    async_step_configure_sensor_unit = async_step_configure_clu_variable
+    async_step_configure_binary_sensor_class = async_step_configure_entity
+    async_step_configure_dimmer_state = async_step_configure_entity
+    async_step_configure_dimmer_on_action = async_step_configure_entity
+    async_step_configure_dimmer_off_action = async_step_configure_entity
+    async_step_configure_dimmer_brightness_action = async_step_configure_entity
+    async_step_configure_on_off_state = async_step_configure_entity
+    async_step_configure_on_off_on_action = async_step_configure_entity
+    async_step_configure_on_off_off_action = async_step_configure_entity
+    async_step_configure_scene_action = async_step_configure_entity
+    async_step_configure_shutter_settings = async_step_configure_entity
+    async_step_configure_slider_mode = async_step_configure_entity
+    async_step_configure_slider_class = async_step_configure_entity
+    async_step_configure_slider_unit = async_step_configure_entity
+    async_step_configure_thermostat = async_step_configure_entity
+    async_step_configure_value_v2_binary = async_step_configure_entity
+    async_step_configure_value_v2_type = async_step_configure_entity

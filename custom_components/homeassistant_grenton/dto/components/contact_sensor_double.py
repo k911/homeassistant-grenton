@@ -1,7 +1,9 @@
 from __future__ import annotations
+
 from pydantic import BaseModel
 
 from ..objects.contact_sensor import GrentonObjectContactSensorDto
+
 
 class GrentonComponentContactSensorDoubleDto(BaseModel):
     label: str

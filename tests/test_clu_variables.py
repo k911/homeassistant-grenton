@@ -14,25 +14,27 @@ from test_clu_scripts import make_clu, make_entry, make_hass
 from test_clu_state import coordinator, register_platforms
 from test_integration_configuration import fields
 
-from custom_components.homeassistant_grenton import _cleanup_orphans
+from custom_components.homeassistant_grenton.entity_registry import (
+    async_cleanup_orphans,
+    async_track_entity_reads,
+)
 from custom_components.homeassistant_grenton.domain.api.clu_messages.action import (
     GrentonCluApiActionRequest,
 )
 from custom_components.homeassistant_grenton.domain.api.clu_messages.client_register import (
     GrentonCluApiClientRegisterRequest,
 )
-from custom_components.homeassistant_grenton.domain.entities.clu_state import (
+from custom_components.homeassistant_grenton.entities.clu.clu_state import (
     clu_entities,
 )
-from custom_components.homeassistant_grenton.domain.entities.clu_variables import (
+from custom_components.homeassistant_grenton.entities.clu.clu_variables import (
     GrentonCluVariableSensor,
     GrentonCluVariableSwitch,
     custom_variable_entities,
 )
-from custom_components.homeassistant_grenton.entity_groups import async_track_entity_reads
 from custom_components.homeassistant_grenton.integration_config import RuntimeData
 from custom_components.homeassistant_grenton.options_flow import GrentonOptionsFlow
-from custom_components.homeassistant_grenton.variable_inventory import CONF_CLU_VARIABLE_INVENTORY
+from custom_components.homeassistant_grenton.discovery.variables import CONF_CLU_VARIABLE_INVENTORY
 
 
 def set_options(entry, options):
@@ -601,7 +603,7 @@ def test_variables_share_their_controller_device_and_switch_writes_only_own_vari
             },
         )
         replacement = [entity for clu in clus for entity in clu_entities(coord, clu)]
-        _cleanup_orphans(hass, entry, [], replacement)
+        async_cleanup_orphans(hass, entry, [], replacement)
         assert er.async_get(hass).async_get(old_switch_id) is None
         entry.runtime_data.clu_entities = replacement
         platforms = await register_platforms(hass, entry)
@@ -631,7 +633,7 @@ def test_variables_share_their_controller_device_and_switch_writes_only_own_vari
         assert [
             key.name for key in refreshed.state.clus["clu1"].get_subscription_order()
         ] == ["Temperature", "Count", "Status"]
-        _cleanup_orphans(hass, entry, [], kept)
+        async_cleanup_orphans(hass, entry, [], kept)
         assert er.async_get(hass).async_get(removed_id) is None
         assert all(er.async_get(hass).async_get(entity_id) for entity_id in sibling_ids)
         assert len(dr.async_entries_for_config_entry(devices, entry.entry_id)) == len(clus)

@@ -6,8 +6,8 @@ import json
 import math
 
 from config import get_config_path
-from grenton_api import GrentonManager
 from firmware_catalog import check_firmware
+from grenton_api import GrentonManager
 from homeassistant_grenton.domain.api.clu_files import INVENTORY_REFRESH
 from homeassistant_grenton.domain.device_types import CLU_GATE_HTTP, clu_device_type
 

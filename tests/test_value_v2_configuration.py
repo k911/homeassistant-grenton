@@ -16,6 +16,7 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.config_entries import OptionsFlowManager
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -25,7 +26,7 @@ from probatio import to_field_list
 from test_clu_scripts import make_entry
 from test_on_off_configuration import coordinator
 
-from custom_components.homeassistant_grenton import _cleanup_orphans
+from custom_components.homeassistant_grenton.entity_registry import async_cleanup_orphans
 from custom_components.homeassistant_grenton.dto.value import GrentonValueVariableDto
 from custom_components.homeassistant_grenton.dto.widgets.value_double import (
     GrentonWidgetValueDoubleDto,
@@ -279,6 +280,38 @@ def test_integration_options_flow_switches_domains_and_clears_incompatible_setti
     asyncio.run(run())
 
 
+def test_options_flow_retries_a_failed_save_when_remaining_steps_are_skipped():
+    async def run():
+        coord = coordinator({})
+        device = DeviceMapper.to_domain(widget(), coord)
+        entity = device.entities[0]
+        entity.entity_id = "sensor.front_door"
+        entry = coord.config_entry
+        entry.runtime_data = SimpleNamespace(devices=[device])
+        apply = AsyncMock(side_effect=[HomeAssistantError("Unavailable"), {"saved": True}])
+        with (
+            patch.object(GrentonOptionsFlow, "config_entry", return_value=entry, new_callable=PropertyMock),
+            patch.object(entity, "apply_configuration", apply),
+        ):
+            flow = GrentonOptionsFlow()
+            await flow.async_step_entity_list({"entity": entity.entity_id})
+            await flow.async_step_configure_value_v2_type({"entity_type": "binary_sensor"})
+            result = await flow.async_step_configure_value_v2_binary(
+                {"device_class": "door", "invert_state": True},
+            )
+            assert result["step_id"] == "configure_value_v2_binary"
+            assert result["errors"] == {"base": "cannot_apply_configuration"}
+            assert fields(result)["invert_state"]["default"] is True
+            result = await flow.async_step_configure_value_v2_binary(
+                {"device_class": "door", "invert_state": False},
+            )
+            assert result["data"] == {"saved": True}
+            assert apply.await_args.args[0]["entity_type"] == "binary_sensor"
+            assert apply.await_args.args[0]["invert_state"] is False
+
+    asyncio.run(run())
+
+
 def test_native_ha_registration_round_trip_and_enum_has_no_measurement_warning(
     tmp_path, caplog
 ):
@@ -318,7 +351,7 @@ def test_native_ha_registration_round_trip_and_enum_has_no_measurement_warning(
                 ),
             )
             device = DeviceMapper.to_domain(widget(), coord)
-            _cleanup_orphans(hass, entry, [device], [])
+            async_cleanup_orphans(hass, entry, [device], [])
             if previous_id:
                 assert registry.async_get(previous_id) is None
             platform = EntityPlatform(
@@ -485,7 +518,7 @@ def test_double_domain_cleanup_keeps_the_other_channel_registration(tmp_path):
             ),
         )
         device = DeviceMapper.to_domain(double_widget(), coord)
-        _cleanup_orphans(hass, entry, [device], [])
+        async_cleanup_orphans(hass, entry, [device], [])
         assert registry.async_get(left.entity_id) is None
         assert registry.async_get(right.entity_id) is right
 

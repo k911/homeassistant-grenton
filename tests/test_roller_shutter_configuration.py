@@ -13,12 +13,12 @@ from test_roller_shutter_v3 import widget
 from test_scene_configuration import make_flow, ui_fields
 
 from custom_components.homeassistant_grenton.domain.api.clu_messages.action import GrentonCluApiActionRequest
-from custom_components.homeassistant_grenton.domain.entities.roller_shutter_calibration import ShutterCalibration
+from custom_components.homeassistant_grenton.entities.widgets.roller_shutter_calibration import ShutterCalibration
 from custom_components.homeassistant_grenton.dto.widgets.roller_shutter_v3 import GrentonWidgetRollerShutterV3Dto
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
 
 
-CLOCK = 'custom_components.homeassistant_grenton.domain.entities.roller_shutter_calibration.monotonic'
+CLOCK = 'custom_components.homeassistant_grenton.entities.widgets.roller_shutter_calibration.monotonic'
 
 
 def configured_shutter(tilt=0, **overrides):

@@ -1,7 +1,8 @@
-import logging
 import base64
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+import logging
+
 from cryptography.hazmat.backends import default_backend
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from .encryption import GrentonEncryption
 
@@ -10,7 +11,7 @@ _LOGGER = logging.getLogger(__name__)
 class GrentonCipher:
     def __init__(self, encryption: GrentonEncryption):
         self.encryption = encryption
-        self._cipher = None
+        self._cipher: Cipher[modes.CBC] | None = None
         self._initialize_cipher()
     
     def _initialize_cipher(self) -> None:

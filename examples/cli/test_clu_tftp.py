@@ -119,7 +119,7 @@ class TftpTests(unittest.IsolatedAsyncioTestCase):
     async def test_explicit_server_error_preserves_code_path_and_stops_retries(self):
         for code, detail in ((0, "TFTP Server Failure"), (1, "File Not Found")):
             with self.subTest(code=code):
-                def respond(protocol, request, peer):
+                def respond(protocol, request, peer, *, code=code, detail=detail):
                     protocol.datagram_received(
                         struct.pack("!HH", 5, code) + detail.encode() + b"\0", peer
                     )
