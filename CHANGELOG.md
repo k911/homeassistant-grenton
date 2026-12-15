@@ -1,5 +1,33 @@
 # Release notes
 
+## 0.5.0
+
+Requires Home Assistant **2026.11.0 or newer**. Restart Home Assistant and refresh the browser after updating.
+
+### Physical device discovery
+
+- Discover supported TF-BUS and Z-WAVE modules directly from their CLU. Select modules during setup or open **Discover and configure devices → Run devices discovery** on an existing entry. Rediscovery uses the saved CLU connection and can remove deselected modules when you choose that option.
+- Grenton groups imported widgets under **Widgets and virtual objects** and CLUs and selected modules under **Physical devices**. Use **Configure widgets → Configure entities** for widget settings and **Discover and configure devices → Configure CLU** for polling and custom variables.
+- Custom CLU variables appear on their controller's device page. Grenton preserves existing entity settings and starts newly discovered variables disabled. It registers controller MAC addresses to support matching devices across integrations.
+
+### Catalog and firmware updates
+
+- **Grenton → Configure → Check for updates now** checks the interface catalog, firmware for reachable CLU Z-Wave and Gate HTTP controllers, and every TF-BUS module they report. The summary shows available updates and lists unverified devices with their last known firmware when available.
+- Install interface catalog updates from **Settings → Updates**. Configured TF-BUS modules have firmware update entities. Install CLU and module firmware through Grenton Object Manager.
+
+### Diagnostics and entity changes
+
+- **Download diagnostics** on the Grenton entry exports one JSON report with firmware, uptime and restart evidence, connection and subscription health, and TF-BUS inventory. The export works from cached data when controllers are offline and omits credentials and device identifiers. [#9](https://github.com/k911/homeassistant-grenton/issues/9)
+- Disabling entities or devices removes their unused sources from polling and subscriptions. Grenton keeps reads that enabled entities or controller monitoring still need.
+- `THERMOSTAT_V2` exposes a **Target temperature** sensor for history and statistics. Voltage sensors suggest two decimal places. Grenton uses Home Assistant's current `DeviceInfo` attribute API.
+
+### CLI
+
+- Install the `grenton` command with `python -m pip install ./cli` from the repository root. The CLI requires Python 3.12 or newer.
+- Discover connected devices, related objects, CLU attributes and scripts, variables and virtual objects. The discovery commands can use a cached or local interface catalog to include attributes and methods. Pass `--update-catalog` to refresh the cache. [CLI guide](cli/README.md)
+
+[Full changelog](https://github.com/k911/homeassistant-grenton/compare/0.4.0...0.5.0)
+
 ## 0.4.0
 
 Requires Home Assistant **2026.11.0+**. Install Grenton from the Marketplace.

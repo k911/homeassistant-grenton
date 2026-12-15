@@ -4,13 +4,13 @@
 
 [![GitHub release](https://img.shields.io/github/v/release/k911/homeassistant-grenton?style=for-the-badge)](https://github.com/k911/homeassistant-grenton/releases)
 
-Control Grenton lights, switches, shutters, thermostats and other devices in Home Assistant. Import a mobile interface from Grenton Object Manager, then customize entities through the integration's configuration dialogs. The interface supplies device bindings; Home Assistant communicates with the CLUs for control and state updates.
+Control Grenton lights, switches, shutters and thermostats in Home Assistant. Import widgets from a Grenton Object Manager mobile interface and choose which supported TF-BUS and Z-WAVE modules to add from your CLUs.
 
-![Grenton Integration](assets/dashboard.png)
+![Home Assistant dashboard with Grenton lights, multisensor readings and a door contact](assets/dashboard.png)
 
 ## Requirements
 
-- **Home Assistant 2026.11.0 or newer**. Tested with **2026.11.1**.
+- Home Assistant 2026.11.0 or newer.
 - A Grenton mobile interface available in Object Manager, its PIN, and network access from Home Assistant to Object Manager and the CLUs.
 
 ## Installation
@@ -37,9 +37,26 @@ After an update, restart Home Assistant and refresh the browser to load the upda
 
 1. If setup did not open after installation, go to **Settings → Devices & services → Add integration** and search for **Grenton**.
 2. Enter the Object Manager IP address, port (default **9998**), and mobile-interface PIN.
-3. Confirm the import. Supported widgets and CLU controllers appear as Home Assistant devices.
+3. If setup finds supported TF-BUS or Z-WAVE modules, choose which ones to add on **Select physical devices**.
 
-If you add devices or change bindings in Object Manager later, open the Grenton integration's **⋮ → Reconfigure** menu to import the interface again. Existing entity options are retained.
+Expand the Grenton entry under **Settings → Devices & services** to see two groups.
+
+- **Widgets and virtual objects** contains the widgets imported from the mobile interface.
+- **Physical devices** contains CLUs and the modules you select. Custom CLU variables appear on their controller's device page.
+
+If you change widgets or their bindings in Object Manager, use **⋮ → Reconfigure** to reimport the mobile interface. Grenton retains existing entity options.
+
+## Discover physical devices
+
+From the Grenton integration page, choose **Discover and configure devices → Run devices discovery**. The checklist shows modules with at least one supported native entity, including modules whose entities are all disabled. Select the modules you want Home Assistant to use.
+
+Uncheck a module to disable it. Turn on **Remove deselected devices** before saving to remove unchecked modules and their entities from Home Assistant.
+
+Discovery reads `CONFIG.JSON` and `OM.LUA` using the saved CLU connection and can run without the Object Manager PIN. Grenton keeps the saved selection for an unreachable CLU. When the interface catalog cannot be downloaded and no cached copy exists, setup shows a warning and continues with widgets and controllers.
+
+Module names include the catalog model when available, as in `TF-BUS IO_MODULE_DIN_8 330010841`. A matched module exposes readable attributes as sensors and verified writable attributes as switches, numbers or selects. Optional attributes start disabled. For newer TF-BUS hardware revisions, discovery can use the newest matching descriptor for the same hardware type, firmware type and firmware API.
+
+Grenton registers the MAC address each controller reports so Home Assistant can link it to a device with the same MAC address in another integration. Reconfigure an existing Grenton entry if its controller MAC address is missing.
 
 ## Supported widgets
 
@@ -61,27 +78,24 @@ If you add devices or change bindings in Object Manager later, open the Grenton 
 
 Supported CLUs also expose controller status and diagnostic entities, including uptime, connection status, firmware version and cloud settings. Available diagnostics depend on the controller model.
 
-### Firmware checks
+## Catalog and firmware updates
 
-Open **Grenton → Configure → Check for updates now** to check the interface catalog and compare firmware for reachable CLUs and all TF-BUS modules they report. The results list available updates and show how many devices could be checked. If a newer interface catalog is available, the results link to **Settings → Updates**.
+Open **Grenton → Configure → Check for updates now** to compare the installed interface catalog with the latest release and check firmware for reachable supported CLUs and all TF-BUS modules they report. The summary lists newer versions and identifies unverified devices with their last known firmware when available.
 
-For CLU Z-Wave and Gate HTTP, open **Grenton → Configure → Firmware checks** to choose how often to check Grenton's stable catalog and when to check the local controller inventory. The defaults are a daily catalog check and an inventory check on Sunday at 04:00 in Home Assistant's time zone. The integration checks the installed version again after a controller restart.
+Grenton downloads the interface catalog on first use and caches it locally. The **Grenton interfaces** entity checks for catalog releases daily. Install a newer catalog from **Settings → Updates**. Home Assistant reloads the integration to apply the new definitions.
 
-Home Assistant compares the installed firmware with the latest stable version for the controller's hardware, including when the public catalog omits the installed build. It compares major, minor, patch, and build numbers in that order. When the installed build is ahead of stable, such as a newer beta, the entity shows both versions and reports no update available. Install updates in Object Manager.
+Use **Grenton → Configure → Firmware checks** to set the schedule for CLU Z-Wave and Gate HTTP. Grenton checks the stable firmware catalog daily by default and refreshes the controller inventory on Sundays at 04:00 in Home Assistant's time zone. It also checks the installed version after a controller restart.
 
-Gate HTTP checks compare the saved inventory with the running firmware version reported by the controller.
-
-Configured TF-BUS modules have their own firmware update entities. Home Assistant compares the module version from its parent CLU's inventory with Grenton's catalog for the matching hardware and refreshes it with the controller inventory. Install module updates in Grenton Object Manager.
+Firmware comparisons use the stable release for the matching hardware. Gate HTTP checks confirm the running version against the controller inventory. An installed beta newer than stable counts as up to date. Z-WAVE peripherals appear as unverified because the firmware catalog lacks the vendor and product identifiers needed to match them. Configured TF-BUS modules have their own firmware update entities. Install CLU and module firmware through Grenton Object Manager.
 
 ## Configure entities
 
 Open **Settings → Devices & services → Grenton → Configure widgets → Configure entities**. Select a widget entity, optionally filtering by type.
 
-- **Sensors and numbers:** choose a device class, unit and, for numbers, display mode. Choose **None** for no device class or unit; custom units and `%` are also available.
-- **Value widgets:** choose Sensor or Binary sensor. For binary sensors, positive values mean off by default; **Invert state** reverses the mapping. Missing values remain unknown.
-- **On/off controls:** choose Switch or Light. Imported light names/icons are detected automatically; a saved choice takes precedence.
-- **Dimmers and scenes:** configure the state source or action when the imported bindings need adjustment.
-- **Thermostats and shutters:** use the controls described below.
+- For sensors and numbers, choose a device class and unit. Number controls also offer a display mode. Generic sensors support custom units, including `%`.
+- Value widgets can be sensors or binary sensors. Positive values mean off by default for binary sensors. **Invert state** reverses the mapping.
+- On/off widgets can be switches or lights. Grenton uses the imported name and icon to infer the default. A saved choice takes precedence.
+- Dimmer and scene editors let you change state sources and actions where supported.
 
 Changing an entity between domains, such as Switch and Light, changes its entity ID. Update affected dashboards and automations. Devices can be renamed through Home Assistant's device settings; custom names survive reloads and interface imports.
 
@@ -110,67 +124,32 @@ Select the thermostat under **Configure entities** to enable cooling, change con
 
 The schedule editor groups days with the same settings. Each day starts at midnight; further periods use 15-minute boundaries and temperatures in 0.5°C increments. Saving replaces the complete week. The **Schedule** sensor on the thermostat's device page shows the current scheduled target and next change.
 
-**Automatically sync schedule** is enabled by default and refreshes the schedule while the thermostat is on in Auto. Turn it off to read schedules only when opening configuration or saving. Home Assistant's time zone should match the CLU clock.
+**Periodically refresh schedule** is on by default and refreshes the schedule while the thermostat is on in Auto. Turn it off to read the schedule when opening configuration or saving. Home Assistant's time zone should match the CLU clock.
 
-### Grenton device groups
+Add the **Target temperature** sensor to a history graph to compare the thermostat setpoint with the measured room temperature.
 
-Expand the Grenton entry under **Settings → Devices & services** to see two groups.
-**Widgets and virtual objects** contains imported widgets.
-**Physical devices** contains the controllers and the TF-BUS and Z-WAVE modules
-you select during setup. Custom CLU variables appear on their controller's device
-page. Module names include the catalog model when matched,
-for example `TF-BUS IO_MODULE_DIN_8 330010841`.
-Setup and reconfiguration register the MAC address reported by each controller.
-Home Assistant can use it to identify linked devices across integrations that
-register the same MAC address. Reconfigure an existing Grenton entry to load a
-missing controller MAC address.
+## Connection settings and CLU variables
 
-### Discover and manage physical devices
+Choose **Discover and configure devices → Configure CLU** and select a controller.
 
-Open **Discover and configure devices** and choose **Run devices discovery**.
-The checklist shows modules with at least one supported native entity, including
-modules whose entities are all disabled. It preselects the enabled modules
-already configured. Check the modules you want Home Assistant to use and save.
-Uncheck a module to disable it. Turn on **Remove deselected devices** before
-saving to remove unchecked modules and their entities from Home Assistant.
-Discovery reads the CLU's `CONFIG.JSON` inventory and `OM.LUA` object bindings
-using the existing connection. It needs no Object Manager PIN. If a CLU is
-unreachable, its saved selection is retained.
-For a TF-BUS module whose hardware revision is newer than the catalog lists,
-discovery uses the latest catalog revision for the same hardware type, firmware
-type, and firmware API.
-
-A matched module exposes readable attributes as sensors and verified writable
-attributes as switches, numbers, or selects. Optional attributes start
-disabled and can be enabled in the entity settings. **Download diagnostics** on
-the module's device page includes the matched native definitions and methods.
-
-Home Assistant downloads the interface catalog on first use and keeps it in its
-local configuration storage. The **Grenton interfaces** update entity checks
-for new versions daily. Installing one reloads the integration to apply the new
-definitions. If the catalog is unavailable and there is no cached copy, setup
-shows a warning and can continue with widgets and controllers.
-
-### Connection settings and CLU variables
-
-Under **Discover and configure devices → Configure CLU**, select a controller:
-
-- **Connection and polling:** set its polling interval (default **60 seconds**). Temperature readings use polling; other entities use realtime updates where the controller supports them. HTTP Gate uses polling. Shorter intervals increase network traffic.
-- **Edit variables** lets you configure the display name, type, and read mode of a discovered variable. Boolean variables appear as switches and other types appear as sensors. New discoveries start disabled. Enable a variable in Home Assistant's entity settings when you need it.
+- **Connection and polling** changes its polling interval, which defaults to 60 seconds. Temperatures and Gate HTTP values use polling. Other supported values use realtime updates where possible. Shorter polling intervals increase network traffic.
+- **Edit variables** changes the display name, type and read mode of a discovered variable. Booleans appear as switches. Other types appear as sensors. Enable new variables from Home Assistant's entity settings when you need them.
 
 The integration reads variable declarations from each CLU's Object Manager project. Use **Run devices discovery** after changing the project to refresh the list.
 
 Leave **Initial subscription ID** at its default unless troubleshooting a subscription conflict. Each controller has its own polling and subscription settings.
 
-### Controller diagnostics and logs
+Grenton stops requesting a value when all entities that use it are disabled. Reads that support an enabled entity or controller monitoring continue.
+
+## Controller diagnostics and logs
 
 Choose **Download diagnostics** from the Grenton config entry menu for a report
 covering every CLU in that entry. Report-local labels such as **CLU 1** tie
-each controller's firmware, last observed uptime, restart evidence, connection
-health, subscription freshness, and TF-BUS inventory together. The report uses
-cached observations and marks stale or unavailable data. For a single
-controller, use its device menu. Grenton's diagnostic data omits network
-addresses, project names, and device serial numbers.
+each controller's firmware, uptime and restart history to its connection status,
+subscriptions and TF-BUS inventory. The report uses cached observations and
+marks stale or unavailable data. Use a controller's device menu to export it
+individually, or a module's device menu for its matched interfaces and methods.
+Grenton omits credentials, network addresses, project names and serial numbers.
 
 Open a CLU's device page to inspect **Connection**, **Request timeouts**, **Uptime**, **Last restart**, and other supported diagnostics. A detected restart identifies an uptime reset; it does not identify the cause. Restart tracking establishes a new baseline whenever the integration reloads.
 
@@ -188,7 +167,8 @@ Home Assistant logs an uptime-based warning when it detects a restart. The **Las
 ## Troubleshooting
 
 - **Cannot connect:** check Object Manager's address, port and PIN, and connectivity from Home Assistant to the Grenton network.
-- **New device missing:** check that its widget is in the mobile interface, then run **Reconfigure**. A legacy `ROLLER_SHUTTER` widget has different support from `ROLLER_SHUTTER_V3`.
+- **Missing widget**. Check that the widget appears in the mobile interface, then run **Reconfigure**. A legacy `ROLLER_SHUTTER` widget has different support from `ROLLER_SHUTTER_V3`.
+- **Missing physical module**. Run **Discover and configure devices → Run devices discovery**. Check for an interface catalog update if a reachable module is absent from the list.
 - **Old dialogs or missing settings after an update:** confirm the installed integration version, fully restart Home Assistant, then refresh the browser.
 - **States update slowly:** inspect the CLU's Connection diagnostics and polling interval. Temperature and HTTP Gate values use polling. Repeated failed reads can make entities unavailable.
 - **Settings fail to save:** complete the dialog and check **Settings → System → Logs**. Device writes are checked by reading back the result; a failed multi-setting save can leave partial changes, so reopen configuration to inspect current values.

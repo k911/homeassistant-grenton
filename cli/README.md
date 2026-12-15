@@ -1,6 +1,7 @@
-# Grenton CLI Configuration Tool
+# Grenton CLI
 
-A command-line tool for configuring and testing Grenton Object Manager connections.
+Import your Grenton mobile interface, inspect controller inventories, and read
+values or logs from CLUs at the command line.
 
 ## Installation
 
@@ -22,26 +23,21 @@ the repository root. This uses the shared protocol source in the integration.
 python cli/main.py --help
 ```
 
-## Usage
+## Connect to Grenton
 
-### Basic usage (localhost)
+Run `configure` with the PIN from Object Manager. The default address is
+`http://localhost:9998`. Use `--url` for another host and `--config` to save to
+a different configuration file.
 
-    ```bash
-    grenton configure --pin 1234
-    ```
+```bash
+grenton configure --pin 1234
+grenton configure --url http://192.168.1.100:9998 --pin 5678
+grenton configure --pin 1234 --config /path/to/config.yaml
+```
 
-### Connect to remote Object Manager
-
-    ```bash
-    grenton configure --url http://192.168.1.100:9998 --pin 5678
-    ```
-
-### Using custom configuration path
-
-    ```bash
-    grenton configure --pin 1234 --config /path/to/custom/config.yaml
-
-    ```
+`configure` saves the interface and checks each CLU. Run `grenton test` to check
+the saved connection again. Both commands exit with code 0 when all CLUs respond
+and code 1 on a connection or authentication error.
 
 ### Update tracked objects from the interface
 
@@ -54,19 +50,19 @@ grenton configure --pin 1234 --update-tracked-objects
 ```
 
 Existing group names and item customisations (for example `description` or
-`sync`) are retained. Variables are matched by CLU name and variable name;
-attributes are matched by object ID and index. Repeated references in the
-interface are added only once, using the first referencing widget/component
-label for a newly created group. Attribute indices are written as numbers. If
-one label contains multiple attributes, their interface object-field names are
-added as descriptions so the entries remain distinguishable.
+`sync`) stay in place. The CLI matches variables by CLU name and variable name,
+and attributes by object ID and index. It merges repeat references and names a
+new group after the first widget or component to use it. It writes attribute
+indices as numbers and uses interface field names to distinguish attributes
+that share a label.
+
+## Controller commands
 
 ### Set an attribute, call a method, or run a script
 
-The `execute` command calls a method by default. Use `--call-type attribute` to
-write an attribute through the CLU API, without sending a new Object Manager
-configuration. For example, this sets thermostat attribute 10 (minimum
-temperature) to 10°C when you choose to run it:
+Use `execute --call-type attribute` to write an attribute directly through the
+CLU API. The following example sets thermostat attribute 10, the minimum
+temperature, to 10°C.
 
 ```bash
 grenton execute --clu CLU_Z_WAVE_1 --object THE6183 \
@@ -74,7 +70,7 @@ grenton execute --clu CLU_Z_WAVE_1 --object THE6183 \
 ```
 
 Use the CLU name from your saved configuration. Attribute 11 controls the maximum
-temperature. The existing method syntax remains available:
+temperature. Omit `--call-type` for a method call.
 
 ```bash
 grenton execute --clu CLU_Z_WAVE_1 --object DOU0699 --action 2 --value 1
@@ -111,8 +107,7 @@ The default is `DEBUG`. The command selects the CLU by its name in the saved
 configuration and writes its imported object ID's attribute through the encrypted
 UDP API. Use `--config /path/to/config.yaml` for another configuration file.
 
-Logs go directly to stdout, so they can be saved with shell redirection;
-connection status and retry messages go to stderr:
+Log lines go to stdout. Connection status and retry messages go to stderr.
 
 ```bash
 grenton debug-logs --clu CLU_Z_WAVE_1 > clu.log
@@ -137,7 +132,7 @@ remains set. To disable logging explicitly and exit without opening Telnet:
 grenton debug-logs --clu CLU_Z_WAVE_1 --level OFF
 ```
 
-The global `--debug` option controls the CLI's own diagnostic messages on stderr;
+The global `--debug` option controls the CLI's diagnostic messages on stderr.
 `debug-logs --level` controls the CLU's verbosity. Custom Lua logging queues may
 have their own destinations; this command streams the CLU's Telnet output.
 
@@ -203,10 +198,12 @@ controller serial, and reports **Inventory freshness unknown**. JSON includes
 stable catalog comparison. Gate HTTP reports the controller firmware itself.
 Its bus arrays can be absent or empty, and the text output omits empty bus summaries.
 
-These commands read installed versions and check available stable releases.
-They fail with exit code 1 on CLU management request,
-transfer or export-validation errors. All sockets close on completion, error or
-cancellation.
+The commands exit with code 1 if the CLU request, file transfer or export
+validation fails. They close all sockets on completion, error or cancellation.
+
+CLI exports can contain device serials and other identifiers. For a report to
+attach to a bug report, use Home Assistant's **Download diagnostics** action
+on the Grenton configuration entry. [Controller diagnostics and logs](../README.md#controller-diagnostics-and-logs)
 
 ### Discovery interface catalog
 
@@ -501,40 +498,28 @@ The default run takes about two minutes and changes no object values. Output
 contains counts and verification flags. `--duration 100` controls the first
 observation window (100–300 seconds).
 
-### Help:
+### Help
 
 ```bash
 grenton --help
 grenton configure --help
 ```
 
-## Configuration Storage
+## Configuration storage
 
-After a successful configuration, the tool automatically saves:
-
-- Encryption details
-- CLU objects (devices)
-- Interface metadata
-
-By default, configuration is stored in:
-
-```
-~/.grenton/config.yaml
-```
-
-The interface cache (JSON) is stored by default in:
-
-```
-~/.grenton/cache/interface.json
-```
+`configure` saves controller connection settings and encryption details to
+`~/.grenton/config.yaml`. It caches the imported interface in
+`~/.grenton/cache/interface.json`.
 
 Both files contain encryption keys. Saves are atomic and use owner-only
 permissions (`0600`), including when replacing an older file. Protect existing
 copies and backups too; redact keys before sharing the cache or configuration.
 See the [security guidance](../SECURITY.md) for network and log handling.
 
-You can specify a custom config path with the `--config` option. The parent directory will be created automatically if it doesn't exist. Inside `config.yaml` you can optionally set the cache path using either a top-level `cache_path: /path/to/interface.json` or a `cache:
- interface: /path/to/interface.json` mapping.
+Use `--config` to select another configuration file. The CLI creates the parent
+directory if needed. To read a different interface cache, set
+`cache_path: /path/to/interface.json` in the YAML file or put an `interface` path
+under `cache`.
 
 ### Tracked objects (optional)
 
@@ -554,33 +539,16 @@ grenton_tracked_objects:
           description: Optional description
 ```
 
-## Options
-
-- `--url`: Grenton Object Manager URL (default: `http://localhost:9998`)
-- `--pin`: Grenton Object Manager PIN (required)
-- `--config`: Configuration file path (default: `~/.grenton/config.yaml`)
-- `--update-tracked-objects`: Merge interface variables and attributes into tracked objects
-- `--debug`: Enable debug logging output
-
-## What it does
-
-1. Connects to the Grenton Object Manager API
-2. Fetches the mobile interface configuration
-3. Parses the ZIP file and extracts interface data
-4. **Saves configuration to `~/.grenton/config.yaml`**
-5. Displays all configured CLUs with their details
-6. Tests the connection to each CLU
-7. Outputs connection status for each CLU
-
-## Exit codes
-
-- `0`: All CLUs connected successfully
-- `1`: Connection or authentication error
-
 ## Tests
 
-From this directory, run `python3 -m unittest test_config test_execute test_watch test_fetch_values test_client_destroy`.
-The action tests mock the CLU connection and send no commands to live hardware.
+Run the CLI suite from the repository root in an active virtual environment.
+
+```bash
+python -m pip install -e './cli[test]'
+python -m pytest cli/tests
+```
+
+The action tests use mocked CLU connections.
 
 ## Watch implementation
 
