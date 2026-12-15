@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from time import monotonic
@@ -62,6 +63,12 @@ INVENTORY_RETRY_DELAY = 86400
 CATALOG_TIMER_SLACK = 30
 
 
+@dataclass(frozen=True)
+class FirmwareCheckResult:
+    catalog_available: bool
+    checked_clus: frozenset[str]
+
+
 class CatalogCache:
     """Share one bounded HTTP request, including failed attempts, across entries."""
 
@@ -70,11 +77,17 @@ class CatalogCache:
         self._attempted = float("-inf")
         self._lock = asyncio.Lock()
 
-    async def refresh(self, hass: HomeAssistant, hours: int) -> FirmwareCatalog | None:
+    async def refresh(
+        self, hass: HomeAssistant, hours: int, *, force: bool = False,
+    ) -> FirmwareCatalog | None:
+        # A check already holding the lock is fetching the index for this request too.
+        fetch_now = force and not self._lock.locked()
         async with self._lock:
             # A scheduled tick can run slightly before the original request's
             # start time plus the full interval. Still refresh on that tick.
-            if monotonic() - self._attempted >= hours * 3600 - CATALOG_TIMER_SLACK:
+            if fetch_now or self._attempted == float("-inf") or (
+                hours and monotonic() - self._attempted >= hours * 3600 - CATALOG_TIMER_SLACK
+            ):
                 self._attempted = monotonic()
                 try:
                     self.catalog = await fetch_versions(async_get_clientsession(hass), 10)
@@ -125,6 +138,8 @@ class FirmwareChecks:
         self._timers: list[Callable[[], None]] = []
         self._catalog_task: asyncio.Task | None = None
         self._inventory_task: asyncio.Task | None = None
+        self._inventory_lock = asyncio.Lock()
+        self._manual_task: asyncio.Task[FirmwareCheckResult] | None = None
         self._stop_listener: Callable[[], None] | None = None
         self._started = False
 
@@ -158,24 +173,29 @@ class FirmwareChecks:
             return latest
         return None
 
-    def module_installed(self, inventory: NativeModuleRecord, signature: HardwareSignature) -> str | None:
+    def module_installed(
+        self, inventory: NativeModuleRecord, signature: HardwareSignature, *, allow_cached: bool = True,
+    ) -> str | None:
         """Use the newest inventory for this module on its owning CLU."""
         profile = self.profiles.get(inventory["clu_id"])
         serial = inventory.get("clu_serial")
-        if (
-            profile and "modules" in profile and (serial is None or profile["sn"] == serial)
-            and profile["read_at"] >= inventory.get("read_at", "")
+        if profile and (serial is None or profile["sn"] == serial) and (
+            profile["read_at"] >= inventory.get("read_at", "")
         ):
-            matches = [module for module in profile["modules"] if module["sn"] == inventory["serial"]]
-            if len(matches) != 1 or matches[0]["bus"] != inventory["bus"]:
-                return None
-            module = matches[0]
-            if "hwType" in module:
-                if (module["hwType"], module.get("hwVer"), module.get("fwType")) == signature:
-                    return inventory_firmware(module.get("fwVer"))
-                return None
-            # Older saved profiles did not include hardware identity.
-        return inventory_firmware(inventory.get("firmware"))
+            modules = profile.get("modules")
+            if modules is None and inventory["bus"] == "TF-BUS":
+                modules = profile.get("tfbus_modules")
+            if modules is not None:
+                matches = [module for module in modules if module["sn"] == inventory["serial"]]
+                if len(matches) != 1 or matches[0]["bus"] != inventory["bus"]:
+                    return None
+                module = matches[0]
+                if "hwType" in module:
+                    if (module["hwType"], module.get("hwVer"), module.get("fwType")) == signature:
+                        return inventory_firmware(module.get("fwVer"))
+                    return None
+                # Older saved profiles did not include hardware identity.
+        return inventory_firmware(inventory.get("firmware")) if allow_cached else None
 
     @callback
     def start(self) -> None:
@@ -222,7 +242,11 @@ class FirmwareChecks:
 
     @callback
     def _check_catalog(self, _now: datetime | None) -> None:
-        if self._started and (self._catalog_task is None or self._catalog_task.done()):
+        if (
+            self._started
+            and (self._manual_task is None or self._manual_task.done())
+            and (self._catalog_task is None or self._catalog_task.done())
+        ):
             self._catalog_task = self.hass.async_create_background_task(
                 self._refresh_catalog(), "Grenton firmware catalog"
             )
@@ -237,6 +261,25 @@ class FirmwareChecks:
             self.catalog = catalog
             async_dispatcher_send(self.hass, self.signal)
             self._start_inventory()
+
+    async def async_check_now(self) -> FirmwareCheckResult:
+        """Refresh offers regardless of the periodic schedule or retry window."""
+        if not self._started:
+            return FirmwareCheckResult(False, frozenset())
+        if self._manual_task is None or self._manual_task.done():
+            self._manual_task = self.hass.async_create_background_task(
+                self._check_now(), "Grenton manual firmware check",
+            )
+        return await asyncio.shield(self._manual_task)
+
+    async def _check_now(self) -> FirmwareCheckResult:
+        cache = self.hass.data.setdefault(_CATALOG_CACHE, CatalogCache())
+        catalog = await cache.refresh(self.hass, self.schedule.catalog_hours, force=True)
+        self.catalog = catalog
+        async_dispatcher_send(self.hass, self.signal)
+        if catalog is None:
+            return FirmwareCheckResult(False, frozenset())
+        return FirmwareCheckResult(True, await self._refresh_inventory(force=True))
 
     @callback
     def _schedule_inventory(self, now: datetime) -> None:
@@ -287,13 +330,15 @@ class FirmwareChecks:
             or (self._compatible(clu_id) is not None and self.latest(clu_id) is None)
         )
 
-    def _ready(self, clu_id: str) -> bool:
+    def _ready(self, clu_id: str, *, force: bool = False) -> bool:
         now = monotonic()
         if (
             self.coordinator.connection_health[clu_id].connected is not True
             or now < self._recovery_at.get(clu_id, 0)
         ):
             return False
+        if force:
+            return True
         if clu_id in self._recovery_at:
             return now >= self._version_retry_at.get(
                 clu_id, 0
@@ -308,7 +353,11 @@ class FirmwareChecks:
 
     @callback
     def _start_inventory(self) -> None:
-        if not self._started or (self._inventory_task is not None and not self._inventory_task.done()):
+        if (
+            not self._started
+            or (self._manual_task is not None and not self._manual_task.done())
+            or (self._inventory_task is not None and not self._inventory_task.done())
+        ):
             return
         if any(
             self._ready(clu_id)
@@ -330,48 +379,56 @@ class FirmwareChecks:
             pass
         return None
 
-    async def _refresh_inventory(self) -> None:
-        """Run weekly and event-driven reads serially, coalescing overlapping work."""
-        for clu_id, clu in self.clus.items():
-            if not self._ready(clu_id):
-                continue
-            if clu_id not in self._recovery_at and not self._needs_inventory(clu_id):
-                continue
-            boot = self._restarts.get(clu_id)
-            await self._refresh_clu(clu_id, clu, boot)
-            async_dispatcher_send(self.hass, self.signal)
+    async def _refresh_inventory(self, *, force: bool = False) -> frozenset[str]:
+        """Run manual, scheduled and event-driven inventory reads serially."""
+        checked = set()
+        async with self._inventory_lock:
+            for clu_id, clu in self.clus.items():
+                if not self._ready(clu_id, force=force):
+                    continue
+                if not (force or clu_id in self._recovery_at or self._needs_inventory(clu_id)):
+                    continue
+                boot = self._restarts.get(clu_id)
+                if await self._refresh_clu(clu_id, clu, boot, force=force):
+                    checked.add(clu_id)
+                async_dispatcher_send(self.hass, self.signal)
+        return frozenset(checked)
 
-    async def _refresh_clu(self, clu_id: str, clu: GrentonClu, boot: datetime | None) -> None:
+    async def _refresh_clu(
+        self, clu_id: str, clu: GrentonClu, boot: datetime | None, *, force: bool = False,
+    ) -> bool:
+        recovered_version = None
         if clu_id in self._recovery_at:
-            version = self._post_boot_version(clu_id, boot) or await self._read_version(clu_id)
+            recovered_version = self._post_boot_version(clu_id, boot) or await self._read_version(clu_id)
             if boot != self._restarts.get(clu_id):
-                return
-            if version is None:
+                return False
+            if recovered_version is None:
                 self._version_retry_at[clu_id] = monotonic() + VERSION_RETRY_DELAY
-                return
-            self._versions[clu_id] = version
+                return False
+            self._versions[clu_id] = recovered_version
             self._recovery_at.pop(clu_id, None)
             self._version_retry_at.pop(clu_id, None)
-        if monotonic() < self._retry_at.get(clu_id, 0) or not self._needs_inventory(clu_id):
-            return
+        if not force and (monotonic() < self._retry_at.get(clu_id, 0) or not self._needs_inventory(clu_id)):
+            return False
 
         self._scheduled.discard(clu_id)
         profile = await read_clu_profile(clu, self.encryption)
         if profile is not None:
-            observed = self._version_sample(clu_id)
-            # Gate HTTP's cached CONFIG.JSON is usable only with live version feedback.
-            if (observed is None and clu.device_type == CLU_GATE_HTTP) or (
-                observed is not None and not same_version(observed, profile["fwVer"])
-            ):
+            observed = self._version_sample(clu_id) or recovered_version
+            # A manual check must confirm Gate HTTP's cached CONFIG.JSON against a live read.
+            needs_live_confirmation = clu.device_type == CLU_GATE_HTTP and (
+                observed is None or (force and recovered_version is None)
+            )
+            if needs_live_confirmation or (observed and not same_version(observed, profile["fwVer"])):
                 observed = await self._read_version(clu_id)
                 if observed is None or not same_version(observed, profile["fwVer"]):
                     profile = None
         if boot != self._restarts.get(clu_id):
-            return
+            return False
         if profile is None:
             self._confirmed_offers.pop(clu_id, None)
             self._retry_at[clu_id] = monotonic() + INVENTORY_RETRY_DELAY
-            return
+            return False
 
         saved = self.entry.data.get(CONF_CLU_INVENTORY, {})
         merged = merge_clu_profiles({clu_id: clu.serial_number}, saved, {clu_id: profile})
@@ -387,6 +444,7 @@ class FirmwareChecks:
             self.entry, data={**self.entry.data, CONF_CLU_INVENTORY: profiles}
         )
         async_register_clu_mac(self.hass, self.entry.entry_id, clu, profile)
+        return True
 
     async def _stop(self, _event) -> None:
         self._stop_listener = None
@@ -401,7 +459,7 @@ class FirmwareChecks:
             cancel()
         self._timers.clear()
         self._listeners.clear()
-        tasks = [task for task in (self._catalog_task, self._inventory_task) if task]
+        tasks = [task for task in (self._catalog_task, self._inventory_task, self._manual_task) if task]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

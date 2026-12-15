@@ -5,17 +5,20 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-import voluptuous as vol
+import probatio as vol
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
     ConfigEntry,
     ConfigSubentry,
-    ConfigSubentryFlow,
     SubentryFlowResult,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     BooleanSelector,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -23,6 +26,18 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.helpers.translation import async_get_translations
 
+from .clu_settings import (
+    CONF_REGISTRATION_INTERVAL,
+    CONF_SUBSCRIPTION_ID,
+    MAX_REGISTRATION_INTERVAL,
+    MAX_SUBSCRIPTION_ID,
+    MIN_REGISTRATION_INTERVAL,
+    MIN_SUBSCRIPTION_ID,
+    registration_interval,
+    subscription_id,
+    validate_registration_interval,
+    validate_subscription_id,
+)
 from .const import DOMAIN
 from .discovery.physical import (
     CONF_PHYSICAL_MODULES,
@@ -34,10 +49,26 @@ from .discovery.variables import (
     CONF_CLU_VARIABLE_INVENTORY,
     merge_clu_variable_inventory,
 )
+from .domain.device_types import CLU_Z_WAVE, clu_device_type
 from .domain.native_discovery import NativeModuleRecord
+from .entities.clu.clu_variables import (
+    CluVariableConfigurationSchema,
+    normalize_variable,
+    variable_definitions,
+    variable_options,
+)
 from .entity_groups import GROUP_TITLES, PHYSICAL
 from .entity_registry import async_remove_native_modules
 from .firmware.inventory import CONF_CLU_INVENTORY, merge_clu_profiles
+from .read_policy import (
+    CONF_CLU_READ_SETTINGS,
+    CONF_SLOW_READ_INTERVAL,
+    MAX_SLOW_READ_INTERVAL,
+    MIN_SLOW_READ_INTERVAL,
+    slow_read_interval,
+    validate_slow_read_interval,
+)
+from .subentry_flow import GrentonSettingsFlow
 
 CONF_REMOVE_DESELECTED = "remove_deselected"
 
@@ -92,11 +123,12 @@ class PhysicalDeviceSelection:
         }
 
 
-class GrentonPhysicalDevicesFlow(ConfigSubentryFlow):
-    """Refresh module inventory and select devices without the Object Manager PIN."""
+class GrentonPhysicalDevicesFlow(GrentonSettingsFlow):
+    """Discover devices and configure their controllers."""
 
     _discovery_task: asyncio.Task[PhysicalDiscovery] | None = None
     _selection: PhysicalDeviceSelection | None = None
+    _variable_id: str | None = None
 
     def _physical_subentry(self, entry: ConfigEntry) -> ConfigSubentry | None:
         if self.source == SOURCE_RECONFIGURE:
@@ -110,7 +142,10 @@ class GrentonPhysicalDevicesFlow(ConfigSubentryFlow):
         return await self.async_step_manage()
 
     async def async_step_manage(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        return self.async_show_menu(step_id="manage", menu_options=["discover_devices"])
+        menu = ["discover_devices"]
+        if self._configured_clus():
+            menu.append("clu_read_settings")
+        return self.async_show_menu(step_id="manage", menu_options=menu)
 
     async def async_step_discover_devices(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         if self._discovery_task is None:
@@ -184,3 +219,237 @@ class GrentonPhysicalDevicesFlow(ConfigSubentryFlow):
             step_id="select_devices",
             **self._selection.form(user_input, allow_removal=subentry is not None),
         )
+
+    def _configured_clus(self) -> dict[str, str]:
+        """Allow CLU configuration even while the integration is unloaded."""
+        return {
+            clu["id"]: clu.get("name", clu["id"])
+            for clu in self.config_entry.data.get("interface", {}).get("clus", [])
+        }
+
+    async def async_step_clu_read_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        clus = self._configured_clus()
+        errors = {}
+        if user_input is not None:
+            clu_id = user_input.get("clu_id")
+            if clu_id in clus:
+                self._clu_id = clu_id
+                return await self.async_step_clu_configuration()
+            errors["clu_id"] = "invalid_configuration"
+        return self.async_show_form(
+            step_id="clu_read_settings",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("clu_id"): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                SelectOptionDict(value=clu_id, label=f"{name} ({clu_id})")
+                                for clu_id, name in clus.items()
+                            ]
+                        )
+                    )
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_clu_configuration(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Group controller settings and variable management under one CLU."""
+        # HA menu headers do not receive placeholders; the description names
+        # the selected CLU instead.
+        return self.async_show_menu(
+            step_id="clu_configuration",
+            menu_options=["clu_read_interval", "clu_variables"],
+            description_placeholders={
+                "clu_name": self._configured_clus()[self._clu_id]
+            },
+        )
+
+    async def async_step_clu_read_interval(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        errors = {}
+        interval = slow_read_interval(self.config_entry.options, self._clu_id)
+        saved_subscription_id = subscription_id(self.config_entry.options, self._clu_id)
+        selected_subscription_id = saved_subscription_id
+        zwave = any(
+            clu["id"] == self._clu_id
+            and clu_device_type(str(clu.get("serialNumber", ""))) == CLU_Z_WAVE
+            for clu in self.config_entry.data.get("interface", {}).get("clus", [])
+        )
+        renewal = registration_interval(self.config_entry.options, self._clu_id)
+        if user_input is not None:
+            try:
+                interval = validate_slow_read_interval(
+                    user_input.get(CONF_SLOW_READ_INTERVAL)
+                )
+            except vol.Invalid:
+                errors[CONF_SLOW_READ_INTERVAL] = "invalid_configuration"
+            try:
+                selected_subscription_id = validate_subscription_id(
+                    user_input.get(CONF_SUBSCRIPTION_ID, saved_subscription_id)
+                )
+            except vol.Invalid:
+                errors[CONF_SUBSCRIPTION_ID] = "invalid_configuration"
+            if zwave:
+                try:
+                    renewal = validate_registration_interval(
+                        user_input.get(CONF_REGISTRATION_INTERVAL, renewal)
+                    )
+                except vol.Invalid:
+                    errors[CONF_REGISTRATION_INTERVAL] = "invalid_configuration"
+            if not errors:
+                runtime = getattr(self.config_entry, "runtime_data", None)
+                try:
+                    if runtime is not None:
+                        await runtime.coordinator.async_set_subscription_id(
+                            self._clu_id, selected_subscription_id
+                        )
+                        if zwave:
+                            await runtime.coordinator.async_set_registration_interval(
+                                self._clu_id, renewal
+                            )
+                        if interval != slow_read_interval(
+                            self.config_entry.options, self._clu_id
+                        ):
+                            await runtime.coordinator.async_set_slow_read_interval(
+                                self._clu_id, interval
+                            )
+                except HomeAssistantError:
+                    errors["base"] = "cannot_apply_configuration"
+                else:
+                    options = dict(self.config_entry.options)
+                    settings = dict(options.get(CONF_CLU_READ_SETTINGS, {}))
+                    settings[self._clu_id] = {
+                        **settings.get(self._clu_id, {}),
+                        CONF_SLOW_READ_INTERVAL: interval,
+                        CONF_SUBSCRIPTION_ID: selected_subscription_id,
+                    }
+                    if zwave:
+                        settings[self._clu_id][CONF_REGISTRATION_INTERVAL] = renewal
+                    options[CONF_CLU_READ_SETTINGS] = settings
+                    return self._save_options(options)
+        return self.async_show_form(
+            step_id="clu_read_interval",
+            last_step=True,
+            errors=errors,
+            description_placeholders={
+                "clu_name": self._configured_clus()[self._clu_id]
+            },
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_SLOW_READ_INTERVAL, default=interval
+                    ): NumberSelector(
+                        NumberSelectorConfig(
+                            min=MIN_SLOW_READ_INTERVAL,
+                            max=MAX_SLOW_READ_INTERVAL,
+                            step=1,
+                            mode=NumberSelectorMode.BOX,
+                            unit_of_measurement="s",
+                        )
+                    ),
+                    vol.Required(
+                        CONF_SUBSCRIPTION_ID, default=selected_subscription_id
+                    ): NumberSelector(
+                        NumberSelectorConfig(
+                            min=MIN_SUBSCRIPTION_ID,
+                            max=MAX_SUBSCRIPTION_ID,
+                            step=1,
+                            mode=NumberSelectorMode.BOX,
+                        )
+                    ),
+                    **({
+                        vol.Required(
+                            CONF_REGISTRATION_INTERVAL, default=renewal
+                        ): NumberSelector(
+                            NumberSelectorConfig(
+                                min=MIN_REGISTRATION_INTERVAL,
+                                max=MAX_REGISTRATION_INTERVAL,
+                                step=1,
+                                mode=NumberSelectorMode.BOX,
+                                unit_of_measurement="s",
+                            )
+                        ),
+                    } if zwave else {}),
+                }
+            ),
+        )
+
+    async def async_step_clu_variables(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick an existing variable on the selected CLU."""
+        variables = variable_definitions(self.config_entry, self._clu_id)
+        if not variables:
+            return self.async_abort(reason="no_clu_variables")
+        errors = {}
+        if user_input is not None:
+            variable_id = user_input.get("variable_id")
+            if variable_id not in variables:
+                errors["variable_id"] = "invalid_configuration"
+            else:
+                self._variable_id = variable_id
+                self._variable_current = variables[variable_id]
+                self.entity_config = {}
+                self.current_step_index = 0
+                return await self.async_step_configure_clu_variable()
+        return self.async_show_form(
+            step_id="clu_variables",
+            last_step=False,
+            description_placeholders={"clu_name": self._configured_clus()[self._clu_id]},
+            errors=errors,
+            data_schema=vol.Schema(
+                {
+                    vol.Required("variable_id"): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                SelectOptionDict(
+                                    value=key,
+                                    label=(
+                                        config["label"] if config["label"] == config["variable_name"]
+                                        else f"{config['label']} ({config['variable_name']})"
+                                    ),
+                                )
+                                for key, config in variables.items()
+                            ],
+                            sort=True,
+                        )
+                    )
+                }
+            ),
+        )
+
+    async def async_step_configure_clu_variable(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        variable_id = self._variable_id
+        if variable_id is None:
+            return self.async_abort(reason="no_clu_variables")
+        current = self._variable_current
+
+        async def apply(draft: dict[str, Any]) -> dict[str, Any]:
+            return variable_options(
+                self.config_entry.options,
+                self._clu_id,
+                variable_id,
+                normalize_variable({**draft, "variable_name": current["variable_name"]}),
+            )
+
+        return await self._async_edit_configuration(
+            CluVariableConfigurationSchema().steps,
+            current,
+            current.get("label") or self._configured_clus()[self._clu_id],
+            apply,
+            True,
+            user_input,
+            {},
+        )
+
+    # Variable forms share the widget value schema's step names.
+    async_step_configure_sensor_class = async_step_configure_clu_variable
+    async_step_configure_sensor_unit = async_step_configure_clu_variable

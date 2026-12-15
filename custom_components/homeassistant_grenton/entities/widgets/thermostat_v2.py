@@ -125,9 +125,11 @@ class GrentonEntityThermostatV2(
     def _log_context(self, *bindings: str) -> str:
         """Identify both the HA device and the actual Grenton read targets."""
         device = self.device_entry
+        info = self.device_info
+        info_name = info.name if info is not None else None
         device_name = (
             ((device.name_by_user or device.name) if device is not None else None)
-            or (info.get("name") if (info := self.device_info) else None)
+            or (info_name if isinstance(info_name, str) else None)
             or self.label
         )
         parts = [f"device={device_name!r}", f"widget={self.unique_id}"]

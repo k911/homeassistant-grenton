@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from homeassistant import components
 
 from custom_components.homeassistant_grenton.frontend import async_register_scene_editor
-from custom_components.homeassistant_grenton.options_flow import GrentonOptionsFlow
+from custom_components.homeassistant_grenton.widget_flow import GrentonWidgetsFlow
 
 
 def test_scene_editor_assets_register_once_for_multiple_config_entries():
@@ -59,13 +59,13 @@ def test_configuration_registers_selectors_if_frontend_was_unavailable_at_startu
         await async_register_scene_editor(hass)
         hass.http.async_register_static_paths.assert_not_awaited()
         hass.config.components.add("frontend")
-        flow = GrentonOptionsFlow()
+        flow = GrentonWidgetsFlow()
         flow.hass = hass
         with (
             patch.object(components, "frontend", frontend, create=True),
-            patch.object(GrentonOptionsFlow, "config_entry", SimpleNamespace(data={})),
+            patch.object(GrentonWidgetsFlow, "config_entry", SimpleNamespace(data={})),
         ):
-            result = await flow.async_step_init()
+            result = await flow.async_step_manage()
         assert result["type"] == "menu"
         assert "scene_editor_url" in hass.data["grenton"]
 
@@ -111,12 +111,12 @@ def test_opening_configuration_reannounces_assets_to_existing_browser_tabs():
     async def run():
         with (
             patch.object(components, "frontend", frontend, create=True),
-            patch.object(GrentonOptionsFlow, "config_entry", SimpleNamespace(data={})),
+            patch.object(GrentonWidgetsFlow, "config_entry", SimpleNamespace(data={})),
         ):
             await async_register_scene_editor(hass)
-            flow = GrentonOptionsFlow()
+            flow = GrentonWidgetsFlow()
             flow.hass = hass
-            await flow.async_step_init()
+            await flow.async_step_manage()
 
     asyncio.run(run())
     hass.http.async_register_static_paths.assert_awaited_once()

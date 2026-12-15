@@ -43,13 +43,13 @@ class NativeModule:
         )
         model = device.get("model")
         if device["bus"] == "TF-BUS" or (model and model.startswith("ZWAVE_GRENTON_")):
-            info["manufacturer"] = "Grenton"
+            info.manufacturer = "Grenton"
         if model:
-            info["model_id"] = model
+            info.model_id = model
         if version := device.get("firmware"):
-            info["sw_version"] = str(version)
+            info.sw_version = str(version)
         if rev := device.get("hardware_revision"):
-            info["hw_version"] = str(rev)
+            info.hw_version = str(rev)
         return info
 
     @property

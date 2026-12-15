@@ -10,7 +10,7 @@ from probatio import Invalid
 from test_clu_lifecycle import fixture
 from test_clu_scripts import make_entry, make_hass
 from test_clu_state import coordinator, make_clu
-from test_clu_variables import configure_manager, set_options
+from test_clu_variables import configure_subentry_manager, open_subentry, set_options
 from test_integration_configuration import fields
 from test_scene_configuration import ui_fields
 from test_thermostat_v2 import widget as thermostat_widget
@@ -29,6 +29,7 @@ from custom_components.homeassistant_grenton.entities.clu.clu_state import (
 from custom_components.homeassistant_grenton.domain.state_object import (
     GrentonVariableValueObject,
 )
+from custom_components.homeassistant_grenton.entity_groups import PHYSICAL, WIDGETS
 from custom_components.homeassistant_grenton.integration_config import RuntimeData
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
 from custom_components.homeassistant_grenton.read_policy import (
@@ -466,10 +467,10 @@ def test_clu_flow_preserves_options_and_changes_only_selected_clu_timer(tmp_path
         entry.runtime_data = RuntimeData(coord, [])
         coord._start_slow_tasks()
         old_tasks = coord._slow_tasks.copy()
-        manager = configure_manager(hass, entry)
-        menu = await manager.async_init(entry.entry_id)
+        manager = configure_subentry_manager(hass, entry)
+        menu = await open_subentry(manager, entry, PHYSICAL)
         assert menu["type"] == "menu"
-        assert menu["menu_options"] == ["clu_read_settings", "entity_list", "firmware_checks"]
+        assert menu["menu_options"] == ["discover_devices", "clu_read_settings"]
         form = await manager.async_configure(
             menu["flow_id"], {"next_step_id": "clu_read_settings"}
         )
@@ -492,7 +493,8 @@ def test_clu_flow_preserves_options_and_changes_only_selected_clu_timer(tmp_path
         result = await manager.async_configure(
             form["flow_id"], {"slow_read_interval": 120}
         )
-        assert result["type"] == "create_entry"
+        assert result["type"] == "abort"
+        assert result["reason"] == "reconfigure_successful"
         assert dict(entry.options) == {
             **original,
             "clu_read_settings": {
@@ -513,7 +515,7 @@ def test_clu_flow_preserves_options_and_changes_only_selected_clu_timer(tmp_path
             api.register_component_states.assert_not_awaited()
         hass.config_entries.async_schedule_reload.assert_not_called()
         # Reopen the other CLU: its own faster interval is retained.
-        reopened = await manager.async_init(entry.entry_id)
+        reopened = await open_subentry(manager, entry, PHYSICAL)
         reopened = await manager.async_configure(
             reopened["flow_id"], {"next_step_id": "clu_read_settings"}
         )
@@ -551,8 +553,8 @@ def test_value_flow_persists_read_mode_and_double_channels_remain_independent(
             config_entry=entry,
             suggested_object_id="front_door",
         )
-        manager = configure_manager(hass, entry)
-        form = await manager.async_init(entry.entry_id)
+        manager = configure_subentry_manager(hass, entry)
+        form = await open_subentry(manager, entry, WIDGETS)
         form = await manager.async_configure(
             form["flow_id"], {"next_step_id": "entity_list"}
         )
@@ -570,7 +572,8 @@ def test_value_flow_persists_read_mode_and_double_channels_remain_independent(
         if entity_type == "sensor":
             assert result["step_id"] == "configure_sensor_unit"
             result = await manager.async_configure(result["flow_id"], {})
-        assert result["type"] == "create_entry"
+        assert result["type"] == "abort"
+        assert result["reason"] == "reconfigure_successful"
         assert entry.options["entities"][entity.unique_id]["read_mode"] == "slow"
         hass.config_entries.async_schedule_reload.assert_called_once_with(
             entry.entry_id

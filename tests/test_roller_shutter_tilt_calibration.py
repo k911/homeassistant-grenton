@@ -1,15 +1,20 @@
 """Two-click slat measurements, native degree testing, and capability gating."""
 
 import asyncio
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
-from homeassistant.config_entries import OptionsFlowManager
+from homeassistant.config_entries import ConfigSubentryFlowManager
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from custom_components.homeassistant_grenton.domain.api.clu_messages.action import GrentonCluApiActionRequest
-from test_scene_configuration import make_flow, ui_fields
+from custom_components.homeassistant_grenton.entity_groups import WIDGETS
+from test_scene_configuration import (
+    assert_widget_settings_saved,
+    make_flow,
+    ui_fields,
+    widget_entry_storage,
+)
 from test_roller_shutter_configuration import (
     CLOCK, configured_shutter, finish_motor, observe_motor,
 )
@@ -24,9 +29,8 @@ def tilt_flow(tmp_path, direction='down', enabled=True):
     hass = HomeAssistant(str(tmp_path))
     entry = coord.config_entry
     entry.entry_id, entry.update_listeners = 'interface1', []
-    hass.config_entries = SimpleNamespace(async_get_known_entry=Mock(return_value=entry),
-        async_update_entry=Mock(return_value=True), async_schedule_reload=Mock())
-    flow.hass, flow.handler, flow.flow_id = hass, entry.entry_id, 'tilt-flow'
+    hass.config_entries = widget_entry_storage(entry)
+    flow.hass, flow.handler, flow.flow_id = hass, (entry.entry_id, WIDGETS), 'tilt-flow'
     flow.selected_entity_uid = entity.unique_id
     return entity, coord, values, commands, flow, entry_patch, hass
 
@@ -35,9 +39,9 @@ def tilt_flow(tmp_path, direction='down', enabled=True):
 @pytest.mark.parametrize('initial_lamel_ms', [0, 3000])
 def test_native_manager_two_click_measurement_then_degree_test_and_timeout_adjustment(tmp_path, direction, initial_lamel_ms):
     async def run():
-        entity, _, values, commands, flow, entry_patch, hass = tilt_flow(tmp_path, direction)
+        entity, coord, values, commands, flow, entry_patch, hass = tilt_flow(tmp_path, direction)
         values['10'] = initial_lamel_ms
-        manager = OptionsFlowManager(hass)
+        manager = ConfigSubentryFlowManager(hass)
         manager._async_add_flow_progress(flow)
         with entry_patch:
             await manager._async_handle_step(flow, 'entity_list', {'entity': entity.entity_id})
@@ -125,8 +129,8 @@ def test_native_manager_two_click_measurement_then_degree_test_and_timeout_adjus
                     **measured, f'configured_{direction}_ms': 25000, 'configured_lamel_ms': 4000}
                 await manager.async_configure(flow.flow_id, result['data_schema']({}))
                 result = await manager.async_configure(flow.flow_id, {'next_step_id': 'shutter_done'})
-                assert result['type'] == 'create_entry'
-                assert result['data']['entities'][entity.unique_id] == {'tilt_enabled': True}
+                assert_widget_settings_saved(result)
+                assert coord.config_entry.options['entities'][entity.unique_id] == {'tilt_enabled': True}
                 assert not any('execute(3' in command for command in commands)
         await hass.async_stop()
     asyncio.run(run())
@@ -156,7 +160,7 @@ def test_unchecked_tilt_support_uses_single_click_and_has_no_tilt_testing(tmp_pa
                 assert result['description_placeholders']['configured_down_ms'] == '21500'
                 assert set(ui_fields(result)) == {'total_ms'}
                 result = await flow.async_step_shutter_review({'total_ms': 27321})
-                assert result['type'] == 'create_entry'
+                assert_widget_settings_saved(result)
                 before = list(commands)
                 assert (await flow.async_step_shutter_calibrated())['menu_options'] == ['shutter_done']
                 for method in (flow.async_step_shutter_tilt_test, flow.async_step_shutter_tilt_adjust):
@@ -261,7 +265,7 @@ def test_review_can_be_discarded_or_saved_and_closed_while_motor_still_calibrate
                 if save:
                     assert result['step_id'] == 'shutter_calibrated'
                     result = await flow.async_step_shutter_done()
-                    assert result['type'] == 'create_entry'
+                    assert_widget_settings_saved(result)
                     flow.async_remove()
                     assert session.phase == 'saved'
                 else:
@@ -412,7 +416,7 @@ def test_direction_dialog_configures_tilt_support_and_timeout_without_moving(tmp
             entry.options = options
             return True
         hass.config_entries.async_update_entry.side_effect = update_entry
-        manager = OptionsFlowManager(hass)
+        manager = ConfigSubentryFlowManager(hass)
         manager._async_add_flow_progress(flow)
         with entry_patch:
             result = await manager._async_handle_step(flow, 'shutter_calibration', None)
@@ -574,7 +578,10 @@ def test_summary_rounds_only_editable_defaults_up_to_100_ms(
                 assert submitted == {'total_ms': rounded_travel}
                 assert result['description_placeholders']['measured_ms'] == str(travel)
             result = await flow.async_step_shutter_review(submitted)
-            assert result['type'] == ('menu' if enabled else 'create_entry')
+            if enabled:
+                assert result['type'] == 'menu'
+            else:
+                assert_widget_settings_saved(result)
             assert values['15'] == rounded_travel
             if enabled:
                 assert values['10'] == rounded_lamel

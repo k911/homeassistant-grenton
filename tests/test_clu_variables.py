@@ -1,22 +1,26 @@
-"""Native options flows and entity lifecycle for CLU project variables."""
+"""Device configuration flows and entity lifecycle for CLU project variables."""
 
 import asyncio
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from homeassistant.config_entries import OptionsFlowManager
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    SOURCE_USER,
+    ConfigSubentry,
+    ConfigSubentryFlowManager,
+)
 from homeassistant.data_entry_flow import InvalidData
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from test_clu_scripts import make_clu, make_entry, make_hass
 from test_clu_state import coordinator, register_platforms
 from test_integration_configuration import fields
 
-from custom_components.homeassistant_grenton.entity_registry import (
-    async_cleanup_orphans,
-    async_track_entity_reads,
+from custom_components.homeassistant_grenton.config_flow import GrentonConfigFlow
+from custom_components.homeassistant_grenton.discovery.variables import (
+    CONF_CLU_VARIABLE_INVENTORY,
 )
 from custom_components.homeassistant_grenton.domain.api.clu_messages.action import (
     GrentonCluApiActionRequest,
@@ -32,35 +36,66 @@ from custom_components.homeassistant_grenton.entities.clu.clu_variables import (
     GrentonCluVariableSwitch,
     custom_variable_entities,
 )
+from custom_components.homeassistant_grenton.entity_groups import PHYSICAL
+from custom_components.homeassistant_grenton.entity_registry import (
+    async_cleanup_orphans,
+    async_track_entity_reads,
+)
 from custom_components.homeassistant_grenton.integration_config import RuntimeData
-from custom_components.homeassistant_grenton.options_flow import GrentonOptionsFlow
-from custom_components.homeassistant_grenton.discovery.variables import CONF_CLU_VARIABLE_INVENTORY
 
 
 def set_options(entry, options):
     object.__setattr__(entry, "options", MappingProxyType(options))
 
 
-def configure_manager(hass, entry):
-    manager = OptionsFlowManager(hass)
-    manager.async_create_flow = AsyncMock(
-        side_effect=lambda *args, **kwargs: GrentonOptionsFlow()
-    )
-    hass.config_entries.options = manager
+def configure_subentry_manager(hass, entry):
+    manager = ConfigSubentryFlowManager(hass)
+    hass.config_entries.subentries = manager
+    _mock_options_storage(hass, entry)
+    return manager
+
+
+def _mock_options_storage(hass, entry):
     hass.config_entries.async_get_known_entry = lambda entry_id: entry
 
     def update(current, *, options):
+        if current.options == options:
+            return False
         set_options(current, options)
         return True
 
     hass.config_entries.async_update_entry = Mock(side_effect=update)
     hass.config_entries.async_schedule_reload = Mock()
-    return manager
 
 
-async def open_clu_variables(manager, entry):
-    """Manage variables directly through Configure CLU."""
-    form = await manager.async_init(entry.entry_id)
+async def open_subentry(manager, entry, subentry_type, *, source=SOURCE_RECONFIGURE):
+    subentry = next(
+        (subentry for subentry in entry.subentries.values() if subentry.subentry_type == subentry_type),
+        None,
+    )
+    if subentry is None:
+        subentry = ConfigSubentry(
+            subentry_type=subentry_type, title=subentry_type, unique_id=subentry_type,
+            data=MappingProxyType({}),
+        )
+        object.__setattr__(entry, "subentries", MappingProxyType({
+            **entry.subentries, subentry.subentry_id: subentry,
+        }))
+    context = {"source": source}
+    if source == SOURCE_RECONFIGURE:
+        context["subentry_id"] = subentry.subentry_id
+    with patch(
+        "homeassistant.config_entries._async_get_flow_handler", new_callable=AsyncMock,
+        return_value=GrentonConfigFlow,
+    ):
+        return await manager.async_init((entry.entry_id, subentry_type), context=context)
+
+
+async def open_clu_variables(manager, entry, *, source=SOURCE_RECONFIGURE):
+    """Manage variables through the Devices menu's Configure CLU action."""
+    form = await open_subentry(manager, entry, PHYSICAL, source=source)
+    assert form["step_id"] == "manage"
+    assert form["menu_options"] == ["discover_devices", "clu_read_settings"]
     form = await manager.async_configure(
         form["flow_id"], {"next_step_id": "clu_read_settings"}
     )
@@ -159,7 +194,7 @@ def test_native_clu_edit_discovered_variables_and_preserve_existing_options(tmp_
         await hass.async_block_till_done()
         assert payload_key not in coord._disabled_read_keys[clu.id]
         coord._apis[clu.id].execute_action = AsyncMock()
-        manager = configure_manager(hass, entry)
+        manager = configure_subentry_manager(hass, entry)
         initial = await open_clu_variables(manager, entry)
         assert initial["step_id"] == "clu_variables"
         assert set(fields(initial)) == {"variable_id"}
@@ -178,7 +213,8 @@ def test_native_clu_edit_discovered_variables_and_preserve_existing_options(tmp_
                 "grenton_type": "BOOLEAN",
             },
         )
-        assert result["type"] == "create_entry"
+        assert result["type"] == "abort"
+        assert result["reason"] == "reconfigure_successful"
         variables = entry.options["clu_variables"]["clu1"]
         assert variables["saved_id"] == {
             "variable_name": "Enabled",
@@ -227,7 +263,8 @@ def test_native_clu_edit_discovered_variables_and_preserve_existing_options(tmp_
         result = await manager.async_configure(
             flow["flow_id"], {"unit_of_measurement": "°C"}
         )
-        assert result["type"] == "create_entry"
+        assert result["type"] == "abort"
+        assert result["reason"] == "reconfigure_successful"
         assert set(entry.options["clu_variables"]["clu1"]) == {"saved_id", "runtime_only", variable_id}
         assert (
             entry.options["clu_variables"]["clu1"][variable_id]["read_mode"] == "slow"
@@ -257,7 +294,8 @@ def test_native_clu_edit_discovered_variables_and_preserve_existing_options(tmp_
             )
             assert flow["step_id"] == "configure_sensor_unit"
             result = await manager.async_configure(flow["flow_id"], {})
-            assert result["type"] == "create_entry"
+            assert result["type"] == "abort"
+            assert result["reason"] == "reconfigure_successful"
             assert not any(
                 "unit_of_measurement" in config
                 for config in entry.options["clu_variables"]["clu1"].values()
@@ -346,7 +384,7 @@ def test_manage_variables_without_runtime_or_controller_entity(tmp_path):
         original = {"clu_read_settings": {"clu2": {"slow_read_interval": 5}}}
         set_options(entry, original)
         hass = await make_hass(tmp_path, [entry])
-        manager = configure_manager(hass, entry)
+        manager = configure_subentry_manager(hass, entry)
         form = await open_clu_variables(manager, entry)
         form = await manager.async_configure(form["flow_id"], {"variable_id": "project_Enabled"})
         assert fields(form)["read_mode"]["default"] == "realtime"
@@ -357,7 +395,8 @@ def test_manage_variables_without_runtime_or_controller_entity(tmp_path):
                 "read_mode": "slow",
             },
         )
-        assert result["type"] == "create_entry"
+        assert result["type"] == "abort"
+        assert result["reason"] == "reconfigure_successful"
         variable_id, config = next(iter(entry.options["clu_variables"]["clu1"].items()))
         assert config["read_mode"] == "slow"
         form = await open_clu_variables(manager, entry)
@@ -404,9 +443,9 @@ def test_flow_validates_variable_selection_type_read_mode_and_unit(tmp_path):
         clu = make_clu("clu1")
         coord = coordinator(hass, entry, [clu])
         entry.runtime_data = RuntimeData(coord, [], clu_entities(coord, clu))
-        manager = configure_manager(hass, entry)
+        manager = configure_subentry_manager(hass, entry)
         entry.runtime_data.clu_entities[0].entity_id = "sensor.main_controller"
-        form = await manager.async_init(entry.entry_id)
+        form = await open_subentry(manager, entry, PHYSICAL)
         form = await manager.async_configure(
             form["flow_id"], {"next_step_id": "clu_read_settings"}
         )
@@ -641,7 +680,7 @@ def test_variables_share_their_controller_device_and_switch_writes_only_own_vari
     asyncio.run(run())
 
 
-def test_integration_entity_editor_uses_same_variable_schema_and_persistence(tmp_path):
+def test_devices_shortcut_edits_existing_variable_without_import_pin(tmp_path):
     async def run():
         entry = variable_entry()
         config = {
@@ -665,19 +704,13 @@ def test_integration_entity_editor_uses_same_variable_schema_and_persistence(tmp
         entities = clu_entities(coord, clu)
         entry.runtime_data = RuntimeData(coord, [], entities)
         platforms = await register_platforms(hass, entry)
-        manager = configure_manager(hass, entry)
-        controller, counter = entities[0], entities[-1]
-        form = await manager.async_init(entry.entry_id)
+        manager = configure_subentry_manager(hass, entry)
+        counter = entities[-1]
+        form = await open_clu_variables(manager, entry, source=SOURCE_USER)
+        choices = fields(form)["variable_id"]["selector"]["select"]["options"]
+        assert [choice["value"] for choice in choices] == ["counter"]
         form = await manager.async_configure(
-            form["flow_id"], {"next_step_id": "entity_list"}
-        )
-        choices = fields(form)["entity"]["selector"]["grenton_entity"][
-            "include_entities"
-        ]
-        assert set(choices) == {counter.entity_id}
-        assert controller.entity_id not in choices
-        form = await manager.async_configure(
-            form["flow_id"], {"entity": counter.entity_id}
+            form["flow_id"], {"variable_id": "counter"}
         )
         assert form["step_id"] == "configure_clu_variable"
         assert fields(form)["grenton_type"]["default"] == "INTEGER"
@@ -686,7 +719,8 @@ def test_integration_entity_editor_uses_same_variable_schema_and_persistence(tmp
             form["flow_id"],
             {"label": "Enabled", "grenton_type": "BOOLEAN"},
         )
-        assert result["type"] == "create_entry"
+        assert result["type"] == "abort"
+        assert result["reason"] == "reconfigure_successful"
         assert entry.options["clu_variables"]["clu1"]["counter"] == {
             "variable_name": "Counter",
             "label": "Enabled",

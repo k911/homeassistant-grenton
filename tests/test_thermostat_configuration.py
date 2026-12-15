@@ -2,17 +2,21 @@
 
 import asyncio
 from copy import deepcopy
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.components.climate import HVACAction, HVACMode
-from homeassistant.config_entries import OptionsFlowManager
+from homeassistant.config_entries import ConfigSubentryFlowManager
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from probatio import Invalid
 from test_on_off_configuration import coordinator
-from test_scene_configuration import make_flow, ui_fields
+from test_scene_configuration import (
+    assert_widget_settings_saved,
+    make_flow,
+    ui_fields,
+    widget_entry_storage,
+)
 from test_thermostat_v2 import payloads, widget
 
 from custom_components.homeassistant_grenton.entities.widgets.thermostat_configuration import (
@@ -27,6 +31,7 @@ from custom_components.homeassistant_grenton.domain.thermostat_schedule import (
 from custom_components.homeassistant_grenton.dto.widgets.thermostat_v2 import (
     GrentonWidgetThermostatV2Dto,
 )
+from custom_components.homeassistant_grenton.entity_groups import WIDGETS
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
 
 
@@ -136,9 +141,9 @@ def test_popup_can_disable_polling_without_schedule_feedback_or_clu_writes():
             assert draft["schedule_polling_enabled"] is True
             draft["schedule_polling_enabled"] = False
             result = await flow.async_step_configure_thermostat({"thermostat": draft})
-            assert result["type"] == "create_entry"
+            assert_widget_settings_saved(result)
             assert (
-                result["data"]["entities"][entity.unique_id]["schedule_polling_enabled"]
+                coord.config_entry.options["entities"][entity.unique_id]["schedule_polling_enabled"]
                 is False
             )
             assert not entity.schedule_polling_enabled
@@ -334,8 +339,8 @@ def test_popup_prefills_groups_and_saves_one_complete_week_without_changing_mode
                 {"time": "09:00", "temperature": 23.5},
             ]
             result = await flow.async_step_configure_thermostat({"thermostat": draft})
-            assert result["type"] == "create_entry"
-            assert result["data"]["entities"][entity.unique_id] == {
+            assert_widget_settings_saved(result)
+            assert coord.config_entry.options["entities"][entity.unique_id] == {
                 "cooling_enabled": True,
                 "schedule_polling_enabled": True,
             }
@@ -356,7 +361,7 @@ def test_popup_prefills_groups_and_saves_one_complete_week_without_changing_mode
     )
 
 
-def test_native_options_manager_sends_the_schedule_after_its_schema_validation(
+def test_native_subentry_manager_sends_the_schedule_after_its_schema_validation(
     tmp_path,
 ):
     """HA validates the selector before the integration's generic flow does."""
@@ -368,15 +373,10 @@ def test_native_options_manager_sends_the_schedule_after_its_schema_validation(
         entry.entry_id = "interface1"
         entry.update_listeners = []
         hass = HomeAssistant(str(tmp_path))
-        hass.config_entries = SimpleNamespace(
-            async_wait_initialized=AsyncMock(),
-            async_get_known_entry=Mock(return_value=entry),
-            async_update_entry=Mock(return_value=True),
-            async_schedule_reload=Mock(),
-        )
+        hass.config_entries = widget_entry_storage(entry)
         flow.hass = hass
-        flow.handler = entry.entry_id
-        manager = OptionsFlowManager(hass)
+        flow.handler = (entry.entry_id, WIDGETS)
+        manager = ConfigSubentryFlowManager(hass)
         manager._async_add_flow_progress(flow)
         with entry_patch:
             await manager._async_handle_step(
@@ -393,7 +393,7 @@ def test_native_options_manager_sends_the_schedule_after_its_schema_validation(
                 {"time": "09:00", "temperature": 23.5},
             ]
             result = await manager.async_configure(flow.flow_id, {"thermostat": draft})
-        assert result["type"] == "create_entry"
+        assert_widget_settings_saved(result)
         coord.execute_action.assert_awaited_once()
         written = coord.execute_action.await_args.args[0]
         assert written.index == "9"
@@ -432,7 +432,7 @@ def test_failed_schedule_save_keeps_draft_popup_open_and_does_not_save_cooling()
             # Cancelling the schedule edit after a failed write must discard it.
             draft["edit_schedule"] = False
             result = await flow.async_step_configure_thermostat({"thermostat": draft})
-            assert result["type"] == "create_entry"
+            assert_widget_settings_saved(result)
             assert entity.cooling_enabled
             assert coord.execute_action.await_count == 1
 

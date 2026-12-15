@@ -63,6 +63,8 @@ Supported CLUs also expose controller status and diagnostic entities, including 
 
 ### Firmware checks
 
+Open **Grenton → Configure → Check for updates now** to check the interface catalog and compare firmware for reachable CLUs and configured TF-BUS modules. The results list available updates and show how many devices could be checked.
+
 For CLU Z-Wave and Gate HTTP, open **Grenton → Configure → Firmware checks** to choose how often to check Grenton's stable catalog and when to check the local controller inventory. The defaults are a daily catalog check and an inventory check on Sunday at 04:00 in Home Assistant's time zone. The integration checks the installed version again after a controller restart.
 
 Home Assistant compares the installed firmware with the latest stable version for the controller's hardware, including when the public catalog omits the installed build. It compares major, minor, patch, and build numbers in that order. When the installed build is ahead of stable, such as a newer beta, the entity shows both versions and reports no update available. Install updates in Object Manager.
@@ -73,7 +75,7 @@ Configured TF-BUS modules have their own firmware update entities. Home Assistan
 
 ## Configure entities
 
-Open **Settings → Devices & services → Grenton → Configure → Configure entities**. Select an entity, optionally filtering by type.
+Open **Settings → Devices & services → Grenton → Configure widgets → Configure entities**. Select a widget entity, optionally filtering by type.
 
 - **Sensors and numbers:** choose a device class, unit and, for numbers, display mode. Choose **None** for no device class or unit; custom units and `%` are also available.
 - **Value widgets:** choose Sensor or Binary sensor. For binary sensors, positive values mean off by default; **Invert state** reverses the mapping. Missing values remain unknown.
@@ -125,7 +127,7 @@ missing controller MAC address.
 
 ### Discover and manage physical devices
 
-Open **Physical devices → Configure** and choose **Run devices discovery**.
+Open **Discover and configure devices** and choose **Run devices discovery**.
 The checklist shows modules with at least one supported native entity, including
 modules whose entities are all disabled. It preselects the enabled modules
 already configured. Check the modules you want Home Assistant to use and save.
@@ -148,7 +150,7 @@ shows a warning and can continue with widgets and controllers.
 
 ### Connection settings and CLU variables
 
-Under **Configure → Configure CLU**, select a controller:
+Under **Discover and configure devices → Configure CLU**, select a controller:
 
 - **Connection and polling:** set its polling interval (default **60 seconds**). Temperature readings use polling; other entities use realtime updates where the controller supports them. HTTP Gate uses polling. Shorter intervals increase network traffic.
 - **Edit variables** lets you configure the display name, type, and read mode of a discovered variable. Boolean variables appear as switches and other types appear as sensors. New discoveries start disabled. Enable a variable in Home Assistant's entity settings when you need it.

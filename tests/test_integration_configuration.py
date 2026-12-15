@@ -19,7 +19,8 @@ from custom_components.homeassistant_grenton.entity_registry import async_cleanu
 from custom_components.homeassistant_grenton.entities.clu.clu import GrentonCluEntity
 from custom_components.homeassistant_grenton.entities.clu.clu_variables import GrentonCluVariableSwitch
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
-from custom_components.homeassistant_grenton.options_flow import GrentonOptionsFlow
+from test_scene_configuration import assert_widget_settings_saved, make_widget_flow
+from custom_components.homeassistant_grenton.widget_flow import GrentonWidgetsFlow
 from custom_components.homeassistant_grenton.discovery.variables import CONF_CLU_VARIABLE_INVENTORY
 
 
@@ -32,7 +33,7 @@ def fields(result):
     }
 
 
-def test_integration_options_lists_all_widgets_and_preserves_sibling_configuration():
+def test_widget_flow_lists_all_widgets_and_preserves_sibling_configuration():
     async def run():
         coord = coordinator({"entities": {"other_0": {"entity_type": "light"}}})
         first = DeviceMapper.to_domain(widget(double=True), coord)
@@ -42,14 +43,21 @@ def test_integration_options_lists_all_widgets_and_preserves_sibling_configurati
         for device in (first, second):
             for entity in device.entities:
                 entity.entity_id = "switch." + entity.unique_id
-        coord.config_entry.runtime_data = SimpleNamespace(devices=[first, second])
+        variable = GrentonCluVariableSwitch(
+            coord, make_clu("clu1"), "status",
+            {"label": "Status", "variable_name": "Status", "grenton_type": "BOOLEAN"},
+        )
+        variable.entity_id = "switch.clu_status"
+        coord.config_entry.runtime_data = SimpleNamespace(
+            devices=[first, second], clu_entities=[variable],
+        )
         with patch.object(
-            GrentonOptionsFlow,
+            GrentonWidgetsFlow,
             "config_entry",
             new_callable=PropertyMock,
             return_value=coord.config_entry,
         ):
-            global_flow = GrentonOptionsFlow()
+            global_flow = make_widget_flow(coord.config_entry)
             result = await global_flow.async_step_entity_list()
             # HA cannot infer an initial value for integration-defined selectors.
             # The suggested empty string avoids that inference without choosing
@@ -58,15 +66,13 @@ def test_integration_options_lists_all_widgets_and_preserves_sibling_configurati
             with pytest.raises(Invalid):
                 result["data_schema"]({"entity": ""})
             assert (
-                len(
-                    fields(result)["entity"]["selector"]["grenton_entity"][
-                        "include_entities"
-                    ]
+                fields(result)["entity"]["selector"]["grenton_entity"]["include_entities"]
+                == sorted(
+                    entity.entity_id for device in (first, second) for entity in device.entities
                 )
-                == 3
             )
-            flow = GrentonOptionsFlow()
-            result = await flow.async_step_entity_list({"entity": "switch.missing"})
+            flow = make_widget_flow(coord.config_entry)
+            result = await flow.async_step_entity_list({"entity": variable.entity_id})
             assert result["reason"] == "entity_not_found"
             # A valid selection keeps the existing three ON_OFF forms.
             result = await flow.async_step_entity_list({"entity": "switch.office_1"})
@@ -82,9 +88,11 @@ def test_integration_options_lists_all_widgets_and_preserves_sibling_configurati
             result = await flow.async_step_configure_on_off_off_action(
                 {"action_off": off_draft}
             )
-            assert result["type"] == "create_entry"
-            assert set(result["data"]["entities"]) == {"other_0", "office_1"}
-            assert result["data"]["entities"]["other_0"] == {"entity_type": "light"}
+            assert_widget_settings_saved(result)
+            assert set(coord.config_entry.options["entities"]) == {"other_0", "office_1"}
+            assert coord.config_entry.options["entities"]["other_0"] == {
+                "entity_type": "light"
+            }
 
     asyncio.run(run())
 

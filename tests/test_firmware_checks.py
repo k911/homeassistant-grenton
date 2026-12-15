@@ -462,12 +462,9 @@ def test_gate_reads_saved_mac_without_requesting_an_inventory_refresh():
         flow.flow_id = "gate-options"
         flow.handler = "grenton"
         flow.context = {}
-        with (
-            patch.object(GrentonOptionsFlow, "config_entry", new_callable=PropertyMock, return_value=entry),
-            patch("custom_components.homeassistant_grenton.options_flow.async_register_scene_editor", new_callable=AsyncMock),
-        ):
+        with patch.object(GrentonOptionsFlow, "config_entry", new_callable=PropertyMock, return_value=entry):
             menu = await flow.async_step_init()
-        assert menu["menu_options"] == ["clu_read_settings", "entity_list", "firmware_checks"]
+        assert menu["menu_options"] == ["check_updates_now", "firmware_checks"]
 
     asyncio.run(run())
 

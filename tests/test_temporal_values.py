@@ -9,9 +9,15 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.helpers.translation import async_get_translations
-from test_clu_scripts import make_clu, make_entry, make_hass
+from test_clu_scripts import make_clu, make_hass
 from test_clu_state import coordinator, register_platforms
-from test_clu_variables import configure_manager, fields, set_options
+from test_clu_variables import (
+    configure_subentry_manager,
+    fields,
+    open_clu_variables,
+    set_options,
+    variable_entry,
+)
 from test_on_off_configuration import coordinator as widget_coordinator
 from test_value_v2_configuration import double_widget, widget
 
@@ -32,7 +38,7 @@ def test_clu_variable_unix_seconds_register_as_native_temporal_sensor(
     tmp_path, device_class, grenton_type
 ):
     async def run():
-        entry = make_entry()
+        entry = variable_entry()
         config = {
             "variable_name": "LastEvent",
             "label": "Last event",
@@ -107,7 +113,7 @@ def test_temporal_variable_flow_skips_units_and_discards_old_units(
     tmp_path, device_class
 ):
     async def run():
-        entry = make_entry()
+        entry = variable_entry()
         config = {
             "variable_name": "LastEvent",
             "label": "Last event",
@@ -120,14 +126,9 @@ def test_temporal_variable_flow_skips_units_and_discards_old_units(
         entity = GrentonCluVariableSensor(coord, clu, "last_event", config)
         entity.entity_id = "sensor.last_event"
         entry.runtime_data = RuntimeData(coord, [], [entity])
-        manager = configure_manager(hass, entry)
-        form = await manager.async_init(entry.entry_id)
-        form = await manager.async_configure(
-            form["flow_id"], {"next_step_id": "entity_list"}
-        )
-        form = await manager.async_configure(
-            form["flow_id"], {"entity": entity.entity_id}
-        )
+        manager = configure_subentry_manager(hass, entry)
+        form = await open_clu_variables(manager, entry)
+        form = await manager.async_configure(form["flow_id"], {"variable_id": "last_event"})
         form = await manager.async_configure(
             form["flow_id"], {"label": config["label"], "grenton_type": config["grenton_type"]}
         )
@@ -138,7 +139,7 @@ def test_temporal_variable_flow_skips_units_and_discards_old_units(
         result = await manager.async_configure(
             form["flow_id"], {"device_class": device_class}
         )
-        assert result["type"] == "create_entry"
+        assert (result["type"], result["reason"]) == ("abort", "reconfigure_successful")
         assert (
             entry.options["clu_variables"]["clu1"]["last_event"]["device_class"]
             == device_class

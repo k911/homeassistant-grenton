@@ -15,6 +15,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import DOMAIN
+from .domain.api.firmware_catalog import version_key
 from .domain.api.interface_catalog import (
     cached_catalog,
     fetch_catalog_archive,
@@ -35,6 +36,13 @@ class CatalogStatus:
 
 def catalog_version(name: str) -> str:
     return name.removesuffix(".zip").removeprefix("device-interfaces-")
+
+
+def catalog_version_is_newer(latest: str, installed: str) -> bool:
+    try:
+        return version_key(latest) > version_key(installed)
+    except ValueError:
+        return latest != installed
 
 
 class InterfaceCatalogCoordinator(DataUpdateCoordinator[CatalogStatus]):
@@ -87,13 +95,22 @@ class InterfaceCatalogCoordinator(DataUpdateCoordinator[CatalogStatus]):
         return CatalogStatus(installed, catalog_version(name))
 
     async def _async_update_data(self) -> CatalogStatus:
+        return await self._async_check_catalog(install_missing=True)
+
+    async def async_check_latest(self) -> CatalogStatus:
+        """Refresh the advertised catalog version without installing it."""
+        data = await self._async_check_catalog(install_missing=False)
+        self.async_set_updated_data(data)
+        return data
+
+    async def _async_check_catalog(self, *, install_missing: bool) -> CatalogStatus:
         async with self._lock:
             installed = await self.async_cached_catalog()
             session = async_get_clientsession(self.hass)
             try:
                 async with asyncio.timeout(15):
                     name = await fetch_catalog_name(session)
-                if installed is None:
+                if install_missing and installed is None:
                     data = await self._install(session, name)
                     self._reload_entries()
                     return data

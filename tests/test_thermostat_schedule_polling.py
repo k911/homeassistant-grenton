@@ -8,7 +8,7 @@ import pytest
 from test_clu_scripts import make_entry, make_hass
 from test_clu_state import coordinator, make_clu
 from test_clu_variables import set_options
-from test_scene_configuration import make_flow, ui_fields
+from test_scene_configuration import assert_widget_settings_saved, make_flow, ui_fields
 from test_thermostat_schedule import constant_week
 from test_thermostat_v2 import widget
 
@@ -542,7 +542,7 @@ def test_failed_editor_read_shows_error_and_sends_no_writes(tmp_path):
                 result = await flow.async_step_configure_thermostat(
                     {"thermostat": draft}
                 )
-                assert result["type"] == "create_entry"
+                assert_widget_settings_saved(result)
                 assert not entity.schedule_polling_enabled
             api.execute_action.assert_not_awaited()
         finally:

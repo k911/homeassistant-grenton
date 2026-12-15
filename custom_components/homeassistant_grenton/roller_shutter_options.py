@@ -1,4 +1,4 @@
-"""Native options-flow steps for user-directed shutter calibration."""
+"""Widget configuration steps for user-directed shutter calibration."""
 
 import logging
 
@@ -305,7 +305,7 @@ class RollerShutterOptionsMixin:
             else:
                 if session.tilt_enabled:
                     return await self.async_step_shutter_calibrated()
-                return self.async_create_entry(title='', data=entity.configuration_options())
+                return self._save_options(entity.configuration_options())
         configured = await self._shutter_configured_times()
         if configured is None:
             errors.setdefault('base', 'cannot_read_configuration')
@@ -379,7 +379,7 @@ class RollerShutterOptionsMixin:
         entity = self._shutter()
         if self._shutter_session.phase != 'saved':
             return self.async_abort(reason='calibration_expired')
-        return self.async_create_entry(title='', data=entity.configuration_options())
+        return self._save_options(entity.configuration_options())
 
     async def _shutter_prepare_tilt_test(self, next_step):
         if not self._shutter_tilt_test_available():

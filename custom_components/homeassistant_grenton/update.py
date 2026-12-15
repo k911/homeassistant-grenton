@@ -32,6 +32,7 @@ from .interface_updates import (
     CATALOG_ERRORS,
     InterfaceCatalogCoordinator,
     catalog_version,
+    catalog_version_is_newer,
 )
 
 
@@ -130,10 +131,7 @@ class GrentonInterfaceCatalogUpdate(CoordinatorEntity[InterfaceCatalogCoordinato
         return self.coordinator.data.latest
 
     def version_is_newer(self, latest_version: str, installed_version: str) -> bool:
-        try:
-            return version_key(latest_version) > version_key(installed_version)
-        except ValueError:
-            return latest_version != installed_version
+        return catalog_version_is_newer(latest_version, installed_version)
 
     async def async_install(self, version: str | None, backup: bool, **kwargs) -> None:
         try:

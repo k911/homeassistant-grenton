@@ -7,14 +7,18 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from probatio import Invalid
 from test_on_off_configuration import coordinator
 from test_roller_shutter_v3 import widget
-from test_scene_configuration import make_flow, ui_fields
+from test_scene_configuration import (
+    assert_widget_settings_saved,
+    make_flow,
+    ui_fields,
+    widget_entry_storage,
+)
 
 from custom_components.homeassistant_grenton.domain.api.clu_messages.action import GrentonCluApiActionRequest
-from custom_components.homeassistant_grenton.entities.widgets.roller_shutter_calibration import ShutterCalibration
 from custom_components.homeassistant_grenton.dto.widgets.roller_shutter_v3 import GrentonWidgetRollerShutterV3Dto
+from custom_components.homeassistant_grenton.entity_groups import WIDGETS
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
 
 
@@ -103,7 +107,7 @@ def test_shutter_menu_title_renders_without_placeholders(language):
         assert menu['step_id'] == 'shutter'
         translations = json.loads((Path(__file__).parents[1]
             / f'custom_components/homeassistant_grenton/translations/{language}.json').read_text()
-        )['options']['step'][menu['step_id']]
+        )['config_subentries'][WIDGETS]['step'][menu['step_id']]
         # HA passes description placeholders to menu descriptions, not titles.
         assert translations['title'].format() == {
             'en': 'Configure shutter', 'pl': 'Konfiguracja rolety/żaluzji',
@@ -154,10 +158,8 @@ def test_legacy_fallback_and_native_state_meanings():
     assert entity.extra_state_attributes['down_relay_active'] is False
 
 
-def test_manual_settings_are_visible_in_native_options_manager_and_saved_without_reload(tmp_path):
-    from types import SimpleNamespace
-    from unittest.mock import Mock
-    from homeassistant.config_entries import OptionsFlowManager
+def test_manual_settings_are_visible_in_native_subentry_manager_and_saved_without_reload(tmp_path):
+    from homeassistant.config_entries import ConfigSubentryFlowManager
     from homeassistant.core import HomeAssistant
     async def run():
         entity, coord, values, commands = configured_shutter()
@@ -166,11 +168,10 @@ def test_manual_settings_are_visible_in_native_options_manager_and_saved_without
         entry.entry_id = 'interface1'
         entry.update_listeners = []
         hass = HomeAssistant(str(tmp_path))
-        hass.config_entries = SimpleNamespace(async_get_known_entry=Mock(return_value=entry),
-            async_update_entry=Mock(return_value=True), async_schedule_reload=Mock())
-        flow.hass, flow.handler = hass, entry.entry_id
+        hass.config_entries = widget_entry_storage(entry)
+        flow.hass, flow.handler = hass, (entry.entry_id, WIDGETS)
         flow.flow_id = 'shutter-flow'
-        manager = OptionsFlowManager(hass)
+        manager = ConfigSubentryFlowManager(hass)
         manager._async_add_flow_progress(flow)
         with entry_patch:
             await manager._async_handle_step(flow, 'entity_list', {'entity': entity.entity_id})
@@ -179,8 +180,8 @@ def test_manual_settings_are_visible_in_native_options_manager_and_saved_without
             result = await manager.async_configure(flow.flow_id, {'tilt_enabled':True, 'lamel_move_timeout':1000,
                 'reverse_position':True, 'mechanical_offset':500,
                 'blinds_up_max_time':24000, 'blinds_down_max_time':25000})
-            assert result['type'] == 'create_entry'
-            assert result['data']['entities'][entity.unique_id] == {'tilt_enabled':True}
+            assert_widget_settings_saved(result)
+            assert entry.options['entities'][entity.unique_id] == {'tilt_enabled':True}
             hass.config_entries.async_schedule_reload.assert_not_called()
             assert values['16'] == 500 and values['13'] == 1
         await hass.async_stop()
@@ -198,9 +199,7 @@ def test_disabling_tilt_zeroes_native_timeout_and_survives_reload():
 
 @pytest.mark.parametrize('hidden_value', [None, 3000, 'stale invalid hidden input'])
 def test_native_flow_disabling_tilt_ignores_hidden_values_and_writes_zero(tmp_path, hidden_value):
-    from types import SimpleNamespace
-    from unittest.mock import Mock
-    from homeassistant.config_entries import OptionsFlowManager
+    from homeassistant.config_entries import ConfigSubentryFlowManager
     from homeassistant.core import HomeAssistant
     async def run():
         entity, coord, values, commands = configured_shutter(tilt=3000)
@@ -209,11 +208,10 @@ def test_native_flow_disabling_tilt_ignores_hidden_values_and_writes_zero(tmp_pa
         entry.entry_id = 'interface1'
         entry.update_listeners = []
         hass = HomeAssistant(str(tmp_path))
-        hass.config_entries = SimpleNamespace(async_get_known_entry=Mock(return_value=entry),
-            async_update_entry=Mock(return_value=True), async_schedule_reload=Mock())
-        flow.hass, flow.handler = hass, entry.entry_id
+        hass.config_entries = widget_entry_storage(entry)
+        flow.hass, flow.handler = hass, (entry.entry_id, WIDGETS)
         flow.flow_id = 'shutter-flow'
-        manager = OptionsFlowManager(hass)
+        manager = ConfigSubentryFlowManager(hass)
         manager._async_add_flow_progress(flow)
         with entry_patch:
             await manager._async_handle_step(flow, 'entity_list', {'entity':entity.entity_id})
@@ -224,8 +222,8 @@ def test_native_flow_disabling_tilt_ignores_hidden_values_and_writes_zero(tmp_pa
             if hidden_value is not None:
                 submitted['lamel_move_timeout'] = hidden_value
             result = await manager.async_configure(flow.flow_id, submitted)
-            assert result['type'] == 'create_entry'
-            assert result['data']['entities'][entity.unique_id] == {'tilt_enabled':False}
+            assert_widget_settings_saved(result)
+            assert entry.options['entities'][entity.unique_id] == {'tilt_enabled':False}
             assert values['10'] == 0 and not entity._tilt_enabled
             assert commands == ['ROLLER1:set(10,0)']
         await hass.async_stop()
@@ -326,14 +324,13 @@ def test_waiting_for_position_does_not_accept_an_initial_stale_idle_sample():
 
 
 def test_native_wait_loader_and_measurement_save_while_motor_runs(tmp_path):
-    from types import SimpleNamespace
-    from unittest.mock import Mock
     from homeassistant.core import HomeAssistant
     async def run():
         entity,coord,values,commands=configured_shutter(**{'7':50})
         observe_motor(entity,coord,values)
         flow,entry_patch=make_flow(coord,entity)
         hass=HomeAssistant(str(tmp_path));hass.config.language='pl'
+        hass.config_entries = widget_entry_storage(coord.config_entry)
         flow.hass=hass
         flow.flow_id = 'shutter-flow'
         with entry_patch:
@@ -360,7 +357,8 @@ def test_native_wait_loader_and_measurement_save_while_motor_runs(tmp_path):
                 result=await flow.async_step_shutter_stop_measurement()
                 assert result['step_id']=='shutter_review' and values['0']==4
                 result=await flow.async_step_shutter_review({'total_ms':27000})
-                assert result['type']=='create_entry' and values['14']==27000
+                assert_widget_settings_saved(result)
+                assert values['14'] == 27000
                 flow.async_remove()
                 await finish_motor(session,values)
                 assert session.phase=='saved' and values['14']==27000
@@ -370,9 +368,7 @@ def test_native_wait_loader_and_measurement_save_while_motor_runs(tmp_path):
 
 
 def test_native_manager_frontend_timer_and_popup_close_keep_firmware_running(tmp_path):
-    from types import SimpleNamespace
-    from unittest.mock import Mock
-    from homeassistant.config_entries import OptionsFlowManager
+    from homeassistant.config_entries import ConfigSubentryFlowManager
     from homeassistant.core import HomeAssistant
 
     async def run():
@@ -382,11 +378,10 @@ def test_native_manager_frontend_timer_and_popup_close_keep_firmware_running(tmp
         entry = coord.config_entry
         entry.entry_id, entry.update_listeners = 'interface1', []
         hass = HomeAssistant(str(tmp_path))
-        hass.config_entries = SimpleNamespace(async_get_known_entry=Mock(return_value=entry),
-            async_update_entry=Mock(return_value=True), async_schedule_reload=Mock())
-        flow.hass, flow.handler = hass, entry.entry_id
+        hass.config_entries = widget_entry_storage(entry)
+        flow.hass, flow.handler = hass, (entry.entry_id, WIDGETS)
         flow.flow_id = 'shutter-flow'
-        manager = OptionsFlowManager(hass)
+        manager = ConfigSubentryFlowManager(hass)
         manager._async_add_flow_progress(flow)
         with entry_patch:
             await manager._async_handle_step(flow, 'entity_list', {'entity': entity.entity_id})

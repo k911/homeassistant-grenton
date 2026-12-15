@@ -568,7 +568,7 @@ def test_physical_subentry_uses_existing_interface_and_applies_selection(tmp_pat
             run_step = getattr(flow, f"async_step_{step}")
             menu = await run_step()
             assert menu["type"] == FlowResultType.MENU
-            assert menu["menu_options"] == ["discover_devices"]
+            assert menu["menu_options"] == ["discover_devices", "clu_read_settings"]
             discover.assert_not_awaited()
             progress = await flow.async_step_discover_devices()
             assert progress["type"] == FlowResultType.SHOW_PROGRESS

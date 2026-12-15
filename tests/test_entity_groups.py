@@ -145,7 +145,7 @@ def test_read_tracking_uses_current_domain_for_reconfigured_widget(tmp_path, cur
 
 @pytest.mark.parametrize("language, widgets_title, physical_title", [
     ("en", "Widgets and virtual objects", "Physical devices"),
-    ("pl", "Widżety i wirtualne obiekty", "Urządzenia fizyczne"),
+    ("pl", "Widżety i wirtualne obiekty", "Urządzenia"),
 ])
 def test_group_setup_preserves_legacy_registry_and_cleans_unselected_placeholders(
     tmp_path, language, widgets_title, physical_title

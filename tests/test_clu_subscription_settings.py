@@ -8,13 +8,14 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 from probatio import Invalid
 from test_clu_scripts import make_entry, make_hass
-from test_clu_variables import configure_manager, set_options
+from test_clu_variables import configure_subentry_manager, open_subentry, set_options
 from test_integration_configuration import fields
 
 from custom_components.homeassistant_grenton.clu_settings import (
     subscription_id,
     validate_subscription_id,
 )
+from custom_components.homeassistant_grenton.entity_groups import PHYSICAL
 
 
 @pytest.mark.parametrize(
@@ -71,8 +72,8 @@ async def open_settings(tmp_path, options=None, runtime=None, *, zwave=False, cl
     hass = await make_hass(tmp_path, [entry])
     if runtime is not None:
         entry.runtime_data = SimpleNamespace(coordinator=runtime)
-    manager = configure_manager(hass, entry)
-    menu = await manager.async_init(entry.entry_id)
+    manager = configure_subentry_manager(hass, entry)
+    menu = await open_subentry(manager, entry, PHYSICAL)
     form = await manager.async_configure(
         menu["flow_id"], {"next_step_id": "clu_read_settings"}
     )
@@ -103,7 +104,8 @@ def test_native_clu_popup_defaults_to_one_and_persists_while_unloaded(tmp_path):
         result = await manager.async_configure(
             form["flow_id"], {"slow_read_interval": 120, "subscription_id": 69}
         )
-        assert result["type"] == "create_entry"
+        assert result["type"] == "abort"
+        assert result["reason"] == "reconfigure_successful"
         assert dict(entry.options) == {
             **original,
             "clu_read_settings": {
@@ -116,7 +118,7 @@ def test_native_clu_popup_defaults_to_one_and_persists_while_unloaded(tmp_path):
             },
         }
         hass.config_entries.async_schedule_reload.assert_not_called()
-        reopened = await manager.async_init(entry.entry_id)
+        reopened = await open_subentry(manager, entry, PHYSICAL)
         reopened = await manager.async_configure(
             reopened["flow_id"], {"next_step_id": "clu_read_settings"}
         )
@@ -143,11 +145,36 @@ def test_id_change_applies_only_to_the_selected_clu_without_restarting_timer(tmp
         result = await manager.async_configure(
             form["flow_id"], {"slow_read_interval": 60, "subscription_id": 69}
         )
-        assert result["type"] == "create_entry"
+        assert result["type"] == "abort"
+        assert result["reason"] == "reconfigure_successful"
         runtime.async_set_subscription_id.assert_awaited_once_with("clu1", 69)
         runtime.async_set_slow_read_interval.assert_not_awaited()
         assert entry.options["clu_read_settings"]["clu1"]["subscription_id"] == 69
         hass.config_entries.async_schedule_reload.assert_not_called()
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
+def test_saving_clu_settings_preserves_widget_options_changed_during_the_save(tmp_path):
+    async def run():
+        runtime = SimpleNamespace(
+            async_set_subscription_id=AsyncMock(),
+            async_set_slow_read_interval=AsyncMock(),
+        )
+        hass, entry, manager, form = await open_settings(tmp_path, runtime=runtime)
+        widget_options = {"widget_0": {"entity_type": "light"}}
+
+        async def save_widget_options(clu_id, subscription_id):
+            set_options(entry, {**entry.options, "entities": widget_options})
+
+        runtime.async_set_subscription_id.side_effect = save_widget_options
+        result = await manager.async_configure(
+            form["flow_id"], {"slow_read_interval": 60, "subscription_id": 69}
+        )
+        assert result["reason"] == "reconfigure_successful"
+        assert entry.options["entities"] == widget_options
+        assert entry.options["clu_read_settings"]["clu1"]["subscription_id"] == 69
         await hass.async_stop()
 
     asyncio.run(run())
@@ -166,7 +193,8 @@ def test_saving_unchanged_settings_reconciles_subscription_without_restarting_ti
         result = await manager.async_configure(
             form["flow_id"], {"slow_read_interval": 60, "subscription_id": 69}
         )
-        assert result["type"] == "create_entry"
+        assert result["type"] == "abort"
+        assert result["reason"] == "reconfigure_successful"
         runtime.async_set_subscription_id.assert_awaited_once_with("clu1", 69)
         runtime.async_set_slow_read_interval.assert_not_awaited()
         await hass.async_stop()
@@ -214,7 +242,8 @@ def test_unchanged_saved_id_repairs_runtime_drift_after_an_interrupted_save(tmp_
         result = await manager.async_configure(
             form["flow_id"], {"slow_read_interval": 60, "subscription_id": 1}
         )
-        assert result["type"] == "create_entry"
+        assert result["type"] == "abort"
+        assert result["reason"] == "reconfigure_successful"
         assert runtime.subscription_id == 1
         assert entry.options["clu_read_settings"]["clu1"]["subscription_id"] == 1
         runtime.async_set_subscription_id.assert_awaited_once_with("clu1", 1)
@@ -259,7 +288,8 @@ def test_old_polling_only_submissions_retain_the_saved_subscription_id(tmp_path)
         result = await manager.async_configure(
             form["flow_id"], {"slow_read_interval": 120}
         )
-        assert result["type"] == "create_entry"
+        assert result["type"] == "abort"
+        assert result["reason"] == "reconfigure_successful"
         assert entry.options["clu_read_settings"]["clu1"]["subscription_id"] == 69
         runtime.async_set_subscription_id.assert_awaited_once_with("clu1", 69)
         runtime.async_set_slow_read_interval.assert_awaited_once_with("clu1", 120)

@@ -3,22 +3,26 @@
 import asyncio
 
 import pytest
+from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER
 from homeassistant.data_entry_flow import InvalidData
 from homeassistant.helpers import entity_registry as er
 from test_clu_scripts import make_entry, make_hass
 from test_clu_state import coordinator, make_clu, register_platforms
 from test_clu_variables import (
-    configure_manager,
+    configure_subentry_manager,
     open_clu_variables,
+    open_subentry,
     set_options,
     variable_entry,
 )
 from test_integration_configuration import fields
+from test_scene_configuration import assert_widget_settings_saved
 from test_value_v2_configuration import double_widget, widget
 
 from custom_components.homeassistant_grenton.entities.clu.clu_variables import (
     custom_variable_entities,
 )
+from custom_components.homeassistant_grenton.entity_groups import WIDGETS
 from custom_components.homeassistant_grenton.integration_config import RuntimeData
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
 
@@ -51,10 +55,13 @@ def test_generic_widget_unit_flow_reloads_as_native_ha_sensor(
         coord = coordinator(hass, entry, [clu])
         device = DeviceMapper.to_domain(widget_factory(), coord)
         entry.runtime_data = RuntimeData(coord, [device])
+        manager = configure_subentry_manager(hass, entry)
+        form = await open_subentry(manager, entry, WIDGETS)
+        await coord._process_report(
+            clu.id, [coord._state_key(device.entities[0].state_object)], [96]
+        )
         platforms = await register_platforms(hass, entry)
         original_id = device.entities[0].entity_id
-        manager = configure_manager(hass, entry)
-        form = await manager.async_init(entry.entry_id)
         form = await manager.async_configure(
             form["flow_id"], {"next_step_id": "entity_list"}
         )
@@ -68,7 +75,7 @@ def test_generic_widget_unit_flow_reloads_as_native_ha_sensor(
         result = await manager.async_configure(
             form["flow_id"], {"unit_of_measurement": unit}
         )
-        assert result["type"] == "create_entry"
+        assert_widget_settings_saved(result)
         config = entry.options["entities"][device.entities[0].unique_id]
         assert "device_class" not in config
         assert config.get("unit_of_measurement") == expected
@@ -116,7 +123,7 @@ def test_generic_clu_variable_unit_saved_without_device_class(
         other = {"variable_name": "Other", "label": "Other", "grenton_type": "INTEGER"}
         set_options(entry, {"clu_variables": {"clu2": {"other": other}}})
         hass = await make_hass(tmp_path, [entry])
-        manager = configure_manager(hass, entry)
+        manager = configure_subentry_manager(hass, entry)
         form = await open_clu_variables(manager, entry)
         form = await manager.async_configure(form["flow_id"], {"variable_id": "project_Opening"})
         form = await manager.async_configure(
@@ -153,7 +160,8 @@ def test_generic_clu_variable_unit_saved_without_device_class(
     asyncio.run(run())
 
 
-def test_classified_sensor_rejects_custom_units_after_generic_sensor(tmp_path):
+@pytest.mark.parametrize("source", [SOURCE_USER, SOURCE_RECONFIGURE])
+def test_classified_sensor_rejects_custom_units_after_generic_sensor(tmp_path, source):
     async def run():
         entry = make_entry()
         set_options(
@@ -164,8 +172,11 @@ def test_classified_sensor_rejects_custom_units_after_generic_sensor(tmp_path):
         device = DeviceMapper.to_domain(widget(), coord)
         entry.runtime_data = RuntimeData(coord, [device])
         device.entities[0].entity_id = "sensor.opening"
-        manager = configure_manager(hass, entry)
-        form = await manager.async_init(entry.entry_id)
+        manager = configure_subentry_manager(hass, entry)
+        form = await open_subentry(manager, entry, WIDGETS, source=source)
+        assert form["step_id"] == "manage"
+        assert form["menu_options"] == ["entity_list"]
+        subentry_ids = tuple(entry.subentries)
         form = await manager.async_configure(
             form["flow_id"], {"next_step_id": "entity_list"}
         )
@@ -184,8 +195,12 @@ def test_classified_sensor_rejects_custom_units_after_generic_sensor(tmp_path):
         assert (
             entry.options["entities"]["front_door_0"]["unit_of_measurement"] == "steps"
         )
-        await manager.async_configure(form["flow_id"], {"unit_of_measurement": "°C"})
+        result = await manager.async_configure(
+            form["flow_id"], {"unit_of_measurement": "°C"}
+        )
+        assert_widget_settings_saved(result)
         assert entry.options["entities"]["front_door_0"]["unit_of_measurement"] == "°C"
+        assert tuple(entry.subentries) == subentry_ids
         await coord.async_shutdown()
         await hass.async_stop()
 

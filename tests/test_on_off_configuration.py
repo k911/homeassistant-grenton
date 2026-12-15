@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 import pytest
 from homeassistant.components.light import ColorMode, LightEntity
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.config_entries import ConfigEntry, OptionsFlowManager
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
@@ -30,7 +30,9 @@ from custom_components.homeassistant_grenton.dto.widgets.on_off_double import (
     GrentonWidgetOnOffDoubleDto,
 )
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
-from custom_components.homeassistant_grenton.options_flow import GrentonOptionsFlow
+from test_scene_configuration import assert_widget_settings_saved, make_widget_flow, widget_entry_storage
+from custom_components.homeassistant_grenton.entity_groups import WIDGETS
+from custom_components.homeassistant_grenton.widget_flow import GrentonWidgetsFlow
 
 
 def widget(double=False):
@@ -243,7 +245,7 @@ def test_widget_icon_is_a_fallback_to_independent_channel_icons(double):
     )
 
 
-def test_options_flow_validates_type_persists_it_and_schedules_reload(tmp_path):
+def test_widget_flow_validates_type_persists_it_and_schedules_reload(tmp_path):
     async def run():
         coord = coordinator({"other_option": True})
         device = DeviceMapper.to_domain(widget(), coord)
@@ -254,17 +256,12 @@ def test_options_flow_validates_type_persists_it_and_schedules_reload(tmp_path):
         entry.update_listeners = []
         entry.runtime_data = SimpleNamespace(devices=[device])
         hass = HomeAssistant(str(tmp_path))
-        hass.config_entries = SimpleNamespace(
-            async_wait_initialized=AsyncMock(),
-            async_get_known_entry=Mock(return_value=entry),
-            async_update_entry=Mock(return_value=True),
-            async_schedule_reload=Mock(),
-        )
-        flow = GrentonOptionsFlow()
+        hass.config_entries = widget_entry_storage(entry)
+        flow = make_widget_flow(coord.config_entry)
         flow.hass = hass
-        flow.handler = entry.entry_id
+        flow.handler = (entry.entry_id, WIDGETS)
         with patch.object(
-            GrentonOptionsFlow,
+            GrentonWidgetsFlow,
             "config_entry",
             new_callable=PropertyMock,
             return_value=entry,
@@ -291,26 +288,26 @@ def test_options_flow_validates_type_persists_it_and_schedules_reload(tmp_path):
             result = await flow.async_step_configure_on_off_off_action(
                 {"action_off": entity._config["action_off"]}
             )
-            assert result["data"]["other_option"] is True
-            assert result["data"]["entities"]["office_0"]["entity_type"] == "light"
-            assert set(result["data"]["entities"]["office_0"]) == {
+            assert_widget_settings_saved(result)
+            assert coord.config_entry.options["other_option"] is True
+            assert coord.config_entry.options["entities"]["office_0"]["entity_type"] == "light"
+            assert set(coord.config_entry.options["entities"]["office_0"]) == {
                 "entity_type",
                 "state",
                 "action_on",
                 "action_off",
             }
-            await OptionsFlowManager(hass).async_finish_flow(flow, result)
+
         hass.config_entries.async_schedule_reload.assert_called_once_with(
             entry.entry_id
         )
         # The newly mapped light remains configurable, including switching back.
-        coord.config_entry.options = result["data"]
         restored = DeviceMapper.to_domain(widget(), coord).entities[0]
         assert isinstance(restored, LightEntity)
         assert (
             restored._get_schema_instance().steps[0].step_id == "configure_on_off_state"
         )
-        assert restored._config == result["data"]["entities"]["office_0"]
+        assert restored._config == coord.config_entry.options["entities"]["office_0"]
 
     asyncio.run(run())
 
@@ -404,7 +401,8 @@ def test_entity_type_dialog_has_translations(language):
         / f"{language}.json"
     )
     data = json.loads(path.read_text())
-    assert data["options"]["step"]["configure_on_off_state"]["data"]["entity_type"]
+    steps = data["config_subentries"][WIDGETS]["step"]
+    assert steps["configure_on_off_state"]["data"]["entity_type"]
     assert set(data["selector"]["on_off_entity_types"]["options"]) == {
         "switch",
         "light",
@@ -530,9 +528,9 @@ def test_three_forms_show_current_values_and_retain_invalid_argument_draft():
         entity = device.entities[0]
         entity.entity_id = "switch.office"
         coord.config_entry.runtime_data = SimpleNamespace(devices=[device])
-        flow = GrentonOptionsFlow()
+        flow = make_widget_flow(coord.config_entry)
         with patch.object(
-            GrentonOptionsFlow,
+            GrentonWidgetsFlow,
             "config_entry",
             new_callable=PropertyMock,
             return_value=coord.config_entry,
@@ -588,7 +586,7 @@ def test_three_forms_show_current_values_and_retain_invalid_argument_draft():
             result = await flow.async_step_configure_on_off_off_action(
                 {"action_off": {**off_draft, "arguments": []}}
             )
-            assert result["type"] == "create_entry"
+            assert_widget_settings_saved(result)
             assert (
                 GrentonCluApiActionRequest.from_action(entity.action_on).payload
                 == "DOUT_0:execute(2, 1)"
@@ -682,9 +680,9 @@ def test_on_off_imports_separate_method_arguments_in_both_action_forms(entity_ty
         entity = device.entities[0]
         entity.entity_id = "switch.office"
         coord.config_entry.runtime_data = SimpleNamespace(devices=[device])
-        flow = GrentonOptionsFlow()
+        flow = make_widget_flow(coord.config_entry)
         with patch.object(
-            GrentonOptionsFlow,
+            GrentonWidgetsFlow,
             "config_entry",
             new_callable=PropertyMock,
             return_value=coord.config_entry,
@@ -719,7 +717,7 @@ def test_on_off_imports_separate_method_arguments_in_both_action_forms(entity_ty
             result = await flow.async_step_configure_on_off_off_action(
                 {"action_off": off_draft}
             )
-            coord.config_entry.options = result["data"]
+            assert_widget_settings_saved(result)
         restored = DeviceMapper.to_domain(dto, coord).entities[0]
         await restored.async_turn_on()
         await restored.async_turn_off()

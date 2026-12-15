@@ -6,7 +6,9 @@ from pathlib import Path
 
 import pytest
 from test_clu_scripts import make_entry, make_hass
-from test_clu_variables import configure_manager
+from test_clu_variables import configure_subentry_manager, open_subentry
+
+from custom_components.homeassistant_grenton.entity_groups import PHYSICAL
 
 
 @pytest.mark.parametrize("language", ["en", "pl"])
@@ -24,8 +26,8 @@ def test_clu_menu_header_needs_no_placeholders_and_description_identifies_select
             }
         )
         hass = await make_hass(tmp_path, [entry])
-        manager = configure_manager(hass, entry)
-        form = await manager.async_init(entry.entry_id)
+        manager = configure_subentry_manager(hass, entry)
+        form = await open_subentry(manager, entry, PHYSICAL)
         form = await manager.async_configure(
             form["flow_id"], {"next_step_id": "clu_read_settings"}
         )
@@ -37,7 +39,7 @@ def test_clu_menu_header_needs_no_placeholders_and_description_identifies_select
                 Path(__file__).parents[1]
                 / f"custom_components/homeassistant_grenton/translations/{language}.json"
             ).read_text()
-        )["options"]["step"][menu["step_id"]]
+        )["config_subentries"][PHYSICAL]["step"][menu["step_id"]]
         # HA's renderMenuHeader localizes without description_placeholders;
         # only renderMenuDescription receives them. A title placeholder would
         # reproduce the frontend's MISSING_VALUE failure here.

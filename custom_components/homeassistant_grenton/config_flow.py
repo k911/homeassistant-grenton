@@ -28,7 +28,7 @@ from .domain.api.object_manager import (
 from .domain.clu import GrentonClu
 from .domain.encryption import GrentonEncryption
 from .dto.mobile_interface import GrentonMobileInterfaceDto
-from .entity_groups import PHYSICAL
+from .entity_groups import PHYSICAL, WIDGETS
 from .firmware.inventory import CONF_CLU_INVENTORY, collect_setup_inventory
 from .mappers.device_mapper import DeviceMapper
 from .options_flow import GrentonOptionsFlow
@@ -37,6 +37,7 @@ from .physical_flow import (
     PhysicalDeviceSelection,
     async_physical_title,
 )
+from .widget_flow import GrentonWidgetsFlow
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
     @classmethod
     @callback
     def async_get_supported_subentry_types(cls, config_entry: ConfigEntry) -> dict[str, type[ConfigSubentryFlow]]:
-        return {PHYSICAL: GrentonPhysicalDevicesFlow}
+        return {PHYSICAL: GrentonPhysicalDevicesFlow, WIDGETS: GrentonWidgetsFlow}
     
     @staticmethod
     @callback
