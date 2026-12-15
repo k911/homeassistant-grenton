@@ -98,16 +98,21 @@ def test_update_check_options_show_progress_and_summary_without_saving_settings(
         assert "Dostępna jest aktualizacja katalogu." in catalog
         assert "](/config/updates)" in catalog
         firmware = values["firmware_summary"]
-        assert "Sprawdzone urządzenia **3 z 6**" in firmware
-        assert "Dostępne aktualizacje oprogramowania sprzętowego **2**" in firmware
-        assert "Niezweryfikowane urządzenia **3**" in firmware
-        assert "Sterowniki CLU bez pełnej listy urządzeń **1**" in firmware
-        assert "Main CLU (5.15.32-2647 → 5.16.03-2644)" in firmware
-        assert r"TF\-BUS 461000001 (1.2.13 → 2.0.1-2640A)" in firmware
+        stats, updates_heading, update_rows, unverified_heading, unverified_rows = firmware.split("\n\n")
+        assert "Sprawdzone urządzenia **3 z 6**" in stats
+        assert "Sterowniki CLU bez pełnej listy urządzeń **1**" in stats
+        assert updates_heading == "**Dostępne aktualizacje oprogramowania sprzętowego (2)**"
+        assert update_rows.splitlines() == [
+            "- Main CLU (5.15.32-2647 → 5.16.03-2644)",
+            r"- TF\-BUS 461000001 (1.2.13 → 2.0.1-2640A)",
+        ]
+        assert unverified_heading == "**Niezweryfikowane urządzenia (3)**"
+        zwave, offline_clu, cached_module = unverified_rows.splitlines()
+        assert r"Z\-WAVE 461000002 (ostatnia znana wersja **1\.2\.13**)" in zwave
+        assert "Katalog Grenton nie pozwala zweryfikować aktualizacji Z-Wave." in zwave
+        assert r"Offline CLU (ostatnia znana wersja **5\.15\.32\-2647**)" in offline_clu
+        assert r"TF\-BUS 461000003 (ostatnia znana wersja **1\.2\.13**)" in cached_module
         assert "Beta CLU" not in firmware
-        assert "Offline CLU" not in firmware
-        assert "461000002" not in firmware  # Z-Wave signature collisions cannot select a TF-BUS update.
-        assert "461000003" not in firmware  # Cached offline inventory is not compared.
         await manager.async_configure(flow_id, {})
         assert entry.options == settings
         runtime.interface_catalog.async_check_latest.assert_awaited_once()
@@ -124,6 +129,7 @@ def test_unavailable_catalogs_do_not_look_up_to_date(tmp_path):
         runtime.interface_catalog.async_check_latest.return_value = CatalogStatus(
             tmp_path / "device-interfaces-1.0.1-1001", None,
         )
+        runtime.firmware_checks.profiles["primary"]["modules"][1].pop("fwVer")
         runtime.firmware_checks.async_check_now.return_value = FirmwareCheckResult(False, frozenset())
         with _translation_loader():
             result = await async_check_updates(hass, runtime)
@@ -131,7 +137,8 @@ def test_unavailable_catalogs_do_not_look_up_to_date(tmp_path):
         assert "Could not check the latest catalog version." in result["catalog_summary"]
         assert "Could not check for firmware updates." in result["firmware_summary"]
         assert "Devices checked **0 of 6**" in result["firmware_summary"]
-        assert "Devices that could not be verified **6**" in result["firmware_summary"]
+        assert "**Unverified devices (6)**" in result["firmware_summary"]
+        assert r"Z\-WAVE 461000002 (firmware version unknown)" in result["firmware_summary"]
         await hass.async_stop()
 
     asyncio.run(run())

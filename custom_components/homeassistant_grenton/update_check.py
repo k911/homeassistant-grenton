@@ -81,6 +81,7 @@ def _firmware_summary(
     checked = 0
     incomplete_inventory = 0
     updates: list[str] = []
+    unverified: list[str] = []
     for clu_id, controller in checks.clus.items():
         profile = checks.profiles.get(clu_id)
         modules = (
@@ -88,39 +89,57 @@ def _firmware_summary(
             if profile else []
         )
         total += len(modules)
+        fresh_catalog = catalog if clu_id in checked_clus else None
         if controller.device_type == CLU_Z_WAVE and (
-            clu_id not in checked_clus or not profile or "modules" not in profile
+            fresh_catalog is None or not profile or "modules" not in profile
         ):
             incomplete_inventory += 1
-        if clu_id not in checked_clus or catalog is None:
-            continue
 
-        if (installed := checks.installed(clu_id)) and (latest := checks.latest(clu_id)):
+        reason = None
+        if catalog is not None:
+            reason = (
+                "firmware_inventory_not_confirmed" if fresh_catalog is None
+                else "firmware_comparison_unavailable"
+            )
+        installed = checks.installed(clu_id)
+        latest = checks.latest(clu_id) if fresh_catalog is not None else None
+        if installed and latest:
             checked += 1
             if version_key(latest) > version_key(installed):
                 updates.append(_version_line(controller.name, installed, latest))
+        else:
+            unverified.append(_unverified_line(translations, controller.name, installed, reason))
 
         for module in modules:
-            if (versions := _module_versions(catalog, module)) is None:
-                continue
-            checked += 1
-            installed, latest = versions
-            if module_version_is_newer(latest, installed):
-                configured = runtime.native_modules.get(module_identifier(clu_id, module["bus"], module["sn"]))
-                name = module_name(configured.inventory) if configured else f"{module['bus']} {module['sn']}"
-                updates.append(_version_line(name, installed, latest))
+            configured = runtime.native_modules.get(module_identifier(clu_id, module["bus"], module["sn"]))
+            name = module_name(configured.inventory) if configured else f"{module['bus']} {module['sn']}"
+            versions = _module_versions(fresh_catalog, module) if fresh_catalog is not None else None
+            if versions is None:
+                module_reason = (
+                    "firmware_zwave_unverified" if fresh_catalog is not None and module["bus"] == "Z-WAVE"
+                    else reason
+                )
+                installed = module.get("fwVer") or (configured.inventory.get("firmware") if configured else None)
+                unverified.append(_unverified_line(translations, name, installed, module_reason))
+            else:
+                checked += 1
+                installed, latest = versions
+                if module_version_is_newer(latest, installed):
+                    updates.append(_version_line(name, installed, latest))
 
     lines = [_text(translations, "firmware_checked", checked=checked, total=total)]
     if catalog is None:
         lines.append(_text(translations, "firmware_check_unavailable"))
-    elif checked:
-        lines.append(_text(translations, "firmware_updates", count=len(updates)))
-    if checked < total:
-        lines.append(_text(translations, "firmware_unavailable", count=total - checked))
+    elif checked and not updates:
+        lines.append(_text(translations, "firmware_no_updates"))
     if catalog is not None and incomplete_inventory:
         lines.append(_text(translations, "firmware_inventory_unavailable", count=incomplete_inventory))
-    summary = "\n".join(f"- {line}" for line in lines)
-    return summary + ("\n\n" + "\n".join(updates) if updates else "")
+
+    sections = ["\n".join(f"- {line}" for line in lines)]
+    for heading, devices in (("firmware_updates", updates), ("firmware_unavailable", unverified)):
+        if devices:
+            sections.extend((_text(translations, heading, count=len(devices)), "\n".join(devices)))
+    return "\n\n".join(sections)
 
 
 def _module_versions(catalog: FirmwareCatalog, module: CluModule) -> tuple[str, str] | None:
@@ -137,5 +156,20 @@ def _module_versions(catalog: FirmwareCatalog, module: CluModule) -> tuple[str, 
 
 
 def _version_line(name: str, installed: str, latest: str) -> str:
-    label = re.sub(r"([\\`*_{}\[\]()#+.!|<>-])", r"\\\1", " ".join(name.split()))
-    return f"- {label} ({firmware_display_version(installed)} → {firmware_display_version(latest)})"
+    return f"- {_markdown_text(name)} ({firmware_display_version(installed)} → {firmware_display_version(latest)})"
+
+
+def _unverified_line(
+    translations: dict[str, str], name: str, installed: str | None, reason: str | None,
+) -> str:
+    version = firmware_display_version(installed)
+    status = (
+        _text(translations, "firmware_last_known", version=_markdown_text(version))
+        if version else _text(translations, "firmware_version_unknown")
+    )
+    detail = f". {_text(translations, reason)}" if reason else ""
+    return f"- {_markdown_text(name)} ({status}){detail}"
+
+
+def _markdown_text(value: str) -> str:
+    return re.sub(r"([\\`*_{}\[\]()#+.!|<>-])", r"\\\1", " ".join(value.split()))
