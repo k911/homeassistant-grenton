@@ -204,6 +204,7 @@ class GrentonCluBusVoltage(GrentonCluStateEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.VOLTAGE
     _attr_native_unit_of_measurement = UnitOfElectricPotential.VOLT
     _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 2
 
     def __init__(self, coordinator: GrentonCoordinator, clu: GrentonClu) -> None:
         super().__init__(

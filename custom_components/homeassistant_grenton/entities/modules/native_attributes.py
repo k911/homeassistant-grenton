@@ -16,7 +16,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.const import EntityCategory
+from homeassistant.const import EntityCategory, UnitOfElectricPotential
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
 
@@ -108,6 +108,8 @@ class NativeReadout(NativeAttribute, SensorEntity):
         if not self.state_object.preserve_text and unit.casefold() not in _UNITLESS:
             self._attr_native_unit_of_measurement = unit
             self._attr_device_class = _SENSOR_CLASSES.get(unit)
+            if self._attr_device_class == SensorDeviceClass.VOLTAGE:
+                self._attr_suggested_display_precision = 2
             if self._attr_device_class is not None and self.entity_category is None:
                 self._attr_state_class = SensorStateClass.MEASUREMENT
 
@@ -164,10 +166,10 @@ class NativeNumber(NativeWritableAttribute, NumberEntity):
     entity_domain = "number"
     _attr_mode = NumberMode.BOX
 
-    def __init__(self, *args, unit: str, limits: tuple[float, float], **kwargs):
+    def __init__(self, *args, unit: str, limits: tuple[float, float], step: float, **kwargs):
         super().__init__(*args, **kwargs)
         self._attr_native_min_value, self._attr_native_max_value = limits
-        self._attr_native_step = 0.1 if any(not value.is_integer() for value in limits) else 1
+        self._attr_native_step = step
         if unit.casefold() not in _UNITLESS:
             self._attr_native_unit_of_measurement = unit
 
@@ -299,7 +301,15 @@ def native_attribute_entities(
                 if setter_limits is not None:
                     low, high = max(low, setter_limits[0]), min(high, setter_limits[1])
                 if low < high:
-                    entities.append(NativeNumber(*args, unit=unit, limits=(low, high), **kwargs))
+                    step = 0.1 if any(not value.is_integer() for value in (low, high)) else 1.0
+                    if (
+                        unit == UnitOfElectricPotential.VOLT
+                        and feature.get("type") == setter.get("type") == "num"
+                    ):
+                        step = 0.01
+                    entities.append(
+                        NativeNumber(*args, unit=unit, limits=(low, high), step=step, **kwargs)
+                    )
                     continue
         if binary:
             entities.append(NativeBinaryAttribute(*args, **kwargs))

@@ -455,6 +455,43 @@ def test_native_categories_follow_the_object_and_attribute(object_type, feature,
     assert readouts[0].entity_category == category
 
 
+@pytest.mark.parametrize(
+    ("unit", "feature_type", "setter_type", "expected_step", "expected_precision"),
+    [
+        ("V", "num", "num", 0.01, 2),
+        ("V", "int", "num", 1, 2),
+        ("V", "num", "int", 1, 2),
+        ("W", "num", "num", 1, None),
+    ],
+)
+def test_native_voltage_precision(unit, feature_type, setter_type, expected_step, expected_precision):
+    definition = ET.fromstring(f"""
+        <object name="AnalogOUT">
+          <interface>
+            <features>
+              <feature name="Value" index="0" get="true" set="true" range="0-10" type="{feature_type}" unit="{unit}"/>
+              <feature name="RawValue" index="4" get="true" set="false" type="num" unit="{unit}"/>
+            </features>
+            <methods>
+              <method index="0" call="set"><param type="{setter_type}" range="0-10"/></method>
+            </methods>
+          </interface>
+        </object>
+    """)
+    coordinator = Mock()
+    coordinator.get_value_for_component.return_value = 2.345
+    attributes = native_attribute_entities(
+        coordinator, uid="test", clu_id="clu1", object_name="AOU1234", label="Analog",
+        definition=definition, device_info=dr.DeviceInfo(),
+    )
+    output = next(entity for entity in attributes if isinstance(entity, NativeNumber))
+    readout = next(entity for entity in attributes if isinstance(entity, NativeReadout))
+
+    assert output.native_step == expected_step
+    assert readout.suggested_display_precision == expected_precision
+    assert readout.native_value == 2.345
+
+
 @pytest.mark.parametrize("step", ["user", "reconfigure"])
 @pytest.mark.parametrize("remove_deselected", [False, True])
 def test_physical_subentry_uses_existing_interface_and_applies_selection(tmp_path, step, remove_deselected):

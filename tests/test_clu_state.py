@@ -470,6 +470,7 @@ def test_bus_voltage_is_a_finite_measurement(tmp_path, value, expected):
         coord._apis[clu.id].poll_component_states = AsyncMock(return_value=[value])
         await coord._send_slow_poll(clu.id)
         assert voltage.native_value == expected
+        assert voltage.suggested_display_precision == 2
         assert voltage.entity_category == EntityCategory.DIAGNOSTIC
 
     asyncio.run(run())
