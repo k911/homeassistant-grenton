@@ -63,7 +63,7 @@ Create a virtual environment and install dependencies:
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -r tests/requirements.txt -r examples/cli/requirements.txt
+python -m pip install -r tests/requirements.txt ./cli
 ```
 
 ### 5. Testing & Quality
@@ -74,8 +74,8 @@ Run tests and checks before opening a PR:
 # Unit tests
 python -m pytest tests
 
-# Standalone CLI tests (run from the CLI directory for its local imports)
-(cd examples/cli && python -m pytest)
+# Standalone CLI tests
+python -m pytest cli/tests
 
 # Frontend regression tests (Node.js; no additional packages)
 node --test tests/*.test.mjs
@@ -84,7 +84,7 @@ node --test tests/*.test.mjs
 mypy
 
 # Linting
-ruff check custom_components/homeassistant_grenton examples/cli
+ruff check custom_components/homeassistant_grenton cli
 ```
 
 The integration suite uses mocked CLUs and does not move real devices. Check
@@ -99,6 +99,7 @@ on installation and everyday use.
 - `entities/` contains the Home Assistant implementations for widgets, CLUs, and physical modules.
 - `discovery/` scans the configured CLUs. `firmware/` contains firmware checks, inventory, and scheduling. Both use the shared inventory model in `domain/`.
 - `domain/api/` contains the wire protocol, UDP transport, and file parsers shared by the integration and CLI.
+- `cli/` is an installable Python subproject. Protocol code lives in the Home Assistant integration. The checkout launcher imports that source directly, and the CLI build includes it in standalone distributions.
 
 ### Commit Message Format
 

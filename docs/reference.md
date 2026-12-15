@@ -626,16 +626,16 @@ State, level and reset-reason sensors include `raw_value`; unrecognized codes
 remain unknown instead of receiving an invented label. Internal log (attribute 1
 on CLU_Z_WAVE) is currently available through the CLI only; Home Assistant does
 not poll it. Use the CLI's `fetch-values` or `watch-attribute` to inspect it.
-For example, from `examples/cli`:
+With the CLI installed, run the following command.
 
 ```bash
-python3 main.py watch-attribute --clu CLU_Z_WAVE_1 \
+grenton watch-attribute --clu CLU_Z_WAVE_1 \
   --attribute CLU1.0 --attribute CLU1.1 --output json
 ```
 
 This watches uptime and internal-log changes through subscriptions; it is
 separate from Home Assistant's slow polling. Use the imported CLU object ID
-from your configuration. More examples are in [the CLI README](../examples/cli/README.md).
+from your configuration. The CLI guide includes installation steps and more examples. [CLI guide](../cli/README.md)
 
 Unrecognized serial prefixes still get a Controller entity for script calls;
 only supported types get built-in attribute entities.

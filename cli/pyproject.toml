@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "grenton-cli"
+dynamic = ["version"]
+description = "Discover and diagnose Grenton controllers and devices"
+readme = "README.md"
+requires-python = ">=3.12"
+license-files = ["LICENSE"]
+dependencies = [
+    "aiohttp>=3.8",
+    "cryptography>=41",
+    "pydantic>=2.12.2",
+    "PyYAML>=6.0",
+    "voluptuous>=0.15",
+]
+
+[project.scripts]
+grenton = "grenton_cli.main:main"
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0"]
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = { attr = "grenton_cli.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["grenton_cli", "grenton_cli.*"]

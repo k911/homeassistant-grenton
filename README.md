@@ -188,7 +188,7 @@ Keep Object Manager and CLU services on a trusted local network; do not expose t
 ## Advanced use and development
 
 - [Device and protocol reference](docs/reference.md): detailed behavior, attribute bindings, schedule encoding and automation examples for `grenton.run_script`, `grenton.run_scene`, and `grenton.set_thermostat_schedule`.
-- [CLI guide](examples/cli/README.md) for running standalone diagnostics, inspecting attributes and variables, and downloading files.
+- [CLI guide](cli/README.md) for installing `grenton`, running diagnostics, inspecting attributes and variables, and downloading files.
 - [Contributing](CONTRIBUTING.md): development setup and test commands.
 - [Release notes](CHANGELOG.md).
 

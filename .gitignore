@@ -7,6 +7,10 @@ __pycache__/
 .DS_Store
 .venv/
 
+/cli/build/
+/cli/dist/
+/cli/src/*.egg-info/
+
 # Local Grenton exports, diagnostics and network captures
 /data.json
 mygrenton/data.json
