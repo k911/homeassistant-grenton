@@ -224,7 +224,7 @@ def module_catalog(catalog: Path, devices: Iterable[Mapping[str, object]]) -> Mo
         if (profile := hardware_profile(device)) is not None:
             requested.setdefault(profile[0], {})[profile] = device.get("bus") == "Z-WAVE"
     objects: dict[HardwareProfile, ObjectProfiles] = {}
-    analog_revision_fallback: dict[HardwareProfile, ObjectProfiles] = {}
+    latest_tfbus: dict[HardwareProfile, tuple[int, ObjectProfiles]] = {}
     generic_zwave: dict[HardwareProfile, ObjectProfiles] = {}
     names: dict[int, set[str]] = {}
     if not requested:
@@ -249,6 +249,7 @@ def module_catalog(catalog: Path, devices: Iterable[Mapping[str, object]]) -> Mo
         }
         if len(revisions) > 1:
             continue
+        descriptor_revision = next(iter(revisions), None)
         for firmware in root.findall("firmware"):
             try:
                 firmware_selector = (
@@ -258,24 +259,24 @@ def module_catalog(catalog: Path, devices: Iterable[Mapping[str, object]]) -> Mo
                 continue
             for profile, zwave in requested[hardware].items():
                 _, revision, firmware_type, firmware_api = profile
-                if revision not in revisions and (revisions or not zwave):
-                    # ANALOG_DIN rev 2 uses the same class and channel layout on
-                    # API 1, but the vendor descriptor is marked rev 1.
-                    if (
-                        zwave or profile != (25, 2, 2, 1)
-                        or root.get("name") != "ANALOG_DIN" or revisions != {1}
-                        or firmware_selector != (firmware_type, firmware_api)
-                    ):
+                exact_revision = descriptor_revision == revision or (zwave and descriptor_revision is None)
+                if firmware_selector == (firmware_type, firmware_api):
+                    if exact_revision:
+                        classes = objects.setdefault(profile, {})
+                    elif not zwave and descriptor_revision is not None:
+                        latest = latest_tfbus.get(profile)
+                        if latest is None or descriptor_revision > latest[0]:
+                            latest = latest_tfbus[profile] = (descriptor_revision, {})
+                        if descriptor_revision < latest[0]:
+                            continue
+                        classes = latest[1]
+                    else:
                         continue
-                    matching = analog_revision_fallback
-                elif firmware_selector == (firmware_type, firmware_api):
-                    matching = objects
-                elif zwave and firmware_selector == (firmware_type, 0xFF):
+                elif zwave and exact_revision and firmware_selector == (firmware_type, 0xFF):
                     # The Z-Wave catalog supplies generic API descriptors per product ID.
-                    matching = generic_zwave
+                    classes = generic_zwave.setdefault(profile, {})
                 else:
                     continue
-                classes = matching.setdefault(profile, {})
                 for native in firmware.findall("object"):
                     try:
                         native_class = int(native.get("class", ""))
@@ -285,8 +286,12 @@ def module_catalog(catalog: Path, devices: Iterable[Mapping[str, object]]) -> Mo
                     classes.setdefault(native_class, []).append(
                         CatalogObject(path.name, root.get("name"), channels, native)
                     )
+    newer_tfbus = {
+        profile: classes for profile, (revision, classes) in latest_tfbus.items()
+        if profile[1] > revision
+    }
     models = {hardware: next(iter(matches)) for hardware, matches in names.items() if len(matches) == 1}
-    return ModuleCatalog(generic_zwave | analog_revision_fallback | objects, models)
+    return ModuleCatalog(generic_zwave | newer_tfbus | objects, models)
 
 
 def catalog_objects(catalog: Path, devices: Iterable[Mapping[str, object]]) -> dict[HardwareProfile, ObjectProfiles]:

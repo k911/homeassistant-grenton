@@ -182,6 +182,24 @@ def test_serial_lookup_without_objects_only_reads_inventory():
     assert "objects" not in result
 
 
+@pytest.mark.parametrize("selection", [["device", "--device", "330010841"], ["devices"]])
+def test_discovery_names_hardware_without_a_compatible_object_interface(tmp_path, selection):
+    (tmp_path / "module_revision_1.xml").write_text(CATALOG)
+    inventory = {**INVENTORY, "tfbusDevices": [{**INVENTORY["tfbusDevices"][0], "fwApiVer": 3}]}
+    clu = SimpleNamespace(serial_number="221003443", name="Custom CLU")
+    args = create_parser().parse_args([
+        "discover", *selection, "--catalog", str(tmp_path), "--all-objects",
+    ])
+    with patch("grenton_cli.object_discovery.download_file", AsyncMock(
+        side_effect=[json.dumps(inventory).encode(), SOURCE],
+    )):
+        result, format_result = asyncio.run(_discover(args, clu, object()))
+
+    output = format_result(result)
+    assert "IO_MODULE_DIN_8  TF-BUS  330010841" in output
+    assert output.count("No unique catalog interface") == 2
+
+
 @pytest.mark.parametrize("all_objects", [False, True])
 def test_bulk_discovery_reads_each_file_once_and_groups_objects(tmp_path, capsys, all_objects):
     (tmp_path / "module_exact.xml").write_text(CATALOG)

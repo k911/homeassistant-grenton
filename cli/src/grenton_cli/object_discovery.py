@@ -9,16 +9,18 @@ from grenton_cli._protocol.domain.device_types import DEVICE_ATTRIBUTES
 from grenton_cli._protocol.domain.native_discovery import (
     IDENTIFIER as _IDENTIFIER,
     NUMBER as _NUMBER,
+    ModuleCatalog,
     ObjectProfiles,
     _check_hardware,
     active_source_lines as _active_source_lines,
-    catalog_objects as _catalog_objects,
+    catalog_model,
     clu_descriptor as _clu_descriptor,
     find_object as find_object,
     hardware_metadata as _hardware_metadata,
     hardware_profile as _hardware_profile,
     inventory_devices,
     lua_number as _lua_number,
+    module_catalog,
     native_attributes as _native_attributes,
     native_interface as _native_interface,
     native_methods as _native_methods,
@@ -43,12 +45,13 @@ def _inventory_devices(inventory: bytes, clu_serial: str) -> list[dict]:
     return inventory_devices(_read_inventory(inventory, clu_serial))
 
 
-def _enrich_device(device: dict, objects: list[dict], catalog: ObjectProfiles) -> None:
-    models = {entry.model for entries in catalog.values() for entry in entries if entry.model}
-    if len(models) == 1:
-        device["model"] = next(iter(models))
+def _enrich_device(device: dict, objects: list[dict], catalog: ModuleCatalog) -> ObjectProfiles:
+    if model := catalog_model(catalog, device):
+        device["model"] = model
+    profile = catalog.objects.get(_hardware_profile(device), {})
     for obj in objects:
-        obj["interface"] = _native_interface(catalog, obj)
+        obj["interface"] = _native_interface(profile, obj)
+    return profile
 
 
 async def discover_object(
@@ -79,10 +82,9 @@ async def discover_object(
         project = _read_project(await read(r"a:\OM.LUA"))
         related = _objects_for_device(project, device)
 
-    catalog_objects = _catalog_objects(catalog, [device]) if catalog is not None else {}
-    profile = catalog_objects.get(_hardware_profile(device), {})
+    profile: ObjectProfiles = {}
     if catalog is not None:
-        _enrich_device(device, related, profile)
+        profile = _enrich_device(device, related, module_catalog(catalog, [device]))
     result = {
         "clu": {"name": clu.name, "serial": clu.serial_number},
         "object": obj,
@@ -109,7 +111,7 @@ async def discover_devices(
         )
         project = _read_project(source)
 
-    catalog_objects = _catalog_objects(catalog, devices) if catalog is not None else {}
+    descriptors = module_catalog(catalog, devices) if catalog is not None else None
     serial_counts = Counter(device["serial"] for device in devices)
     for device in devices:
         objects = []
@@ -122,9 +124,8 @@ async def discover_devices(
             except ValueError as error:
                 device["object_error"] = str(error)
             device["objects"] = objects
-        if catalog is not None:
-            profile = catalog_objects.get(_hardware_profile(device), {})
-            _enrich_device(device, objects, profile)
+        if descriptors is not None:
+            _enrich_device(device, objects, descriptors)
 
     return {"clu": {"name": clu.name, "serial": clu.serial_number}, "devices": devices}
 

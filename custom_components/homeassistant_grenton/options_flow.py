@@ -55,7 +55,7 @@ class GrentonOptionsFlow(OptionsFlow):
             if runtime is None:
                 return self.async_abort(reason="update_check_unavailable")
             self._update_check_task = entry.async_create_background_task(
-                self.hass, async_check_updates(runtime), "Grenton manual update check",
+                self.hass, async_check_updates(self.hass, runtime), "Grenton manual update check",
             )
         if not self._update_check_task.done():
             return self.async_show_progress(

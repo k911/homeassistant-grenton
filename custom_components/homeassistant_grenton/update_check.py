@@ -3,16 +3,27 @@
 import asyncio
 import re
 
-from .discovery.physical import module_name
-from .domain.api.firmware_catalog import firmware_display_version
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.translation import async_get_translations
+
+from .const import DOMAIN
+from .discovery.physical import module_identifier, module_name
+from .domain.api.firmware_catalog import (
+    FirmwareCatalog,
+    compatible_release,
+    firmware_display_version,
+    module_version_is_newer,
+    version_key,
+)
+from .domain.device_types import CLU_Z_WAVE
+from .domain.module_inventory import CluModule
 from .firmware.checks import FirmwareCheckResult
 from .integration_config import RuntimeData
 from .interface_updates import CatalogStatus, catalog_version, catalog_version_is_newer
-from .update import GrentonFirmwareUpdate, GrentonModuleFirmwareUpdate
 
 
-async def async_check_updates(runtime: RuntimeData) -> dict[str, str]:
-    """Refresh both catalogs and compare the firmware supported by this entry."""
+async def async_check_updates(hass: HomeAssistant, runtime: RuntimeData) -> dict[str, str]:
+    """Refresh both catalogs and compare firmware from the controller inventory."""
     catalog = runtime.interface_catalog
     firmware = runtime.firmware_checks
     async with asyncio.TaskGroup() as tasks:
@@ -20,61 +31,111 @@ async def async_check_updates(runtime: RuntimeData) -> dict[str, str]:
         firmware_task = (
             tasks.create_task(firmware.async_check_now()) if firmware and firmware.clus else None
         )
+        translations = tasks.create_task(async_get_translations(
+            hass, hass.config.language, "common", {DOMAIN},
+        ))
 
     return {
-        **_catalog_summary(catalog_task.result() if catalog_task else None),
-        **_firmware_summary(runtime, firmware_task.result() if firmware_task else None),
+        "catalog_summary": _catalog_summary(
+            catalog_task.result() if catalog_task else None, translations.result(),
+        ),
+        "firmware_summary": _firmware_summary(
+            runtime, firmware_task.result() if firmware_task else None, translations.result(),
+        ),
     }
 
 
-def _catalog_summary(data: CatalogStatus | None) -> dict[str, str]:
+def _text(translations: dict[str, str], key: str, **values: int | str) -> str:
+    return translations[f"component.{DOMAIN}.common.update_check.{key}"].format(**values)
+
+
+def _catalog_summary(data: CatalogStatus | None, translations: dict[str, str]) -> str:
     installed = catalog_version(data.installed.name) if data and data.installed else None
     latest = data.latest if data else None
-    has_update = latest is not None and (
-        installed is None or catalog_version_is_newer(latest, installed)
-    )
-    return {
-        "catalog_installed": installed or "—",
-        "catalog_latest": latest or "—",
-        "catalog_updates": str(int(has_update)) if latest else "—",
-    }
-
-
-def _firmware_summary(runtime: RuntimeData, result: FirmwareCheckResult | None) -> dict[str, str]:
-    devices = [
-        entity for entity in (*runtime.clu_entities, *runtime.physical_entities)
-        if isinstance(entity, (GrentonFirmwareUpdate, GrentonModuleFirmwareUpdate))
+    lines = [
+        _text(translations, "catalog_installed", version=installed)
+        if installed else _text(translations, "catalog_not_installed")
     ]
-    updates: list[str] = []
-    checked = 0
-    if result is not None and result.catalog_available:
-        for entity in devices:
-            if isinstance(entity, GrentonModuleFirmwareUpdate):
-                inventory = entity.module.inventory
-                if inventory["clu_id"] not in result.checked_clus:
-                    continue
-                installed = firmware_display_version(entity.checks.module_installed(
-                    inventory, entity.signature, allow_cached=False,
-                ))
-                name = module_name(inventory)
+    if latest is None:
+        lines.append(_text(translations, "catalog_check_unavailable"))
+    else:
+        lines.append(_text(translations, "catalog_latest", version=latest))
+        if installed is not None:
+            if catalog_version_is_newer(latest, installed):
+                lines.append(_text(translations, "catalog_update_available", updates_url="/config/updates"))
             else:
-                if entity.clu_id not in result.checked_clus:
-                    continue
-                installed = entity.installed_version
-                name = entity.checks.clus[entity.clu_id].name
-            if not installed or not (latest := entity.latest_version):
+                lines.append(_text(translations, "catalog_no_update"))
+    return "\n".join(f"- {line}" for line in lines)
+
+
+def _firmware_summary(
+    runtime: RuntimeData, result: FirmwareCheckResult | None, translations: dict[str, str],
+) -> str:
+    checks = runtime.firmware_checks
+    if checks is None or not checks.clus:
+        return _text(translations, "firmware_no_devices")
+
+    catalog = checks.catalog if result and result.catalog_available else None
+    checked_clus = result.checked_clus if catalog and result else frozenset()
+    total = len(checks.clus)
+    checked = 0
+    incomplete_inventory = 0
+    updates: list[str] = []
+    for clu_id, controller in checks.clus.items():
+        profile = checks.profiles.get(clu_id)
+        modules = (
+            profile.get("modules", profile.get("tfbus_modules", profile.get("zwave_modules", [])))
+            if profile else []
+        )
+        total += len(modules)
+        if controller.device_type == CLU_Z_WAVE and (
+            clu_id not in checked_clus or not profile or "modules" not in profile
+        ):
+            incomplete_inventory += 1
+        if clu_id not in checked_clus or catalog is None:
+            continue
+
+        if (installed := checks.installed(clu_id)) and (latest := checks.latest(clu_id)):
+            checked += 1
+            if version_key(latest) > version_key(installed):
+                updates.append(_version_line(controller.name, installed, latest))
+
+        for module in modules:
+            if (versions := _module_versions(catalog, module)) is None:
                 continue
             checked += 1
-            if entity.version_is_newer(latest, installed):
-                updates.append(f"- {_markdown_text(name)} ({installed} → {latest})")
-    return {
-        "firmware_total": str(len(devices)),
-        "firmware_checked": str(checked),
-        "firmware_updates": str(len(updates)) if not devices or (result and result.catalog_available) else "—",
-        "firmware_unavailable": str(len(devices) - checked),
-        "firmware_update_list": "\n\n" + "\n".join(updates) if updates else "",
-    }
+            installed, latest = versions
+            if module_version_is_newer(latest, installed):
+                configured = runtime.native_modules.get(module_identifier(clu_id, module["bus"], module["sn"]))
+                name = module_name(configured.inventory) if configured else f"{module['bus']} {module['sn']}"
+                updates.append(_version_line(name, installed, latest))
+
+    lines = [_text(translations, "firmware_checked", checked=checked, total=total)]
+    if catalog is None:
+        lines.append(_text(translations, "firmware_check_unavailable"))
+    elif checked:
+        lines.append(_text(translations, "firmware_updates", count=len(updates)))
+    if checked < total:
+        lines.append(_text(translations, "firmware_unavailable", count=total - checked))
+    if catalog is not None and incomplete_inventory:
+        lines.append(_text(translations, "firmware_inventory_unavailable", count=incomplete_inventory))
+    summary = "\n".join(f"- {line}" for line in lines)
+    return summary + ("\n\n" + "\n".join(updates) if updates else "")
 
 
-def _markdown_text(name: str) -> str:
-    return re.sub(r"([\\`*_{}\[\]()#+.!|<>-])", r"\\\1", " ".join(name.split()))
+def _module_versions(catalog: FirmwareCatalog, module: CluModule) -> tuple[str, str] | None:
+    # The firmware list identifies TF-BUS hardware, not Z-Wave vendors and products.
+    if module["bus"] != "TF-BUS" or not (installed := module.get("fwVer")):
+        return None
+    hardware_type = module.get("hwType")
+    revision = module.get("hwVer")
+    firmware_type = module.get("fwType")
+    if hardware_type is None or revision is None or firmware_type is None:
+        return None
+    latest = compatible_release(catalog, (hardware_type, revision, firmware_type), installed, allow_release_only=True)
+    return (installed, latest) if latest else None
+
+
+def _version_line(name: str, installed: str, latest: str) -> str:
+    label = re.sub(r"([\\`*_{}\[\]()#+.!|<>-])", r"\\\1", " ".join(name.split()))
+    return f"- {label} ({firmware_display_version(installed)} → {firmware_display_version(latest)})"

@@ -38,6 +38,7 @@ class CluProfile(TypedDict):
     read_at: str
     modules: NotRequired[list[CluModule]]
     tfbus_modules: NotRequired[list[CluModule]]
+    zwave_modules: NotRequired[list[CluModule]]
     mac: NotRequired[str]
 
 
@@ -146,6 +147,8 @@ def clu_profile(
             profile["modules"] = modules.firmware_records()
         elif "TF-BUS" in modules.buses:
             profile["tfbus_modules"] = modules.firmware_records()
+        elif "Z-WAVE" in modules.buses:
+            profile["zwave_modules"] = modules.firmware_records()
     if mac := _normalized_mac(report.get("mac")):
         profile["mac"] = mac
     return profile

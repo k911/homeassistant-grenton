@@ -3,18 +3,22 @@
 import asyncio
 import io
 import json
+import logging
+from datetime import timedelta
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 import pytest
+from homeassistant.components.update import UpdateEntityFeature
 from homeassistant.config_entries import ConfigEntries, ConfigEntryState, ConfigSubentry
 from homeassistant.const import EntityCategory
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_platform import EntityPlatform
 from test_clu_scripts import make_entry, make_hass
 from test_clu_state import make_clu
 from test_object_manager_api import import_interface
@@ -36,6 +40,7 @@ from custom_components.homeassistant_grenton.interface_updates import async_get_
 from custom_components.homeassistant_grenton.discovery.physical import (
     CONF_PHYSICAL_MODULES,
     PhysicalDiscovery,
+    _bind_modules,
     async_discover_physical_devices,
     module_identifier,
 )
@@ -330,8 +335,8 @@ def test_discovery_omits_inventory_only_modules_and_keeps_optional_entities(tmp_
             "sn": clu.serial_number, "hwType": 19, "hwVer": 1, "fwType": 3,
             "fwApiVer": 515, "fwVer": "5.15.24-2635",
             "tfbusDevices": [
-                {"sn": serial, "hwType": 30, "hwVer": rev, "fwType": 2, "fwApiVer": 2}
-                for serial, rev in ((100, 1), (101, 1), (102, 2), (103, 1))
+                {"sn": serial, "hwType": 30, "hwVer": 1, "fwType": 2, "fwApiVer": api}
+                for serial, api in ((100, 2), (101, 2), (102, 3), (103, 2))
             ],
         }
         source = b'''
@@ -631,11 +636,56 @@ def test_analog_din_api_1_accepts_the_shared_descriptor_for_revision_2(tmp_path,
 
     profiles = catalog_objects(tmp_path, [module, {**module, "hardware_revision": 3}])
 
-    assert set(profiles) == {(25, 2, 2, 1)}
-    for object_class, channel in ((12, 6), (13, 3)):
-        binding = native_object(profiles[(25, 2, 2, 1)], {"class": object_class, "channel": channel})
-        assert binding.model == "ANALOG_DIN"
-        assert binding.descriptor == ("module_analog_exact.xml" if exact else "module_analog_shared.xml")
+    assert set(profiles) == {(25, 2, 2, 1), (25, 3, 2, 1)}
+    for profile in profiles.values():
+        for object_class, channel in ((12, 6), (13, 3)):
+            binding = native_object(profile, {"class": object_class, "channel": channel})
+            assert binding.model == "ANALOG_DIN"
+            assert binding.descriptor == ("module_analog_exact.xml" if exact else "module_analog_shared.xml")
+
+
+def test_newer_tfbus_revision_is_selectable_with_the_latest_compatible_descriptor(tmp_path):
+    descriptor = '''<module name="TOUCH_PANEL_FM_8" typeId="1b">
+      <!-- hwVer=0x1 -->
+      <firmware typeId="2" version="1">
+        <object class="7" count="8" name="BUTTON">
+          <interface><features>
+            <feature index="0" name="Value" unit="bool" type="num" get="true"/>
+          </features></interface>
+        </object>
+      </firmware>
+    </module>'''
+    (tmp_path / "module_z_panel_rev_1.xml").write_text(descriptor)
+    latest = "module_a_panel_rev_3.xml"
+    (tmp_path / latest).write_text(descriptor.replace("hwVer=0x1", "hwVer=0x3"))
+    (tmp_path / "module_panel_rev_5_api_2.xml").write_text(
+        descriptor.replace("hwVer=0x1", "hwVer=0x5").replace('version="1"', 'version="2"')
+    )
+    clu = make_clu("clu1")
+    device = {
+        "bus": "TF-BUS", "serial": "261000001", "hardware_type": 27, "hardware_revision": 4,
+        "firmware_type": 2, "firmware_api": 1, "firmware": "1.2.7", "status": "OK",
+    }
+    source = b'''mm_261000001 = OBJECT:new(2, 261000001, 0x1b, "0f8e9081")
+BTN1234 = OBJECT:new(7, mm_261000001, 7, "BTN1234")
+'''
+
+    assert not catalog_objects(tmp_path, [
+        {**device, "hardware_revision": 2}, {**device, "firmware_type": 3}, {**device, "firmware_api": 3},
+    ])
+    modules, unsupported = _bind_modules(clu, [device], source, tmp_path)
+    identifier = module_identifier(clu.id, "TF-BUS", device["serial"])
+    assert not unsupported
+    selection = PhysicalDeviceSelection(PhysicalDiscovery(modules=modules))
+    assert selection.candidates[identifier]["model"] == "TOUCH_PANEL_FM_8"
+
+    saved = selection.validate({CONF_PHYSICAL_MODULES: [identifier]})
+    native_modules, _ = load_native_definitions(tmp_path, saved, {})
+    native = native_modules[identifier]
+    assert native.enabled
+    [(obj, binding)] = native.objects
+    assert obj["channel"] == 7
+    assert binding.descriptor == latest
 
 
 def test_zwave_generic_api_requires_the_same_catalog_product(tmp_path):
@@ -660,11 +710,22 @@ def test_catalog_update_checks_without_installing_then_applies_on_request(tmp_pa
         return stream.getvalue()
 
     async def run():
-        hass = await make_hass(tmp_path, [])
         entry = make_entry()
+        hass = await make_hass(tmp_path, [entry])
         catalog = async_get_interface_catalog(hass)
         assert catalog is async_get_interface_catalog(hass)
         entity = GrentonInterfaceCatalogUpdate(catalog, entry)
+        platform = EntityPlatform(
+            hass=hass, logger=logging.getLogger(__name__), domain="update",
+            platform_name="grenton", platform=None, scan_interval=timedelta(seconds=30),
+            entity_namespace=None,
+        )
+        platform.config_entry = entry
+        translations = {"component.grenton.entity.update.interface_catalog.name": "Grenton interfaces"}
+        platform.platform_data.platform_translations = translations
+        platform.platform_data.object_id_platform_translations = translations
+        platform.platform_data.default_language_platform_translations = translations
+        await platform.async_add_entities([entity])
         old, new = "device-interfaces-1.0.70-2648.zip", "device-interfaces-1.0.72-2650.zip"
         hass.config_entries.async_entries = Mock(return_value=[
             SimpleNamespace(entry_id=entry.entry_id, state=ConfigEntryState.LOADED),
@@ -678,14 +739,19 @@ def test_catalog_update_checks_without_installing_then_applies_on_request(tmp_pa
             installed = await catalog.async_ensure_catalog()
             assert (installed / "module_test.xml").is_file()
             assert entity.installed_version == entity.latest_version == "1.0.70-2648"
-            await catalog.async_refresh()
+            assert hass.states.get(entity.entity_id).state == "off"
+            await catalog.async_check_latest()
             assert entity.installed_version == "1.0.70-2648"
-            assert entity.latest_version == "1.0.72-2650" and entity.state == "on"
+            assert entity.latest_version == "1.0.72-2650"
+            state = hass.states.get(entity.entity_id)
+            assert state.state == "on"
+            assert state.attributes["supported_features"] & UpdateEntityFeature.INSTALL
             fetch.assert_awaited_once()
             await entity.async_install(None, False)
             assert entity.installed_version == entity.latest_version == "1.0.72-2650"
-            assert entity.state == "off"
+            assert hass.states.get(entity.entity_id).state == "off"
         hass.config_entries.async_schedule_reload.assert_called_once_with(entry.entry_id)
+        await platform.async_reset()
         await hass.async_stop()
 
     asyncio.run(run())

@@ -63,7 +63,7 @@ Supported CLUs also expose controller status and diagnostic entities, including 
 
 ### Firmware checks
 
-Open **Grenton → Configure → Check for updates now** to check the interface catalog and compare firmware for reachable CLUs and configured TF-BUS modules. The results list available updates and show how many devices could be checked.
+Open **Grenton → Configure → Check for updates now** to check the interface catalog and compare firmware for reachable CLUs and all TF-BUS modules they report. The results list available updates and show how many devices could be checked. If a newer interface catalog is available, the results link to **Settings → Updates**.
 
 For CLU Z-Wave and Gate HTTP, open **Grenton → Configure → Firmware checks** to choose how often to check Grenton's stable catalog and when to check the local controller inventory. The defaults are a daily catalog check and an inventory check on Sunday at 04:00 in Home Assistant's time zone. The integration checks the installed version again after a controller restart.
 
@@ -136,6 +136,9 @@ saving to remove unchecked modules and their entities from Home Assistant.
 Discovery reads the CLU's `CONFIG.JSON` inventory and `OM.LUA` object bindings
 using the existing connection. It needs no Object Manager PIN. If a CLU is
 unreachable, its saved selection is retained.
+For a TF-BUS module whose hardware revision is newer than the catalog lists,
+discovery uses the latest catalog revision for the same hardware type, firmware
+type, and firmware API.
 
 A matched module exposes readable attributes as sensors and verified writable
 attributes as switches, numbers, or selects. Optional attributes start

@@ -1,7 +1,21 @@
 {
   "title": "Grenton Home Assistant",
   "common": {
-    "firmware_update_summary": "Install firmware updates through Grenton Object Manager."
+    "firmware_update_summary": "Install firmware updates through Grenton Object Manager.",
+    "update_check": {
+      "catalog_installed": "Installed version **{version}**",
+      "catalog_not_installed": "The catalog is not installed.",
+      "catalog_latest": "Latest published version **{version}**",
+      "catalog_update_available": "A catalog update is available. [Open Updates in Home Assistant]({updates_url}).",
+      "catalog_no_update": "No catalog update is available.",
+      "catalog_check_unavailable": "Could not check the latest catalog version.",
+      "firmware_checked": "Devices checked **{checked} of {total}**",
+      "firmware_updates": "Available firmware updates **{count}**",
+      "firmware_unavailable": "Devices that could not be verified **{count}**",
+      "firmware_inventory_unavailable": "Controllers without a complete device inventory **{count}**",
+      "firmware_check_unavailable": "Could not check for firmware updates.",
+      "firmware_no_devices": "No devices to check."
+    }
   },
   "config_subentries": {
     "widgets": {
@@ -525,7 +539,7 @@
       },
       "check_updates_summary": {
         "title": "Update check results",
-        "description": "**Interface catalog**\n\n- Installed version **{catalog_installed}**\n- Latest published version **{catalog_latest}**\n- Available updates **{catalog_updates}**\n\n**Device firmware**\n\n- Devices checked **{firmware_checked} of {firmware_total}**\n- Available updates **{firmware_updates}**\n- Devices that could not be verified **{firmware_unavailable}**{firmware_update_list}\n\nA dash (—) marks an unavailable result.",
+        "description": "**Interface catalog**\n\n{catalog_summary}\n\n**Device firmware**\n\n{firmware_summary}",
         "submit": "Close"
       },
       "firmware_checks": {

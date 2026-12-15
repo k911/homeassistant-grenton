@@ -37,6 +37,15 @@ def module_version_key(value: str) -> ReleaseKey | VersionKey:
     return _parse_build(re.fullmatch(_MODULE_VERSION, value))
 
 
+def module_version_is_newer(latest: str, installed: str) -> bool:
+    """Compare only the version components supplied by the module."""
+    try:
+        current = module_version_key(installed)
+        return version_key(latest)[:len(current)] > current
+    except ValueError:
+        return False
+
+
 def firmware_display_version(value: str | None) -> str | None:
     """Unpad the CLU's major version for display."""
     if value is not None and (match := re.fullmatch(_VERSION, value)):

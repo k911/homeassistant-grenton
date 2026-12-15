@@ -1,7 +1,21 @@
 {
   "title": "Grenton Home Assistant",
   "common": {
-    "firmware_update_summary": "Zainstaluj aktualizację oprogramowania sprzętowego w Grenton Object Manager."
+    "firmware_update_summary": "Zainstaluj aktualizację oprogramowania sprzętowego w Grenton Object Manager.",
+    "update_check": {
+      "catalog_installed": "Zainstalowana wersja **{version}**",
+      "catalog_not_installed": "Katalog nie jest zainstalowany.",
+      "catalog_latest": "Najnowsza opublikowana wersja **{version}**",
+      "catalog_update_available": "Dostępna jest aktualizacja katalogu. [Otwórz Aktualizacje w Home Assistant]({updates_url}).",
+      "catalog_no_update": "Brak aktualizacji katalogu.",
+      "catalog_check_unavailable": "Nie udało się sprawdzić najnowszej wersji katalogu.",
+      "firmware_checked": "Sprawdzone urządzenia **{checked} z {total}**",
+      "firmware_updates": "Dostępne aktualizacje oprogramowania sprzętowego **{count}**",
+      "firmware_unavailable": "Niezweryfikowane urządzenia **{count}**",
+      "firmware_inventory_unavailable": "Sterowniki CLU bez pełnej listy urządzeń **{count}**",
+      "firmware_check_unavailable": "Nie udało się sprawdzić aktualizacji oprogramowania sprzętowego.",
+      "firmware_no_devices": "Brak urządzeń do sprawdzenia."
+    }
   },
   "config_subentries": {
     "widgets": {
@@ -525,7 +539,7 @@
       },
       "check_updates_summary": {
         "title": "Wyniki sprawdzania aktualizacji",
-        "description": "**Katalog interfejsów**\n\n- Zainstalowana wersja **{catalog_installed}**\n- Najnowsza opublikowana wersja **{catalog_latest}**\n- Dostępne aktualizacje **{catalog_updates}**\n\n**Oprogramowanie sprzętowe urządzeń**\n\n- Sprawdzone urządzenia **{firmware_checked} z {firmware_total}**\n- Dostępne aktualizacje **{firmware_updates}**\n- Niezweryfikowane urządzenia **{firmware_unavailable}**{firmware_update_list}\n\nZnak — oznacza brak danych.",
+        "description": "**Katalog interfejsów**\n\n{catalog_summary}\n\n**Oprogramowanie sprzętowe urządzeń**\n\n{firmware_summary}",
         "submit": "Zamknij"
       },
       "firmware_checks": {

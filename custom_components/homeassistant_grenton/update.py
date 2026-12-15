@@ -18,7 +18,7 @@ from .domain.api.firmware_catalog import (
     HardwareSignature,
     compatible_release,
     firmware_display_version,
-    module_version_key,
+    module_version_is_newer,
     version_key,
 )
 from .domain.clu import GrentonClu
@@ -103,11 +103,7 @@ class GrentonModuleFirmwareUpdate(_GrentonFirmwareUpdate):
         return None
 
     def version_is_newer(self, latest_version: str, installed_version: str) -> bool:
-        try:
-            installed = module_version_key(installed_version)
-            return version_key(latest_version)[:len(installed)] > installed
-        except ValueError:
-            return False
+        return module_version_is_newer(latest_version, installed_version)
 
 
 class GrentonInterfaceCatalogUpdate(CoordinatorEntity[InterfaceCatalogCoordinator], UpdateEntity):
