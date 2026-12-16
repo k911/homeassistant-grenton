@@ -1,12 +1,12 @@
 """Map the roller shutter's imported state and action bindings."""
 
 from ..coordinator import GrentonCoordinator
-from ..domain.devices.roller_shutter_v3 import GrentonDeviceRollerShutterV3
-from ..domain.state_object import GrentonStateObject
 from ..domain.action import GrentonAction
-from ..domain.entities.roller_shutter_v3 import GrentonEntityRollerShutterV3
-from ..dto.widgets.roller_shutter_v3 import GrentonWidgetRollerShutterV3Dto
+from ..domain.state_object import GrentonStateObject
 from ..dto.value import GrentonValueAttributeDto
+from ..dto.widgets.roller_shutter_v3 import GrentonWidgetRollerShutterV3Dto
+from ..entities.widgets.devices.roller_shutter_v3 import GrentonDeviceRollerShutterV3
+from ..entities.widgets.roller_shutter_v3 import GrentonEntityRollerShutterV3
 
 
 class DeviceRollerShutterV3Mapper:

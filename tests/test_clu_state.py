@@ -19,7 +19,8 @@ from homeassistant.helpers.entity_platform import EntityPlatform
 from test_clu_scripts import make_clu as make_controller_clu
 from test_clu_scripts import make_entry, make_hass
 
-from custom_components.homeassistant_grenton import _cleanup_orphans, async_setup
+from custom_components.homeassistant_grenton import async_setup
+from custom_components.homeassistant_grenton.entity_registry import async_cleanup_orphans
 from custom_components.homeassistant_grenton.binary_sensor import (
     async_setup_entry as setup_binary_sensors,
 )
@@ -45,7 +46,7 @@ from custom_components.homeassistant_grenton.domain.device_types import (
     DEVICE_ATTRIBUTES,
 )
 from custom_components.homeassistant_grenton.domain.encryption import GrentonEncryption
-from custom_components.homeassistant_grenton.domain.entities.clu_state import (
+from custom_components.homeassistant_grenton.entities.clu.clu_state import (
     GrentonCluBusVoltage,
     GrentonCluCloudConnection,
     GrentonCluFirmwareVersion,
@@ -116,7 +117,8 @@ async def register_platforms(hass, entry):
         platform.platform_data.default_language_platform_translations = names
         collected = Mock()
         await setup(hass, entry, collected)
-        await platform.async_add_entities(collected.call_args.args[0])
+        for call in collected.call_args_list:
+            await platform.async_add_entities(*call.args, **call.kwargs)
         platforms.append(platform)
     return platforms
 
@@ -175,7 +177,8 @@ def test_supported_attributes_poll_on_each_clu_and_update_native_entities(tmp_pa
             controller, uptime, cloud, use_cloud, firmware = group[:5]
             device = device_registry.async_get(next(iter(device_ids)))
             assert device.sw_version == "3.1.0"
-            assert device.model == clu.device_type
+            assert device.model == "CLU"
+            assert device.model_id == clu.device_type
             if clu.device_type == CLU_Z_WAVE:
                 voltage = group[5]
                 assert hass.states.get(voltage.entity_id).state == "24.5"
@@ -200,7 +203,7 @@ def test_supported_attributes_poll_on_each_clu_and_update_native_entities(tmp_pa
 
         # A poll changes only its own CLU, including a reboot and new firmware.
         coord._apis["clu1"].poll_component_states = AsyncMock(
-            return_value=[0, False, True, "3.2.0", 24.5, 1, 4]
+            return_value=[0, False, True, "05.15.32-2647", 24.5, 1, 4]
         )
         await coord._send_slow_poll("clu1")
         assert entities[1].native_value == 0
@@ -211,7 +214,7 @@ def test_supported_attributes_poll_on_each_clu_and_update_native_entities(tmp_pa
         )
         assert second_uptime.native_value == 123
         first_device_id = entities[0].registry_entry.device_id
-        assert device_registry.async_get(first_device_id).sw_version == "3.2.0"
+        assert device_registry.async_get(first_device_id).sw_version == "5.15.32-2647"
 
         # The run_script device target still runs once for its own CLU.
         await async_setup(hass, {})
@@ -234,11 +237,11 @@ def test_supported_attributes_poll_on_each_clu_and_update_native_entities(tmp_pa
         for platform in platforms:
             await platform.async_reset()
         replacement = clu_entities(coord, clus[0])
-        _cleanup_orphans(hass, entry, [], replacement)
+        async_cleanup_orphans(hass, entry, [], replacement)
         assert all(registry.async_get(entity_id) for entity_id in kept)
         assert all(registry.async_get(entity_id) is None for entity_id in removed)
         assert device_registry.async_get(removed_device_id) is None
-        assert device_registry.async_get(first_device_id).sw_version == "3.2.0"
+        assert device_registry.async_get(first_device_id).sw_version == "5.15.32-2647"
         entry.runtime_data.clu_entities = replacement
         reloaded = await register_platforms(hass, entry)
         assert {entity.entity_id for entity in replacement} == kept
@@ -427,7 +430,8 @@ def test_serial_detection_and_unknown_type_preserves_controller(
         assert clu.device_type == expected
         assert clu.object_name == clu.id
         assert entities[0].unique_id == "clu_clu1"
-        assert entities[0].device_info.model == (expected or "CLU")
+        assert entities[0].device_info.model == "CLU"
+        assert entities[0].device_info.model_id == expected
         if expected is None:
             assert len(entities) == 4
             assert not coord.state.clus[clu.id].get_subscription_order()
@@ -466,6 +470,7 @@ def test_bus_voltage_is_a_finite_measurement(tmp_path, value, expected):
         coord._apis[clu.id].poll_component_states = AsyncMock(return_value=[value])
         await coord._send_slow_poll(clu.id)
         assert voltage.native_value == expected
+        assert voltage.suggested_display_precision == 2
         assert voltage.entity_category == EntityCategory.DIAGNOSTIC
 
     asyncio.run(run())

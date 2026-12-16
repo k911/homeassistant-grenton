@@ -12,9 +12,12 @@ from test_clu_subscription_settings import open_settings
 from test_integration_configuration import fields
 
 from custom_components.homeassistant_grenton.clu_settings import (
-    registration_interval, validate_registration_interval,
+    registration_interval,
+    validate_registration_interval,
 )
-from custom_components.homeassistant_grenton.domain.state_object import GrentonVariableValueObject
+from custom_components.homeassistant_grenton.domain.state_object import (
+    GrentonVariableValueObject,
+)
 
 
 @pytest.mark.parametrize("value", [None, True, False, 0, -1, 1.5, 61, "55", float("nan"), float("inf")])
@@ -45,7 +48,8 @@ def test_zwave_dialog_defaults_to_45_and_saves_60_without_reload(tmp_path):
         result = await manager.async_configure(form["flow_id"], {
             "slow_read_interval": 60, "subscription_id": 1, "registration_interval": 60,
         })
-        assert result["type"] == "create_entry"
+        assert result["type"] == "abort"
+        assert result["reason"] == "reconfigure_successful"
         assert entry.options["clu_read_settings"]["clu1"]["registration_interval"] == 60
         assert entry.options["clu_read_settings"]["clu2"] == original["clu_read_settings"]["clu2"]
         runtime.async_set_registration_interval.assert_awaited_once_with("clu1", 60)

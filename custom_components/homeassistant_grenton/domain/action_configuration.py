@@ -28,7 +28,7 @@ def action_configuration(action: GrentonAction) -> dict[str, Any]:
     call_type = next(
         key for key, cls in ACTION_CLASSES.items() if isinstance(action, cls)
     )
-    config = {
+    config: dict[str, Any] = {
         "call_type": call_type.value,
         "clu_id": action.clu_id,
         "object_name": action.object_name,

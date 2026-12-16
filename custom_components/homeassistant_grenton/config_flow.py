@@ -2,26 +2,42 @@ import base64
 import logging
 from typing import Any
 
-import voluptuous as vol
-
-from homeassistant.config_entries import (ConfigFlow, ConfigFlowResult, ConfigEntry)
-from homeassistant.const import (CONF_IP_ADDRESS, CONF_PORT, CONF_PIN)
+import probatio as vol
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    ConfigSubentryFlow,
+)
+from homeassistant.const import CONF_IP_ADDRESS, CONF_PIN, CONF_PORT
 from homeassistant.core import callback
 
 from .const import DOMAIN
 from .coordinator import GrentonCoordinator
+from .discovery.physical import CONF_PHYSICAL_MODULES, async_discover_physical_devices
+from .discovery.variables import (
+    CONF_CLU_VARIABLE_INVENTORY,
+    async_collect_clu_variables,
+)
 from .domain.api.object_manager import (
     GrentonObjectManagerApi,
     GrentonObjectManagerAuthError,
     GrentonObjectManagerConnectionError,
-    GrentonObjectManagerDataError
+    GrentonObjectManagerDataError,
 )
 from .domain.clu import GrentonClu
 from .domain.encryption import GrentonEncryption
 from .dto.mobile_interface import GrentonMobileInterfaceDto
-from .firmware_inventory import CONF_CLU_INVENTORY, collect_setup_inventory
+from .entity_groups import PHYSICAL, WIDGETS
+from .firmware.inventory import CONF_CLU_INVENTORY, collect_setup_inventory
 from .mappers.device_mapper import DeviceMapper
 from .options_flow import GrentonOptionsFlow
+from .physical_flow import (
+    GrentonPhysicalDevicesFlow,
+    PhysicalDeviceSelection,
+    async_physical_title,
+)
+from .widget_flow import GrentonWidgetsFlow
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,6 +51,11 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
 
 class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(cls, config_entry: ConfigEntry) -> dict[str, type[ConfigSubentryFlow]]:
+        return {PHYSICAL: GrentonPhysicalDevicesFlow, WIDGETS: GrentonWidgetsFlow}
     
     @staticmethod
     @callback
@@ -107,12 +128,21 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(interface_id)
                 self._abort_if_unique_id_configured()
 
-                profiles = await collect_setup_inventory(entry_data["interface"], {})
+                interface = entry_data["interface"]
+                if not interface.get("clus"):
+                    return self.async_create_entry(title=interface_id, data=entry_data)
+                discovery = await async_discover_physical_devices(self.hass, interface)
+                profiles = discovery.profiles
+                if discovery.warning == "physical_catalog_unavailable":
+                    profiles = await collect_setup_inventory(interface, {})
                 if profiles:
                     entry_data[CONF_CLU_INVENTORY] = profiles
-                return self.async_create_entry(
-                    title=interface_id,
-                    data=entry_data,
+                if discovery.variables:
+                    entry_data[CONF_CLU_VARIABLE_INVENTORY] = discovery.variables
+                self._physical_entry_data = entry_data
+                self._physical_selection = PhysicalDeviceSelection(discovery)
+                return await self.async_step_physical_devices(
+                    None if discovery.modules or discovery.warning else {},
                 )
 
         return self.async_show_form(
@@ -120,6 +150,25 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=STEP_USER_DATA_SCHEMA,
             errors=errors,
         )
+
+    async def async_step_physical_devices(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            try:
+                modules = self._physical_selection.validate(user_input)
+            except ValueError:
+                pass
+            else:
+                return self.async_create_entry(
+                    title=str(self._physical_entry_data["interface"]["id"]),
+                    data=self._physical_entry_data,
+                    subentries=[{
+                        "subentry_type": PHYSICAL,
+                        "unique_id": PHYSICAL,
+                        "title": await async_physical_title(self.hass),
+                        "data": {CONF_PHYSICAL_MODULES: modules},
+                    }],
+                )
+        return self.async_show_form(step_id="physical_devices", **self._physical_selection.form(user_input))
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Re-fetch the mobile interface for the existing config entry."""
@@ -149,6 +198,12 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
                 if profiles:
                     entry_data[CONF_CLU_INVENTORY] = profiles
+                variables = await async_collect_clu_variables(
+                    self.hass, entry_data["interface"],
+                    entry.data.get(CONF_CLU_VARIABLE_INVENTORY, {}), refresh=True,
+                )
+                if variables:
+                    entry_data[CONF_CLU_VARIABLE_INVENTORY] = variables
                 return self.async_update_reload_and_abort(
                     entry,
                     data=entry_data,

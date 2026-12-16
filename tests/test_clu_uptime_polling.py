@@ -8,7 +8,7 @@ from test_clu_scripts import make_entry, make_hass
 from test_clu_state import coordinator, make_clu
 from test_clu_variables import set_options
 
-from custom_components.homeassistant_grenton.domain.entities.clu_state import (
+from custom_components.homeassistant_grenton.entities.clu.clu_state import (
     GrentonCluBusVoltage,
     GrentonCluCloudConnection,
     GrentonCluFirmwareVersion,

@@ -20,8 +20,8 @@ from homeassistant.helpers import selector
 from homeassistant.helpers.entity_platform import EntityPlatform
 from probatio import Invalid, Schema
 
+from custom_components.homeassistant_grenton.entity_registry import async_cleanup_orphans
 from custom_components.homeassistant_grenton import (
-    _cleanup_orphans,
     async_setup,
     async_setup_entry,
 )
@@ -30,7 +30,7 @@ from custom_components.homeassistant_grenton.domain.api.clu_messages.action impo
     GrentonCluApiActionRequest,
 )
 from custom_components.homeassistant_grenton.domain.clu import GrentonClu
-from custom_components.homeassistant_grenton.domain.entities.clu import GrentonCluEntity
+from custom_components.homeassistant_grenton.entities.clu.clu import GrentonCluEntity
 from custom_components.homeassistant_grenton.domain.scene_arguments import (
     arguments_to_ui,
 )
@@ -64,6 +64,7 @@ def make_coordinator(entry, clus):
         last_update_success=True,
         async_add_listener=Mock(return_value=Mock()),
         async_setup=AsyncMock(),
+        async_shutdown=AsyncMock(),
         execute_action=AsyncMock(),
         register_component_state=Mock(),
         get_value_for_component=Mock(return_value=None),
@@ -242,7 +243,7 @@ def test_clu_reconfiguration_preserves_identity_and_removes_only_orphans(tmp_pat
         replacement.ip = "192.0.2.99"
         new_coordinator = make_coordinator(entry1, [replacement])
         new_entities = [GrentonCluEntity(new_coordinator, replacement)]
-        _cleanup_orphans(hass, entry1, [], new_entities)
+        async_cleanup_orphans(hass, entry1, [], new_entities)
         assert entity_registry.async_get(kept_entity_id).name == "My controller"
         assert entity_registry.async_get(removed_entity_id) is None
         assert dr.async_get(hass).async_get(removed_device_id) is None
@@ -311,14 +312,21 @@ def test_setup_discovers_all_imported_clus_without_any_widgets(tmp_path):
     async def run():
         hass = HomeAssistant(str(tmp_path))
         entry = make_entry(interface=interface)
-        hass.config_entries = SimpleNamespace(async_forward_entry_setups=AsyncMock())
+        hass.config_entries = SimpleNamespace(
+            async_forward_entry_setups=AsyncMock(), async_unload_platforms=AsyncMock(),
+        )
         coordinator = make_coordinator(entry, [])
         with (
             patch(
-                "custom_components.homeassistant_grenton.GrentonCoordinator",
+                "custom_components.homeassistant_grenton.runtime.GrentonCoordinator",
                 return_value=coordinator,
             ),
-            patch("custom_components.homeassistant_grenton._cleanup_orphans"),
+            patch("custom_components.homeassistant_grenton.async_cleanup_orphans"),
+            patch("custom_components.homeassistant_grenton.async_prepare_entity_groups", AsyncMock(return_value={"physical_devices": "physical"})),
+            patch("custom_components.homeassistant_grenton.async_migrate_registry_entries", return_value=()),
+            patch("custom_components.homeassistant_grenton.async_cleanup_native_registry"),
+            patch("custom_components.homeassistant_grenton.async_register_native_modules"),
+            patch("custom_components.homeassistant_grenton.async_track_entity_reads"),
         ):
             assert await async_setup_entry(hass, entry)
         assert entry.runtime_data.devices == []
@@ -327,10 +335,10 @@ def test_setup_discovers_all_imported_clus_without_any_widgets(tmp_path):
             "clu2",
         ]
         entities = {entity.unique_id for entity in entry.runtime_data.clu_entities}
-        assert len(entry.runtime_data.clu_entities) == 28
-        assert entry.runtime_data.firmware_checks.clus.keys() == {"clu1"}
+        assert len(entry.runtime_data.clu_entities) == 29
+        assert entry.runtime_data.firmware_checks.clus.keys() == {"clu1", "clu2"}
         assert "clu_clu1_firmware_update" in entities
-        assert "clu_clu2_firmware_update" not in entities
+        assert "clu_clu2_firmware_update" in entities
         assert "clu_clu2_firmware_version" in entities
         assert "clu_clu1_debug_capture" not in entities
         assert "clu_clu2_debug_capture" not in entities
@@ -390,7 +398,7 @@ def test_upstream_run_scene_routes_real_ha_targets_without_changing_defaults(tmp
     from custom_components.homeassistant_grenton.domain.action import (
         GrentonActionScript,
     )
-    from custom_components.homeassistant_grenton.domain.entities.scene_button import (
+    from custom_components.homeassistant_grenton.entities.widgets.scene_button import (
         GrentonEntitySceneButton,
     )
     from custom_components.homeassistant_grenton.domain.enums import (

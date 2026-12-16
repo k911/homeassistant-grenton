@@ -2,13 +2,13 @@
 
 from ..coordinator import GrentonCoordinator
 from ..domain.action import GrentonAction
-from ..domain.devices.on_off import GrentonDeviceOnOff
-from ..domain.entities.base import BaseGrentonEntity
-from ..domain.entities.bistable_switch import GrentonEntityBistableSwitch
-from ..domain.entities.on_off import GrentonEntityOnOffLight, configured_on_off_type
 from ..domain.enums import GrentonActionEventType
 from ..domain.state_object import GrentonStateObject
 from ..dto.widgets.on_off import GrentonWidgetOnOffDto
+from ..entities.base import BaseGrentonEntity
+from ..entities.widgets.bistable_switch import GrentonEntityBistableSwitch
+from ..entities.widgets.devices.on_off import GrentonDeviceOnOff
+from ..entities.widgets.on_off import GrentonEntityOnOffLight, configured_on_off_type
 
 
 class DeviceOnOffMapper:

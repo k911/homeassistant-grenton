@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Union
+from typing import Any
 
 from .domain.state_object import (
     GrentonAttributeValueObject,
@@ -12,7 +12,7 @@ from .domain.state_object import (
 )
 
 # Type alias for Grenton values (string, boolean, number, or None)
-GrentonValue = Union[str, bool, int, float, None]
+GrentonValue = str | bool | int | float | None
 
 
 class PreservedTextValue(str):

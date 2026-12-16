@@ -3,9 +3,13 @@
 import asyncio
 import json
 import secrets
+from collections.abc import Callable
+from typing import Any
 
 from ..cipher import GrentonCipher
+from ..clu import GrentonClu
 from ..device_types import CLU_GATE_HTTP, clu_device_type
+from ..encryption import GrentonEncryption
 from .tftp import read_tftp
 
 INVENTORY_REFRESH = "inventory_refresh"
@@ -17,10 +21,10 @@ class ManagementProtocol(asyncio.DatagramProtocol):
     def __init__(self, cipher: GrentonCipher, peer: tuple[str, int]):
         self.cipher = cipher
         self.peer = peer
-        self.transport = None
+        self.transport: asyncio.BaseTransport | None = None
         self.responses: asyncio.Queue[bytes | Exception] = asyncio.Queue(maxsize=64)
 
-    def connection_made(self, transport) -> None:
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = transport
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
@@ -39,7 +43,7 @@ class ManagementProtocol(asyncio.DatagramProtocol):
 
 
 async def _prepare_download(
-    clu, encryption, *, timeout: float, kind: str | None = None,
+    clu: GrentonClu, encryption: GrentonEncryption, *, timeout: float, kind: str | None = None,
     allow_cached_firmware: bool = False,
 ) -> str | None:
     """Activate TFTP and return a refresh timeout if the caller permits fallback."""
@@ -48,10 +52,11 @@ async def _prepare_download(
     cipher = GrentonCipher(encryption)
     peer = (clu.ip, clu.port)
     protocol = ManagementProtocol(cipher, peer)
-    transport = None
+    transport: asyncio.DatagramTransport | None = None
     refresh_error = None
 
-    async def request(payload: bytes, accepts) -> bytes:
+    async def request(payload: bytes, accepts: Callable[[bytes], bool]) -> bytes:
+        assert transport is not None
         # Every operation has its own deadline; unrelated messages cannot extend it.
         encrypted = cipher.encrypt(payload)
         if encrypted is None:
@@ -104,7 +109,8 @@ async def _prepare_download(
 
 
 async def download_file(
-    clu, encryption, path: str, *, timeout: float = 10, max_bytes: int = 4 * 1024 * 1024,
+    clu: GrentonClu, encryption: GrentonEncryption, path: str, *,
+    timeout: float = 10, max_bytes: int = 4 * 1024 * 1024,
 ) -> bytes:
     """Read an existing file as bytes; no export refresh or source upload."""
     try:
@@ -120,8 +126,9 @@ async def download_file(
 
 
 async def fetch_report(
-    clu, encryption, kind: str, *, timeout: float = 10, allow_cached_firmware: bool = False,
-) -> dict:
+    clu: GrentonClu, encryption: GrentonEncryption, kind: str, *,
+    timeout: float = 10, allow_cached_firmware: bool = False,
+) -> dict[str, Any]:
     """Refresh an export and download its JSON without changing firmware/source."""
     if kind not in ("diagnostics", "firmware"):
         raise ValueError("Select diagnostics or firmware")

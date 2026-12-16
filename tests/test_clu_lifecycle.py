@@ -314,17 +314,23 @@ def test_setup_failure_closes_the_coordinator(tmp_path, stage):
             if stage == "platform"
             else None
         )
+        hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
         with (
             patch(
-                "custom_components.homeassistant_grenton.GrentonCoordinator",
+                "custom_components.homeassistant_grenton.runtime.GrentonCoordinator",
                 return_value=coord,
             ),
-            patch("custom_components.homeassistant_grenton._cleanup_orphans") as cleanup,
+            patch("custom_components.homeassistant_grenton.async_cleanup_orphans") as cleanup,
+            patch("custom_components.homeassistant_grenton.async_prepare_entity_groups", AsyncMock(return_value={"physical_devices": "physical"})),
+            patch("custom_components.homeassistant_grenton.async_migrate_registry_entries", return_value=()),
+            patch("custom_components.homeassistant_grenton.async_cleanup_native_registry") as cleanup_native,
             pytest.raises(HomeAssistantError, match="setup failed"),
         ):
             await async_setup_entry(hass, entry)
         coord.async_shutdown.assert_awaited_once()
+        assert hass.config_entries.async_unload_platforms.await_count == int(stage == "platform")
         cleanup.assert_not_called()
+        cleanup_native.assert_not_called()
         await hass.async_stop()
 
     asyncio.run(run())

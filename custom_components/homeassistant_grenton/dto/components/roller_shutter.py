@@ -1,16 +1,17 @@
 from __future__ import annotations
-from typing import Literal, List
 
-from .base import GrentonComponentDto
-from ..value import GrentonValueUnionDto
-from ..action import GrentonActionUnionDto
+from typing import Literal
 
 from ...domain.enums import GrentonComponentIndication
+from ..action import GrentonActionUnionDto
+from ..value import GrentonValueUnionDto
+from .base import GrentonComponentDto
+
 
 class GrentonComponentRollerShutterDto(GrentonComponentDto):
     type: Literal["BUTTON_BISTABLE"] = "BUTTON_BISTABLE"
     image: str
     state: GrentonValueUnionDto
     indication: GrentonComponentIndication
-    actions: List[GrentonActionUnionDto]
+    actions: list[GrentonActionUnionDto]
 

@@ -5,11 +5,10 @@ import json
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, PropertyMock, patch
+from unittest.mock import PropertyMock, patch
 
 import pytest
 from homeassistant.components.light import ColorMode, LightEntity
-from homeassistant.config_entries import OptionsFlowManager
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
@@ -23,7 +22,9 @@ from custom_components.homeassistant_grenton.dto.widgets.dimmer_v2 import (
     GrentonWidgetDimmerV2Dto,
 )
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
-from custom_components.homeassistant_grenton.options_flow import GrentonOptionsFlow
+from test_scene_configuration import assert_widget_settings_saved, make_widget_flow, widget_entry_storage
+from custom_components.homeassistant_grenton.entity_groups import WIDGETS
+from custom_components.homeassistant_grenton.widget_flow import GrentonWidgetsFlow
 
 
 def widget(call_type="SCRIPT", maximum=255):
@@ -256,7 +257,7 @@ def test_invalid_brightness_sends_no_command(value):
     coord.execute_action.assert_not_awaited()
 
 
-def test_options_flow_shows_drafts_validates_saves_and_reloads(tmp_path):
+def test_widget_flow_shows_drafts_validates_saves_and_reloads(tmp_path):
     async def run():
         coord = coordinator({"other_option": True})
         device = DeviceMapper.to_domain(widget(), coord)
@@ -267,15 +268,10 @@ def test_options_flow_shows_drafts_validates_saves_and_reloads(tmp_path):
         entry.update_listeners = []
         entry.runtime_data = SimpleNamespace(devices=[device])
         hass = HomeAssistant(str(tmp_path))
-        hass.config_entries = SimpleNamespace(
-            async_wait_initialized=AsyncMock(),
-            async_get_known_entry=Mock(return_value=entry),
-            async_update_entry=Mock(return_value=True),
-            async_schedule_reload=Mock(),
-        )
-        flow = GrentonOptionsFlow()
+        hass.config_entries = widget_entry_storage(entry)
+        flow = make_widget_flow(coord.config_entry)
         flow.hass = hass
-        flow.handler = entry.entry_id
+        flow.handler = (entry.entry_id, WIDGETS)
 
         def fields(result):
             return {
@@ -286,7 +282,7 @@ def test_options_flow_shows_drafts_validates_saves_and_reloads(tmp_path):
             }
 
         with patch.object(
-            GrentonOptionsFlow,
+            GrentonWidgetsFlow,
             "config_entry",
             new_callable=PropertyMock,
             return_value=entry,
@@ -336,16 +332,14 @@ def test_options_flow_shows_drafts_validates_saves_and_reloads(tmp_path):
             result = await flow.async_step_configure_dimmer_brightness_action(
                 {"action_set_value": draft}
             )
-            assert result["type"] == "create_entry"
-            assert result["data"]["other_option"] is True
-            assert coord.config_entry.options == {"other_option": True}
-            await OptionsFlowManager(hass).async_finish_flow(flow, result)
+            assert_widget_settings_saved(result)
+            assert coord.config_entry.options["other_option"] is True
+
         hass.config_entries.async_schedule_reload.assert_called_once_with(
             entry.entry_id
         )
-        coord.config_entry.options = result["data"]
         restored = DeviceMapper.to_domain(widget(), coord).entities[0]
-        assert restored._config == result["data"]["entities"]["led_0"]
+        assert restored._config == coord.config_entry.options["entities"]["led_0"]
         await restored.async_turn_on(brightness=128)
         assert (
             payload(coord.execute_action.await_args.args[0])
@@ -362,7 +356,7 @@ def test_dimmer_forms_have_translations(language):
         / "custom_components/homeassistant_grenton/translations"
         / f"{language}.json"
     )
-    steps = json.loads(path.read_text())["options"]["step"]
+    steps = json.loads(path.read_text())["config_subentries"][WIDGETS]["step"]
     entity = DeviceMapper.to_domain(widget(), coordinator()).entities[0]
     for step in entity._get_schema_instance().steps:
         form = step.builder(entity._config, {})

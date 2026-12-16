@@ -1,8 +1,8 @@
 """Native integration configuration and migration of removed device links."""
 
 import asyncio
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, PropertyMock, patch
+from types import MappingProxyType, SimpleNamespace
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -14,10 +14,14 @@ from probatio import Invalid, to_field_list
 from test_clu_scripts import make_clu, make_entry, make_hass
 from test_on_off_configuration import coordinator, widget
 
-from custom_components.homeassistant_grenton import _cleanup_orphans, async_setup_entry
-from custom_components.homeassistant_grenton.domain.entities.clu import GrentonCluEntity
+from custom_components.homeassistant_grenton import async_setup_entry
+from custom_components.homeassistant_grenton.entity_registry import async_cleanup_orphans
+from custom_components.homeassistant_grenton.entities.clu.clu import GrentonCluEntity
+from custom_components.homeassistant_grenton.entities.clu.clu_variables import GrentonCluVariableSwitch
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
-from custom_components.homeassistant_grenton.options_flow import GrentonOptionsFlow
+from test_scene_configuration import assert_widget_settings_saved, make_widget_flow
+from custom_components.homeassistant_grenton.widget_flow import GrentonWidgetsFlow
+from custom_components.homeassistant_grenton.discovery.variables import CONF_CLU_VARIABLE_INVENTORY
 
 
 def fields(result):
@@ -29,7 +33,7 @@ def fields(result):
     }
 
 
-def test_integration_options_lists_all_widgets_and_preserves_sibling_configuration():
+def test_widget_flow_lists_all_widgets_and_preserves_sibling_configuration():
     async def run():
         coord = coordinator({"entities": {"other_0": {"entity_type": "light"}}})
         first = DeviceMapper.to_domain(widget(double=True), coord)
@@ -39,14 +43,21 @@ def test_integration_options_lists_all_widgets_and_preserves_sibling_configurati
         for device in (first, second):
             for entity in device.entities:
                 entity.entity_id = "switch." + entity.unique_id
-        coord.config_entry.runtime_data = SimpleNamespace(devices=[first, second])
+        variable = GrentonCluVariableSwitch(
+            coord, make_clu("clu1"), "status",
+            {"label": "Status", "variable_name": "Status", "grenton_type": "BOOLEAN"},
+        )
+        variable.entity_id = "switch.clu_status"
+        coord.config_entry.runtime_data = SimpleNamespace(
+            devices=[first, second], clu_entities=[variable],
+        )
         with patch.object(
-            GrentonOptionsFlow,
+            GrentonWidgetsFlow,
             "config_entry",
             new_callable=PropertyMock,
             return_value=coord.config_entry,
         ):
-            global_flow = GrentonOptionsFlow()
+            global_flow = make_widget_flow(coord.config_entry)
             result = await global_flow.async_step_entity_list()
             # HA cannot infer an initial value for integration-defined selectors.
             # The suggested empty string avoids that inference without choosing
@@ -55,15 +66,13 @@ def test_integration_options_lists_all_widgets_and_preserves_sibling_configurati
             with pytest.raises(Invalid):
                 result["data_schema"]({"entity": ""})
             assert (
-                len(
-                    fields(result)["entity"]["selector"]["grenton_entity"][
-                        "include_entities"
-                    ]
+                fields(result)["entity"]["selector"]["grenton_entity"]["include_entities"]
+                == sorted(
+                    entity.entity_id for device in (first, second) for entity in device.entities
                 )
-                == 3
             )
-            flow = GrentonOptionsFlow()
-            result = await flow.async_step_entity_list({"entity": "switch.missing"})
+            flow = make_widget_flow(coord.config_entry)
+            result = await flow.async_step_entity_list({"entity": variable.entity_id})
             assert result["reason"] == "entity_not_found"
             # A valid selection keeps the existing three ON_OFF forms.
             result = await flow.async_step_entity_list({"entity": "switch.office_1"})
@@ -79,14 +88,16 @@ def test_integration_options_lists_all_widgets_and_preserves_sibling_configurati
             result = await flow.async_step_configure_on_off_off_action(
                 {"action_off": off_draft}
             )
-            assert result["type"] == "create_entry"
-            assert set(result["data"]["entities"]) == {"other_0", "office_1"}
-            assert result["data"]["entities"]["other_0"] == {"entity_type": "light"}
+            assert_widget_settings_saved(result)
+            assert set(coord.config_entry.options["entities"]) == {"other_0", "office_1"}
+            assert coord.config_entry.options["entities"]["other_0"] == {
+                "entity_type": "light"
+            }
 
     asyncio.run(run())
 
 
-def test_setup_does_not_attach_device_configuration_links(tmp_path):
+def test_setup_discovers_variables_without_attaching_configuration_links(tmp_path):
     async def run():
         hass = HomeAssistant(str(tmp_path))
         interface = {
@@ -113,20 +124,41 @@ def test_setup_does_not_attach_device_configuration_links(tmp_path):
         coord = coordinator()
         coord.config_entry = entry
         coord.async_setup = AsyncMock()
+        coord.async_shutdown = AsyncMock()
+        coord.clus = []
         device = DeviceMapper.to_domain(widget(double=True), coord)
-        hass.config_entries = SimpleNamespace(async_forward_entry_setups=AsyncMock())
+        def update_entry(current, *, data):
+            object.__setattr__(current, "data", MappingProxyType(data))
+
+        hass.config_entries = SimpleNamespace(
+            async_forward_entry_setups=AsyncMock(), async_unload_platforms=AsyncMock(),
+            async_update_entry=Mock(side_effect=update_entry),
+        )
         with (
             patch(
-                "custom_components.homeassistant_grenton.GrentonCoordinator",
+                "custom_components.homeassistant_grenton.runtime.GrentonCoordinator",
                 return_value=coord,
             ),
             patch(
-                "custom_components.homeassistant_grenton.DeviceMapper.from_mobile_interface",
+                "custom_components.homeassistant_grenton.runtime.DeviceMapper.from_mobile_interface",
                 return_value=[device],
             ),
-            patch("custom_components.homeassistant_grenton._cleanup_orphans"),
+            patch("custom_components.homeassistant_grenton.async_cleanup_orphans"),
+            patch("custom_components.homeassistant_grenton.async_prepare_entity_groups", AsyncMock(return_value={"physical_devices": "physical"})),
+            patch("custom_components.homeassistant_grenton.async_migrate_registry_entries", return_value=()),
+            patch("custom_components.homeassistant_grenton.async_cleanup_native_registry"),
+            patch("custom_components.homeassistant_grenton.async_register_native_modules"),
+            patch("custom_components.homeassistant_grenton.async_track_entity_reads"),
+            patch(
+                "custom_components.homeassistant_grenton.discovery.variables.download_file",
+                AsyncMock(return_value=b'_type = {}\n_type["Enabled"] = "boolean"\n'),
+            ) as download,
         ):
             await async_setup_entry(hass, entry)
+        download.assert_awaited_once()
+        assert entry.data[CONF_CLU_VARIABLE_INVENTORY]["clu1"]["variables"] == {"Enabled": "boolean"}
+        variable = next(entity for entity in entry.runtime_data.clu_entities if isinstance(entity, GrentonCluVariableSwitch))
+        assert variable.device_info == entry.runtime_data.clu_entities[0].device_info
         for entity in [*device.entities, *entry.runtime_data.clu_entities]:
             assert "configuration_url" not in entity.device_info
 
@@ -187,7 +219,7 @@ def test_reload_clears_legacy_widget_and_clu_links_without_changing_registry_dat
             identifiers={("grenton", "other")},
             configuration_url="homeassistant://grenton-configure/other/other",
         )
-        _cleanup_orphans(hass, entry, [device], [controller])
+        async_cleanup_orphans(hass, entry, [device], [controller])
         expected = (
             None
             if (configuration_url or "").startswith(
@@ -208,7 +240,7 @@ def test_reload_clears_legacy_widget_and_clu_links_without_changing_registry_dat
             == unrelated.configuration_url
         )
         # Reloading again is harmless.
-        _cleanup_orphans(hass, entry, [device], [controller])
+        async_cleanup_orphans(hass, entry, [device], [controller])
         assert all(
             registry.async_get(device_id) is not None for device_id in registered
         )

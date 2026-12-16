@@ -5,8 +5,9 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from hashlib import sha256
 from time import monotonic
-from typing import Any
+from typing import Any, Literal, TypedDict
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
@@ -17,8 +18,10 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .clu_settings import (
-    registration_interval, subscription_id,
-    validate_registration_interval, validate_subscription_id,
+    registration_interval,
+    subscription_id,
+    validate_registration_interval,
+    validate_subscription_id,
 )
 from .const import DOMAIN
 from .domain.action import GrentonAction, GrentonActionAttribute, GrentonActionVariable
@@ -27,6 +30,7 @@ from .domain.api.clu_health import (
     CONNECTION_STALE_AFTER,
     KEEPALIVE_INTERVAL,
     CluConnectionHealth,
+    CommunicationDiagnostics,
 )
 from .domain.clu import GrentonClu
 from .domain.device_types import CLU_GATE_HTTP, CLU_Z_WAVE, attribute_index
@@ -57,6 +61,18 @@ StateKey = GrentonCluStateVariableKey | GrentonCluStateAttributeKey
 
 _LOGGER = logging.getLogger(__name__)
 
+type SubscriptionStatus = Literal["unsupported", "inactive", "unavailable", "partial", "fresh", "stale"]
+
+
+class SubscriptionDiagnostics(TypedDict):
+    active_groups: int
+    renewal_interval_seconds: int | None
+    tracked_keys: int
+    fresh_keys: int
+    stale_keys: int
+    unobserved_keys: int
+    status: SubscriptionStatus
+
 
 def _next_periodic_deadline(deadline: float, interval: int, now: float) -> float:
     """Keep the original cadence while skipping ticks missed during work."""
@@ -67,6 +83,8 @@ def _next_periodic_deadline(deadline: float, interval: int, now: float) -> float
 
 
 class GrentonCoordinator(DataUpdateCoordinator):
+    config_entry: ConfigEntry
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -107,6 +125,7 @@ class GrentonCoordinator(DataUpdateCoordinator):
         self._stop_listener: Callable[[], None] | None = None
         self._realtime_keys: dict[str, set[StateKey]] = {clu.id: set() for clu in clus}
         self._slow_keys: dict[str, set[StateKey]] = {clu.id: set() for clu in clus}
+        self._disabled_read_keys: dict[str, set[StateKey]] = {clu.id: set() for clu in clus}
         self._conditional_large_keys: dict[str, set[StateKey]] = {
             clu.id: set() for clu in clus
         }
@@ -157,11 +176,60 @@ class GrentonCoordinator(DataUpdateCoordinator):
         api = self._apis.get(clu_id)
         return api.subscription_count if api is not None else 0
 
-    def _realtime_key_fresh(self, clu_id: str, key: StateKey) -> bool:
+    def communication_diagnostics(self, clu_id: str) -> CommunicationDiagnostics:
+        """Read communication health without contacting the CLU."""
+        if (health := self.connection_health.get(clu_id)) is not None:
+            return health.diagnostics()
+        return {
+            "last_successful_at": None,
+            "last_success_age_seconds": None,
+            "request_timeouts": None,
+            "status": "unavailable",
+        }
+
+    def subscription_diagnostics(self, clu_id: str) -> SubscriptionDiagnostics:
+        """Summarize realtime observations without exporting subscription keys."""
+        interval = (
+            None if clu_id in self._poll_only_clus else self._registration_intervals.get(clu_id)
+        )
+        active = self._active_realtime_keys(clu_id) if interval is not None else set()
+        observed = active & self._realtime_success.get(clu_id, {}).keys()
+        now = monotonic()
+        fresh = sum(self._realtime_key_fresh(clu_id, key, now=now) for key in observed)
+        stale = len(observed) - fresh
+        unobserved = len(active) - len(observed)
+
+        status: SubscriptionStatus
+        if interval is None:
+            status = "unsupported"
+        elif not active:
+            status = "inactive"
+        elif not observed:
+            status = "unavailable"
+        elif stale:
+            status = "stale"
+        elif unobserved:
+            status = "partial"
+        else:
+            status = "fresh"
+        return {
+            "active_groups": self.subscription_count(clu_id),
+            "renewal_interval_seconds": interval,
+            "tracked_keys": len(active),
+            "fresh_keys": fresh,
+            "stale_keys": stale,
+            "unobserved_keys": unobserved,
+            "status": status,
+        }
+
+    def _realtime_key_fresh(
+        self, clu_id: str, key: StateKey, *, now: float | None = None
+    ) -> bool:
         stamp = self._realtime_success[clu_id].get(
             key, self.connection_health[clu_id].started_at
         )
-        return monotonic() - stamp < 2 * self._registration_intervals[clu_id]
+        current_time = monotonic() if now is None else now
+        return current_time - stamp < 2 * self._registration_intervals[clu_id]
 
     def states_available(self, states: list[GrentonStateObject]) -> bool:
         """Expire realtime sources; polled entities retain their existing policy."""
@@ -171,7 +239,22 @@ class GrentonCoordinator(DataUpdateCoordinator):
         )
 
     def _clu_unreachable_issue_id(self, clu_id: str) -> str:
-        return f"clu_unreachable_{self.config_entry.entry_id}_{clu_id}"
+        # Home Assistant includes repair IDs in downloadable diagnostics.
+        identity = f"{self.config_entry.entry_id}:{clu_id}".encode()
+        return f"clu_unreachable_{sha256(identity).hexdigest()[:16]}"
+
+    def _delete_legacy_connection_issues(self) -> None:
+        """Remove older Grenton issues whose IDs expose imported CLU identifiers."""
+        registry = ir.async_get(self.hass)
+        legacy_ids = [
+            issue_id
+            for (domain, issue_id), issue in registry.issues.items()
+            if domain == DOMAIN
+            and issue.config_entry_id is not None
+            and issue_id.startswith(f"clu_unreachable_{issue.config_entry_id}_")
+        ]
+        for issue_id in legacy_ids:
+            registry.async_delete(DOMAIN, issue_id)
 
     def _publish_clu_update(self, clu_id: str, *, values_changed: bool = False) -> None:
         """Refresh diagnostics locally; wake all entities only for state/availability changes."""
@@ -181,7 +264,7 @@ class GrentonCoordinator(DataUpdateCoordinator):
             self.connection_health[clu_id].connected is not False,
             frozenset(
                 key
-                for key in self._realtime_keys[clu_id]
+                for key in self._active_realtime_keys(clu_id)
                 if not self._realtime_key_fresh(clu_id, key)
             ),
         )
@@ -312,6 +395,34 @@ class GrentonCoordinator(DataUpdateCoordinator):
             return GrentonCluStateVariableKey(state.index)
         return GrentonCluStateAttributeKey(state.object_name, state.index)
 
+    def set_enabled_entity_reads(
+        self,
+        disabled_sources: list[GrentonStateObject],
+        enabled_sources: list[GrentonStateObject],
+    ) -> None:
+        """Suspend sources used only by disabled entities."""
+        if self._stopping:
+            return
+        disabled: dict[str, set[StateKey]] = {clu.id: set() for clu in self.clus}
+        for source in disabled_sources:
+            if source.clu_id in disabled:
+                disabled[source.clu_id].add(self._state_key(source))
+        for source in enabled_sources:
+            if source.clu_id in disabled:
+                disabled[source.clu_id].discard(self._state_key(source))
+        for clu in self.clus:
+            clu_id = clu.id
+            # Uptime is also used to detect CLU restarts.
+            if (index := attribute_index(clu.device_type, "Uptime")) is not None:
+                disabled[clu_id].discard(GrentonCluStateAttributeKey(clu.object_name, index))
+            changed = self._disabled_read_keys[clu_id] ^ disabled[clu_id]
+            self._disabled_read_keys[clu_id] = disabled[clu_id]
+            if changed & self._realtime_keys[clu_id]:
+                self._registration_changed[clu_id].set()
+
+    def _active_realtime_keys(self, clu_id: str) -> set[StateKey]:
+        return self._realtime_keys[clu_id] - self._disabled_read_keys[clu_id]
+
     async def _send_register(
         self, clu_id: str, required_keys: set[StateKey] | None = None
     ) -> set[StateKey]:
@@ -345,10 +456,9 @@ class GrentonCoordinator(DataUpdateCoordinator):
 
         clu_state = self.state.clus[clu_id]
 
-        # Check if there are any states to register
+        active = self._active_realtime_keys(clu_id)
         if not self._realtime_keys[clu_id] or (
-            required_keys is not None
-            and required_keys.isdisjoint(self._realtime_keys[clu_id])
+            required_keys is not None and required_keys.isdisjoint(active)
         ):
             _LOGGER.debug("[%s] No component states to register", clu_id)
             return set()
@@ -357,8 +467,9 @@ class GrentonCoordinator(DataUpdateCoordinator):
             keys = [
                 key
                 for key in clu_state.get_subscription_order()
-                if key in self._realtime_keys[clu_id]
+                if key in active
             ]
+            # An empty set retires the last remote subscription group.
             versions = self._report_versions[clu_id].copy()
             started_at = monotonic()
             values = (
@@ -545,9 +656,9 @@ class GrentonCoordinator(DataUpdateCoordinator):
         if required_states is None:
             received = await self._send_register(clu_id)
             received |= await self._send_slow_poll(clu_id)
-            required = self._realtime_keys[clu_id] | {
+            required = self._active_realtime_keys(clu_id) | {
                 key
-                for key in self._slow_keys[clu_id]
+                for key in self._slow_keys[clu_id] - self._disabled_read_keys[clu_id]
                 if self._slow_poll_enabled(clu_id, key)
             }
             return required <= received
@@ -621,7 +732,10 @@ class GrentonCoordinator(DataUpdateCoordinator):
                 for key in self.state.clus[clu_id].get_subscription_order()
                 if key in self._slow_keys[clu_id]
                 and self._conditional_slow_key(clu_id, key) == conditional
-                and (required_keys is None or key in required_keys)
+                and (
+                    key not in self._disabled_read_keys[clu_id]
+                    if required_keys is None else key in required_keys
+                )
             ]
             for batch in api.state_read_batches(candidates):
                 await self._registrations_idle[clu_id].wait()
@@ -636,7 +750,10 @@ class GrentonCoordinator(DataUpdateCoordinator):
                         if key in self._slow_keys[clu_id]
                         and (
                             required_keys is not None
-                            or self._slow_poll_enabled(clu_id, key)
+                            or (
+                                key not in self._disabled_read_keys[clu_id]
+                                and self._slow_poll_enabled(clu_id, key)
+                            )
                         )
                     ]
                     if not keys:
@@ -735,6 +852,8 @@ class GrentonCoordinator(DataUpdateCoordinator):
             self._publish_clu_update(clu_id, values_changed=True)
 
     async def async_setup(self) -> None:
+        if not self._preflight:
+            self._delete_legacy_connection_issues()
         self._stop_listener = self.hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STOP, self._async_handle_stop
         )
@@ -755,6 +874,8 @@ class GrentonCoordinator(DataUpdateCoordinator):
         # Keepalive and renewal clocks start before startup reads: a slow CLU
         # or many slow-read batches must not postpone the first renewal.
         self._ping_task = asyncio.create_task(self._ping_loop())
+        for changed in self._registration_changed.values():
+            changed.clear()
         self._register_task = asyncio.create_task(self._register_loop())
 
         # Send initial registrations
@@ -765,12 +886,12 @@ class GrentonCoordinator(DataUpdateCoordinator):
             retries = [
                 self._send_register(
                     clu_id,
-                    self._realtime_keys[clu_id]
+                    self._active_realtime_keys(clu_id)
                     - (result if isinstance(result, set) else set()),
                 )
                 for clu_id, result in zip(self.state.clus, results)
                 if not isinstance(result, set)
-                or not self._realtime_keys[clu_id] <= result
+                or not self._active_realtime_keys(clu_id) <= result
             ]
             if retries:
                 await asyncio.gather(*retries, return_exceptions=True)

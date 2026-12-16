@@ -1,8 +1,10 @@
 from __future__ import annotations
+
 from pydantic import BaseModel
 
-from ..value import GrentonValueUnionDto
 from ..action import GrentonActionUnionDto
+from ..value import GrentonValueUnionDto
+
 
 class GrentonObjectDimmerV2Dto(BaseModel):
     value: GrentonValueUnionDto

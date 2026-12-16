@@ -3,7 +3,7 @@
 import asyncio
 import json
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
@@ -19,10 +19,10 @@ from custom_components.homeassistant_grenton.domain.action import (
 from custom_components.homeassistant_grenton.domain.api.clu_messages.action import (
     GrentonCluApiActionRequest,
 )
-from custom_components.homeassistant_grenton.domain.entities.binary_sensor import (
+from custom_components.homeassistant_grenton.entities.widgets.binary_sensor import (
     GrentonEntityBinarySensor,
 )
-from custom_components.homeassistant_grenton.domain.entities.scene_button import (
+from custom_components.homeassistant_grenton.entities.widgets.scene_button import (
     GrentonEntitySceneButton,
 )
 from custom_components.homeassistant_grenton.domain.enums import GrentonActionEventType
@@ -36,7 +36,8 @@ from custom_components.homeassistant_grenton.dto.widgets.scene import (
 from custom_components.homeassistant_grenton.mappers.device_scene import (
     DeviceSceneMapper,
 )
-from custom_components.homeassistant_grenton.options_flow import GrentonOptionsFlow
+from custom_components.homeassistant_grenton.entity_groups import WIDGETS
+from custom_components.homeassistant_grenton.widget_flow import GrentonWidgetsFlow
 
 
 @pytest.fixture
@@ -73,12 +74,35 @@ def make_flow(coordinator, entity):
     coordinator.config_entry.runtime_data = SimpleNamespace(
         devices=[SimpleNamespace(entities=[entity])]
     )
-    return GrentonOptionsFlow(), patch.object(
-        GrentonOptionsFlow,
+    return make_widget_flow(coordinator.config_entry), patch.object(
+        GrentonWidgetsFlow,
         "config_entry",
         new_callable=PropertyMock,
         return_value=coordinator.config_entry,
     )
+
+
+def widget_entry_storage(entry):
+    def update(current, *, options):
+        if current.options == options:
+            return False
+        object.__setattr__(current, "options", MappingProxyType(options))
+        return True
+
+    return SimpleNamespace(
+        async_get_known_entry=Mock(return_value=entry),
+        async_update_entry=Mock(side_effect=update),
+        async_schedule_reload=Mock(),
+    )
+
+
+def make_widget_flow(entry):
+    if not hasattr(entry, "entry_id"):
+        entry.entry_id = "interface1"
+    flow = GrentonWidgetsFlow()
+    flow.hass = SimpleNamespace(config_entries=widget_entry_storage(entry))
+    flow.handler = (entry.entry_id, WIDGETS)
+    return flow
 
 
 def ui_fields(result):
@@ -110,11 +134,15 @@ def editor_draft(result):
     return ui_fields(result)["action"]["description"]["suggested_value"]
 
 
+def assert_widget_settings_saved(result):
+    assert (result["type"], result["reason"]) == ("abort", "reconfigure_successful")
+
+
 async def save_scene(coordinator, entity, submitted):
     flow, entry_patch = make_flow(coordinator, entity)
     with entry_patch:
         await flow.async_step_entity_list({"entity": entity.entity_id})
-        return await submit_flow(flow, submitted)
+        assert_widget_settings_saved(await submit_flow(flow, submitted))
 
 
 def scene_payload(entity):
@@ -199,7 +227,7 @@ def test_all_settings_and_dynamic_typed_argument_controls_share_one_dialog(
                 assert entity.extra_state_attributes["args"] == ["42"]
             submitted = editor_input(draft["call_type"], arguments=draft["arguments"])
             result = await submit_flow(flow, submitted)
-            assert result["type"] == "create_entry"  # No second dialog.
+            assert_widget_settings_saved(result)  # No second dialog.
 
     asyncio.run(run())
 
@@ -218,19 +246,17 @@ def test_argument_types_are_encoded_in_order_and_persist(
         {"type": "nil", "value": None},
         {"type": "lua", "value": "OTHER:get(2)"},
     ]
-    result = asyncio.run(
+    asyncio.run(
         save_scene(coordinator, entity, editor_input(call_type, arguments))
     )
     expected = (
         prefix + '-1.25, "room \\"A\\"\\\\door\\nnext", false, nil, OTHER:get(2))'
     )
-    assert result["type"] == "create_entry"
     assert scene_payload(entity) == expected
     assert entity.extra_state_attributes["object"] == (
         "Evening" if call_type == "SCRIPT" else "Evening.7"
     )
-    assert result["data"]["entities"]["scene_1"]["arguments"] == arguments
-    coordinator.config_entry.options = result["data"]
+    assert coordinator.config_entry.options["entities"]["scene_1"]["arguments"] == arguments
     restored = make_scene(coordinator, value="99")
     assert restored.extra_state_attributes == entity.extra_state_attributes
     asyncio.run(restored.async_press())
@@ -247,7 +273,7 @@ def test_whole_float_arguments_keep_their_type_after_save_and_reload(
     coordinator, call_type
 ):
     entity = make_scene(coordinator)
-    result = asyncio.run(
+    asyncio.run(
         save_scene(
             coordinator,
             entity,
@@ -257,11 +283,10 @@ def test_whole_float_arguments_keep_their_type_after_save_and_reload(
             ),
         )
     )
-    saved = result["data"]["entities"]["scene_1"]["arguments"][0]
+    saved = coordinator.config_entry.options["entities"]["scene_1"]["arguments"][0]
     assert saved["type"] == "float"
     assert isinstance(saved["value"], float)
     assert saved["value"] == 1.0
-    coordinator.config_entry.options = result["data"]
     restored = make_scene(coordinator)
     assert scene_payload(restored) == (
         "Evening(1.0)" if call_type == "SCRIPT" else "Evening:execute(7, 1.0)"
@@ -283,7 +308,7 @@ def test_save_updates_state_and_keeps_unrelated_options(coordinator):
         "unrelated": {"keep": True},
         "entities": {"other": {"unit": "W"}},
     }
-    result = asyncio.run(
+    asyncio.run(
         save_scene(
             coordinator,
             entity,
@@ -296,8 +321,8 @@ def test_save_updates_state_and_keeps_unrelated_options(coordinator):
             ),
         )
     )
-    assert result["data"]["unrelated"] == {"keep": True}
-    assert result["data"]["entities"]["other"] == {"unit": "W"}
+    assert coordinator.config_entry.options["unrelated"] == {"keep": True}
+    assert coordinator.config_entry.options["entities"]["other"] == {"unit": "W"}
     assert scene_payload(entity) == "Relay:execute(3, 80)"
     assert entity.extra_state_attributes["object"] == "Relay.3"
     entity.async_write_ha_state.assert_called_once()
@@ -316,14 +341,13 @@ def test_removing_all_arguments_does_not_reinsert_old_defaults(
     submitted = editor_input(call_type)
     if omit_arguments:
         submitted.pop("arguments")
-    result = asyncio.run(save_scene(coordinator, entity, submitted))
-    assert result["data"]["entities"]["scene_1"]["arguments"] == []
+    asyncio.run(save_scene(coordinator, entity, submitted))
+    assert coordinator.config_entry.options["entities"]["scene_1"]["arguments"] == []
     assert scene_payload(entity) == expected
     assert entity.extra_state_attributes["args"] == []
     assert entity.extra_state_attributes["object"] == (
         "Evening" if call_type == "SCRIPT" else "Evening.7"
     )
-    coordinator.config_entry.options = result["data"]
     assert scene_payload(make_scene(coordinator)) == expected
 
 
@@ -352,7 +376,7 @@ def test_invalid_settings_keep_the_combined_dialog_open(coordinator, field, valu
             assert scene_payload(entity) == 'Evening(42, "abc")'
             assert editor_draft(result)[field] == value
             result = await submit_flow(flow, editor_input("METHOD", index="4"))
-            assert result["type"] == "create_entry"
+            assert_widget_settings_saved(result)
             assert scene_payload(entity) == "Evening:execute(4)"
             assert entity.extra_state_attributes["object"] == "Evening.4"
 
@@ -395,7 +419,7 @@ def test_invalid_arguments_are_retained_for_correction(
             result = await submit_flow(
                 flow, editor_input(arguments=[{"type": "string", "value": "fixed"}])
             )
-            assert result["type"] == "create_entry"
+            assert_widget_settings_saved(result)
             assert scene_payload(entity) == 'Evening("fixed")'
             assert entity.extra_state_attributes["object"] == "Evening"
             assert entity.extra_state_attributes["args"] == ["fixed"]
@@ -416,7 +440,7 @@ def test_missing_or_malformed_editor_draft_stays_editable(coordinator, submitted
             assert result["errors"] == {"action": "invalid_configuration"}
             assert scene_payload(entity) == 'Evening(42, "abc")'
             result = await submit_flow(flow, editor_input())
-            assert result["type"] == "create_entry"
+            assert_widget_settings_saved(result)
 
     asyncio.run(run())
 
@@ -428,19 +452,18 @@ def test_rows_can_be_added_removed_and_reordered_on_reopen(coordinator):
         {"type": "string", "value": "remove"},
         {"type": "boolean", "value": True},
     ]
-    result = asyncio.run(
+    asyncio.run(
         save_scene(coordinator, entity, editor_input(arguments=original))
     )
-    coordinator.config_entry.options = result["data"]
     entity = make_scene(coordinator)
     changed = [original[2], original[0], {"type": "number", "value": 3}]
-    result = asyncio.run(
+    asyncio.run(
         save_scene(coordinator, entity, editor_input(arguments=changed))
     )
     assert scene_payload(entity) == "Evening(true, 1, 3)"
     assert entity.extra_state_attributes["object"] == "Evening"
     assert entity.extra_state_attributes["args"] == [True, 1, 3]
-    assert result["data"]["entities"]["scene_1"]["arguments"] == changed
+    assert coordinator.config_entry.options["entities"]["scene_1"]["arguments"] == changed
 
 
 @pytest.mark.parametrize("call_type", ["SCRIPT", "METHOD"])
@@ -448,21 +471,21 @@ def test_button_press_uses_saved_arguments_without_changing_configuration(
     coordinator, call_type
 ):
     entity = make_scene(coordinator)
-    result = asyncio.run(
+    asyncio.run(
         save_scene(
             coordinator,
             entity,
             editor_input(call_type, [{"type": "number", "value": 80}]),
         )
     )
-    coordinator.config_entry.options = result["data"]
+    saved_options = coordinator.config_entry.options
     initial = entity.extra_state_attributes
     asyncio.run(entity.async_press())
     assert GrentonCluApiActionRequest.from_action(
         coordinator.execute_action.await_args.args[0]
     ).payload == ("Evening(80)" if call_type == "SCRIPT" else "Evening:execute(7, 80)")
     assert entity.extra_state_attributes == initial
-    assert coordinator.config_entry.options == result["data"]
+    assert coordinator.config_entry.options == saved_options
 
 
 @pytest.mark.parametrize("action_cls", [GrentonActionAttribute, GrentonActionVariable])
@@ -477,7 +500,7 @@ def test_set_value_calls_use_value_and_ignore_stale_argument_rows(
             asyncio.run(flow.async_step_entity_list({"entity": entity.entity_id}))
         )
     assert fields["action"]["description"]["suggested_value"]["arguments"] == []
-    result = asyncio.run(
+    asyncio.run(
         save_scene(
             coordinator,
             entity,
@@ -489,8 +512,7 @@ def test_set_value_calls_use_value_and_ignore_stale_argument_rows(
             ),
         )
     )
-    assert result["type"] == "create_entry"
-    assert "arguments" not in result["data"]["entities"]["scene_1"]
+    assert "arguments" not in coordinator.config_entry.options["entities"]["scene_1"]
     assert GrentonCluApiActionRequest.from_action(entity.script_action).payload == (
         'setVar("7","10")' if call_type == "VARIABLE" else 'Evening:set(7,"10")'
     )
@@ -503,15 +525,14 @@ def test_set_value_calls_use_value_and_ignore_stale_argument_rows(
 
 def test_switching_to_script_removes_index(coordinator):
     entity = make_scene(coordinator, GrentonActionMethod)
-    result = asyncio.run(
+    asyncio.run(
         save_scene(
             coordinator,
             entity,
             editor_input("SCRIPT", [{"type": "string", "value": "bedroom"}]),
         )
     )
-    assert "index" not in result["data"]["entities"]["scene_1"]
-    coordinator.config_entry.options = result["data"]
+    assert "index" not in coordinator.config_entry.options["entities"]["scene_1"]
     restored = make_scene(coordinator, GrentonActionMethod)
     assert "index" not in restored.extra_state_attributes
     assert scene_payload(restored) == 'Evening("bedroom")'
@@ -523,8 +544,7 @@ def test_variable_call_does_not_require_an_unused_object_name(coordinator):
     entity = make_scene(coordinator)
     submitted = editor_input("VARIABLE", index="level", value="20")
     submitted.pop("object_name")
-    result = asyncio.run(save_scene(coordinator, entity, submitted))
-    assert result["type"] == "create_entry"
+    asyncio.run(save_scene(coordinator, entity, submitted))
     assert (
         GrentonCluApiActionRequest.from_action(entity.script_action).payload
         == 'setVar("level","20")'
@@ -577,10 +597,9 @@ def test_target_only_form_preserves_the_existing_set_value(coordinator, action_c
             else {"object_name": "DOUT_Object", "index": "0"}
         ),
     }
-    result = asyncio.run(save_scene(coordinator, entity, submitted))
-    assert result["type"] == "create_entry"
+    asyncio.run(save_scene(coordinator, entity, submitted))
     assert entity.script_action.value == "original"
-    assert result["data"]["entities"]["scene_1"]["value"] == "original"
+    assert coordinator.config_entry.options["entities"]["scene_1"]["value"] == "original"
     assert entity.extra_state_attributes == {
         "clu_id": "clu2",
         "call_type": submitted["call_type"],
@@ -597,7 +616,7 @@ def test_target_only_form_preserves_the_existing_set_value(coordinator, action_c
 
 def test_method_number_zero_is_an_optional_argument_not_an_attribute_value(coordinator):
     entity = make_scene(coordinator)
-    result = asyncio.run(
+    asyncio.run(
         save_scene(
             coordinator,
             entity,
@@ -609,7 +628,6 @@ def test_method_number_zero_is_an_optional_argument_not_an_attribute_value(coord
             ),
         )
     )
-    assert result["type"] == "create_entry"
     assert scene_payload(entity) == "DOUT_Object:execute(2, 0)"
     assert entity.extra_state_attributes["object"] == "DOUT_Object.2"
     assert entity.extra_state_attributes["args"] == [0]
@@ -656,7 +674,10 @@ def test_existing_binary_sensor_configuration_still_completes(coordinator):
             result = await flow.async_step_configure_binary_sensor_class(
                 {"device_class": "door"}
             )
-            assert result["data"]["entities"]["sensor_1"] == {"device_class": "door"}
+            assert_widget_settings_saved(result)
+            assert coordinator.config_entry.options["entities"]["sensor_1"] == {
+                "device_class": "door"
+            }
             assert entity.device_class == "door"
 
     asyncio.run(run())
@@ -673,7 +694,7 @@ def test_scene_editor_controls_have_translations(coordinator, language):
             asyncio.run(flow.async_step_entity_list({"entity": entity.entity_id}))
         )
     assert set(
-        translations["options"]["step"]["configure_scene_action"]["data"]
+        translations["config_subentries"][WIDGETS]["step"]["configure_scene_action"]["data"]
     ) == set(fields)
     assert set(translations["selector"]["scene_call_types"]["options"]) == {
         "SCRIPT",
@@ -780,8 +801,7 @@ def test_imported_method_list_is_editable_as_separate_numbers_and_saved_correctl
                 {"type": "number", "value": 800},
                 {"type": "number", "value": 0},
             ]
-            result = await submit_flow(flow, draft)
-            coordinator.config_entry.options = result["data"]
+            assert_widget_settings_saved(await submit_flow(flow, draft))
         restored = make_scene(coordinator, GrentonActionMethod)
         await restored.async_press()
         assert (
@@ -803,12 +823,11 @@ def test_saved_explicit_string_argument_with_a_comma_stays_a_single_field(coordi
     entity = make_scene(coordinator, GrentonActionMethod, value="800,0")
 
     async def run():
-        result = await save_scene(
+        await save_scene(
             coordinator,
             entity,
             editor_input("METHOD", arguments=[{"type": "string", "value": "800,0"}]),
         )
-        coordinator.config_entry.options = result["data"]
         restored = make_scene(coordinator, GrentonActionMethod, value="800,0")
         flow, entry_patch = make_flow(coordinator, restored)
         with entry_patch:

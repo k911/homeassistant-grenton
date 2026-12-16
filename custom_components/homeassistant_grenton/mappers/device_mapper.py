@@ -1,40 +1,39 @@
 """Mapper for dispatching widget DTOs to appropriate device mappers."""
 
 from ..coordinator import GrentonCoordinator
-from ..domain.devices.base import BaseGrentonDevice
-from ..dto.widgets.union import GrentonWidgetUnionDto
-from ..dto.widgets.value_v2 import GrentonWidgetValueV2Dto
-from ..dto.widgets.value_double import GrentonWidgetValueDoubleDto
-from ..dto.widgets.on_off import GrentonWidgetOnOffDto
-from ..dto.widgets.on_off_double import GrentonWidgetOnOffDoubleDto
-from ..dto.widgets.dimmer_v2 import GrentonWidgetDimmerV2Dto
-from ..dto.widgets.led import GrentonWidgetLedDto
+from ..dto.mobile_interface import GrentonMobileInterfaceDto
+from ..dto.widgets.camera import GrentonWidgetCameraDto
 from ..dto.widgets.contact_sensor import GrentonWidgetContactSensorDto
 from ..dto.widgets.contact_sensor_double import GrentonWidgetContactSensorDoubleDto
-from ..dto.widgets.slider import GrentonWidgetSliderDto
+from ..dto.widgets.dimmer_v2 import GrentonWidgetDimmerV2Dto
+from ..dto.widgets.led import GrentonWidgetLedDto
 from ..dto.widgets.multisensor import GrentonWidgetMultisensorDto
+from ..dto.widgets.on_off import GrentonWidgetOnOffDto
+from ..dto.widgets.on_off_double import GrentonWidgetOnOffDoubleDto
 from ..dto.widgets.roller_shutter import GrentonWidgetRollerShutterDto
 from ..dto.widgets.roller_shutter_v3 import GrentonWidgetRollerShutterV3Dto
-from ..dto.widgets.camera import GrentonWidgetCameraDto
 from ..dto.widgets.scene import GrentonWidgetSceneDto
+from ..dto.widgets.slider import GrentonWidgetSliderDto
 from ..dto.widgets.thermostat_v2 import GrentonWidgetThermostatV2Dto
-from ..dto.mobile_interface import GrentonMobileInterfaceDto
-
-from .device_value_v2 import DeviceValueV2Mapper
-from .device_value_double import DeviceValueDoubleMapper
-from .device_on_off import DeviceOnOffMapper
-from .device_on_off_double import DeviceOnOffDoubleMapper
-from .device_dimmer_v2 import DeviceDimmerV2Mapper
-from .device_led import DeviceLedMapper
+from ..dto.widgets.union import GrentonWidgetUnionDto
+from ..dto.widgets.value_double import GrentonWidgetValueDoubleDto
+from ..dto.widgets.value_v2 import GrentonWidgetValueV2Dto
+from ..entities.widgets.devices.base import BaseGrentonDevice
+from .device_camera import DeviceCameraMapper
 from .device_contact_sensor import DeviceContactSensorMapper
 from .device_contact_sensor_double import DeviceContactSensorDoubleMapper
-from .device_slider import DeviceSliderMapper
+from .device_dimmer_v2 import DeviceDimmerV2Mapper
+from .device_led import DeviceLedMapper
 from .device_multisensor import DeviceMultisensorMapper
+from .device_on_off import DeviceOnOffMapper
+from .device_on_off_double import DeviceOnOffDoubleMapper
 from .device_roller_shutter import DeviceRollerShutterMapper
 from .device_roller_shutter_v3 import DeviceRollerShutterV3Mapper
-from .device_camera import DeviceCameraMapper
 from .device_scene import DeviceSceneMapper
+from .device_slider import DeviceSliderMapper
 from .device_thermostat_v2 import DeviceThermostatV2Mapper
+from .device_value_double import DeviceValueDoubleMapper
+from .device_value_v2 import DeviceValueV2Mapper
 
 
 class DeviceMapper:

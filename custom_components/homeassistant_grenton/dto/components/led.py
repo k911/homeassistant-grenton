@@ -1,15 +1,18 @@
 from __future__ import annotations
-from typing import Annotated, Literal, List, Union
+
+from typing import Annotated, Literal
+
 from pydantic import Field
 
-from .base import GrentonComponentDto
-from ..value import GrentonValueUnionDto
 from ..action import GrentonActionUnionDto
 from ..range import GrentonRange
+from ..value import GrentonValueUnionDto
+from .base import GrentonComponentDto
+
 
 class GrentonComponentLedBaseDto(GrentonComponentDto):
     state: GrentonValueUnionDto
-    actions: List[GrentonActionUnionDto]
+    actions: list[GrentonActionUnionDto]
 
 class GrentonComponentLedButtonDto(GrentonComponentLedBaseDto):
     type: Literal["BUTTON_BISTABLE"] = "BUTTON_BISTABLE"
@@ -30,11 +33,6 @@ class GrentonComponentLedBrightnessDto(GrentonComponentLedBaseDto):
     range: GrentonRange
 
 GrentonComponentLedUnionDto = Annotated[
-    Union[
-        GrentonComponentLedButtonDto,
-        GrentonComponentLedHueDto,
-        GrentonComponentLedSaturationDto,
-        GrentonComponentLedBrightnessDto,
-    ],
+    GrentonComponentLedButtonDto | GrentonComponentLedHueDto | GrentonComponentLedSaturationDto | GrentonComponentLedBrightnessDto,
     Field(discriminator="type"),
 ]

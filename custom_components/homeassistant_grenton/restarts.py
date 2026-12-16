@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from time import monotonic
+from typing import Literal, TypedDict
 
 from .domain.device_types import attribute_index
 from .state import GrentonCluStateAttributeKey
@@ -19,6 +21,21 @@ class RestartRecord:
     detected_at: datetime | None = None
     previous_uptime: int | None = None
     uptime: int | None = None
+
+
+class RestartDiagnostics(TypedDict):
+    boot_time: str | None
+    detected_at: str | None
+    previous_uptime_seconds: int | None
+    uptime_at_detection_seconds: int | None
+    evidence: Literal["uptime_drop", "recent_boot_after_startup"] | None
+
+
+class UptimeDiagnostics(TypedDict):
+    seconds: int | None
+    observed_at: str | None
+    status: Literal["fresh", "stale", "unavailable"]
+    restart: RestartDiagnostics
 
 
 def _uptime(value) -> int | None:
@@ -41,6 +58,34 @@ class CluRestartMonitor:
         self.intervals = intervals
         self.records = {clu.id: RestartRecord() for clu in clus}
         self.last_uptime: dict[str, int] = {}
+        self._last_observed: dict[str, tuple[float, datetime]] = {}
+
+    def diagnostics(self, clu_id: str) -> UptimeDiagnostics:
+        """Return the last observed uptime and any restart derived from it."""
+        status: Literal["fresh", "stale", "unavailable"] = "unavailable"
+        observed_at = None
+        if (sample := self._last_observed.get(clu_id)) is not None:
+            stamp, observed = sample
+            observed_at = observed.isoformat()
+            status = "fresh" if monotonic() - stamp < 2 * self.intervals[clu_id] else "stale"
+
+        record = self.records.get(clu_id, RestartRecord())
+        evidence: Literal["uptime_drop", "recent_boot_after_startup"] | None = None
+        if record.detected_at is not None:
+            evidence = "uptime_drop" if record.previous_uptime is not None else "recent_boot_after_startup"
+
+        return {
+            "seconds": self.last_uptime.get(clu_id),
+            "observed_at": observed_at,
+            "status": status,
+            "restart": {
+                "boot_time": record.boot_time.isoformat() if record.boot_time else None,
+                "detected_at": record.detected_at.isoformat() if record.detected_at else None,
+                "previous_uptime_seconds": record.previous_uptime,
+                "uptime_at_detection_seconds": record.uptime,
+                "evidence": evidence,
+            },
+        }
 
     def observe(self, clu_id: str, keys, values) -> None:
         clu = self.clus[clu_id]
@@ -56,17 +101,13 @@ class CluRestartMonitor:
 
     def _observe_uptime(self, clu_id: str, seconds: int) -> None:
         previous = self.last_uptime.get(clu_id)
-        self.last_uptime[clu_id] = seconds
         now = datetime.now(UTC)
         try:
             boot = now - timedelta(seconds=seconds)
         except OverflowError:
-            # Invalid huge values must not poison the last good baseline.
-            if previous is None:
-                self.last_uptime.pop(clu_id, None)
-            else:
-                self.last_uptime[clu_id] = previous
             return
+        self.last_uptime[clu_id] = seconds
+        self._last_observed[clu_id] = monotonic(), now
         record = self.records[clu_id]
         if previous is None:
             record.boot_time = boot

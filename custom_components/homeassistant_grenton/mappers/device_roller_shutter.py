@@ -1,12 +1,12 @@
 """Mapper for converting ValueDouble widget DTO to domain device."""
 
 from ..coordinator import GrentonCoordinator
-from ..domain.devices.roller_shutter import GrentonDeviceRollerShutter
-from ..domain.state_object import GrentonStateObject
 from ..domain.action import GrentonAction
-from ..domain.entities.roller_shutter_sensor import GrentonEntityRollerShutterSensor
-from ..domain.entities.button import GrentonEntityButton
+from ..domain.state_object import GrentonStateObject
 from ..dto.widgets.roller_shutter import GrentonWidgetRollerShutterDto
+from ..entities.widgets.button import GrentonEntityButton
+from ..entities.widgets.devices.roller_shutter import GrentonDeviceRollerShutter
+from ..entities.widgets.roller_shutter_sensor import GrentonEntityRollerShutterSensor
 
 
 class DeviceRollerShutterMapper:

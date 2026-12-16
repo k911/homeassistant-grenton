@@ -1,13 +1,12 @@
 # Device and protocol reference
 
-[Back to setup and everyday use](../README.md)
-
-This reference covers advanced bindings, automation actions, wire formats and diagnostic behavior. Start with the README for installation and normal configuration.
+[Installation and everyday use](../README.md)
 
 ## VALUE_V2 and VALUE_DOUBLE as Binary Sensors
 
-Select the value entity under **Grenton → Configure** and choose **Binary sensor**,
-then select a device class such as **Door**, **Window**, or **Opening**. With
+Open **Grenton → Configure widgets → Configure entities**, select the value entity,
+and choose **Binary sensor**. Set a device class such as **Door**, **Window**, or
+**Opening**. With
 **Invert state** disabled (the default), positive values mean off/closed and zero
 means on/open. Negative values are also treated as on. Numeric strings are
 accepted, while missing or invalid values remain unknown. Binary sensors have no
@@ -85,10 +84,10 @@ isolated, and duplicate bindings share one source.
 
 One health ping runs every **10 seconds** per CLU. Groups renew every
 **45 seconds** by default, using fresh request message IDs. For CLU Z-Wave,
-**Configure → CLU → Connection and polling → Subscription renewal interval**
-accepts whole seconds from **1 to 60**, independently for each controller.
-This controls re-registration frequency, not the UDP response timeout or the
-firmware lease. Saving a changed interval wakes that CLU's timer for an immediate
+select the controller under **Discover and configure devices → Configure CLU**
+and open **Connection and polling**. **Subscription renewal interval** accepts
+whole seconds from **1 to 60** and controls how often Home Assistant renews the
+registration. Saving a changed interval wakes that CLU's timer for an immediate
 renewal without cancelling an in-flight request or replacing sockets. Realtime
 state expires after twice the configured interval without a successful update.
 Timers follow monotonic
@@ -145,10 +144,10 @@ replies, so thermostat schedules remain isolated and large reads run exclusively
 
 Each CLU device has local **Connection**, **Request timeouts** and
 **Realtime subscriptions** diagnostics. They observe existing traffic and add no
-CLU reads or registrations. Last-seen timestamps stay internal for connection
-checks. Timeout counts reset when the integration reloads;
-subscription counts describe local active groups sharing the report listener,
-rather than a firmware-reported remote session count.
+CLU reads or registrations. Timeout counts reset when the integration reloads.
+Subscription counts cover active groups on Home Assistant's report listener.
+The downloadable diagnostics also include each CLU's last successful reply,
+uptime observation, restart evidence and subscription freshness.
 
 A CLU is disconnected after **30 seconds** without a valid reply or report.
 Realtime entities using that CLU become unavailable and recover when communication
@@ -161,14 +160,18 @@ Diagnostics remain available during outages so their values can explain them.
 Keepalives update those diagnostics directly, without refreshing all normal
 entities unless availability changes.
 
+Disabling an entity stops scheduled polling and subscriptions for bindings used
+only by that entity. A shared binding stays active while another enabled entity
+uses it. The coordinator keeps uptime and the inputs it needs for firmware checks.
+
 Object Manager imports use a 30-second HTTP timeout and close their session on
 exit, failure or cancellation. ZIP/JSON parsing runs outside the event loop;
 invalid archives and non-object JSON produce an import data error.
 
 ## On/Off Controls as Lights
 
-Open **Grenton → Configure** and select the ON_OFF entity. The dialog has three
-forms, prefilled with the current imported or saved settings:
+Select the ON_OFF entity under **Configure widgets → Configure entities**.
+The three forms open with the imported or saved settings.
 
 1. **State**: choose Switch or Light and configure the state source (CLU and
    object/attribute index, or CLU and variable name).
@@ -206,7 +209,7 @@ is scaled to the widget's native `min`/`max` range and rounded to `precision`
 decimal places. Zero brightness uses the OFF action; turning on without a
 brightness value uses the separate ON action.
 
-Under **Configure entities**, four forms configure the brightness source and
+Under **Configure widgets → Configure entities**, four forms configure the brightness source and
 range, ON action, OFF action, and brightness action. Sources support Attribute
 and Variable; actions support Attribute, Variable, Method and Script. Settings
 start from the imported interface and persist across reloads and interface
@@ -230,8 +233,8 @@ Grenton mode. Schedule runs on the CLU, including while Home Assistant is offlin
 
 Cooling requires the interface to supply both `controlDirection` and
 `setControlDirectionAction` (also accepted as `setControlDirection`). When these
-bindings are available, open **Grenton → Configure**, select the thermostat and
-toggle **Enable cooling**. The choice persists across reloads and interface refreshes.
+bindings are available, select the thermostat under **Configure widgets → Configure entities**
+and toggle **Enable cooling**. The choice persists across reloads and interface refreshes.
 With an explicit direction action, **Heat** selects direction 0 and **Cool** selects
 direction 1. **Auto** preserves that
 direction. The popup's **Control direction** field changes heating/cooling
@@ -249,8 +252,8 @@ Setting only a temperature in manual mode preserves the enabled state.
 The widget's minimum and maximum temperature bindings supply the control's bounds.
 Each device also exposes **Minimum temperature** and **Maximum temperature** sensors
 from attributes **10** and **11**, using Home Assistant's preferred temperature unit.
-To change them, open **Grenton → Configure**, select the thermostat and enable
-**Edit temperature limits**. Enter both limits in Celsius, in 0.5°C increments.
+To change them, select the thermostat in the widget editor and enable **Edit
+temperature limits**. Enter both limits in Celsius, in 0.5°C increments.
 The captured schedule format supports nonnegative targets and a maximum above 1°C.
 Changing the maximum re-encodes the saved week to preserve its temperatures.
 Targets outside the new limits are rejected; edit the schedule in the same popup
@@ -260,6 +263,10 @@ reopen configuration to inspect the device's current values before retrying.
 Home Assistant converts Celsius temperatures to the installation's preferred unit.
 While Auto hides the editable target control, the effective scheduled target is
 available as the read-only `scheduled_target_temperature_celsius` attribute.
+
+The **Target temperature** sensor reports the active setpoint from the CLU in
+manual and Auto modes. It supports Home Assistant long-term statistics, so you
+can graph it alongside the room temperature.
 
 Activity comes from `controlOutValue`: 1 means heating or cooling according to
 direction, and 0 means idle when enabled. Unsupported or missing values remain unknown.
@@ -291,7 +298,8 @@ existing ID and the thermostat's device name stay unchanged.
 
 ### Weekly schedules
 
-Open **Grenton → Configure**, select the thermostat and enable **Edit weekly schedule**.
+Select the thermostat under **Configure widgets → Configure entities** and enable
+**Edit weekly schedule**.
 The popup groups days with identical schedules into **1–7 sections**. Each section
 selects Monday–Friday, Saturday–Sunday, every day, or individual days, with
 **1–96 temperature periods** inside it. Every day must belong to exactly one
@@ -423,7 +431,7 @@ Home Assistant uses 0% for closed and 100% for open; the imported
 and position commands. Open/close use the configured position action with the
 appropriate endpoint, while stop uses the imported stop action.
 
-Open **Configure → Configure entities**, select the cover, and choose **Shutter
+Open **Configure widgets → Configure entities**, select the cover, and choose **Shutter
 settings** or **Opening and closing time calibration**.
 Tilt support is an explicit HA setting, initially inferred from a positive
 `LamelMoveTimeout`. All shutter settings share one dialog. Checking tilt support
@@ -599,7 +607,7 @@ the device type.
 | Log level | 31 / 23 | `sensor` | CLU_Z_WAVE / CLU_GATE_HTTP; OFF, ERROR, WARNING, INFO or DEBUG. |
 | Last restart reason | 26 | `sensor` | CLU_GATE_HTTP only; Power on, External reset, Configuration reload or System exception. |
 | Debug mode | 31 / 23 | `switch` | CLU_Z_WAVE / CLU_GATE_HTTP; enable DEBUG (4), or disable native logging with OFF (0). |
-| Debug log capture | — | `switch` | Both types; enable DEBUG verbosity and forward the TCP/23 stream to the dedicated HA logger. |
+| Debug log capture | None | `switch` | Both types. Enables DEBUG verbosity and forwards the TCP/23 stream to the dedicated HA logger. |
 
 Read-only values appear under **Diagnostic**; Use cloud, Debug mode and
 Debug log capture appear under **Configuration**. They share the existing CLU device.
@@ -622,16 +630,16 @@ State, level and reset-reason sensors include `raw_value`; unrecognized codes
 remain unknown instead of receiving an invented label. Internal log (attribute 1
 on CLU_Z_WAVE) is currently available through the CLI only; Home Assistant does
 not poll it. Use the CLI's `fetch-values` or `watch-attribute` to inspect it.
-For example, from `examples/cli`:
+With the CLI installed, run the following command.
 
 ```bash
-python3 main.py watch-attribute --clu CLU_Z_WAVE_1 \
+grenton watch-attribute --clu CLU_Z_WAVE_1 \
   --attribute CLU1.0 --attribute CLU1.1 --output json
 ```
 
 This watches uptime and internal-log changes through subscriptions; it is
 separate from Home Assistant's slow polling. Use the imported CLU object ID
-from your configuration. More examples are in [the CLI README](../examples/cli/README.md).
+from your configuration. The CLI guide includes installation steps and more examples. [CLI guide](../cli/README.md)
 
 Unrecognized serial prefixes still get a Controller entity for script calls;
 only supported types get built-in attribute entities.
@@ -641,9 +649,14 @@ for each known device type and the CLU serial prefixes. Extend these maps when
 adding types; the entity bindings use the mapped indexes and skip unsupported
 attributes.
 
-Open **Grenton → Configure → Configure CLU**, select a controller, then choose
-**Variables**. Choose **Add variable**, enter its Grenton variable name and
-optional display name, and select its Grenton type and read mode:
+Open **Discover and configure devices → Configure CLU**, select the controller,
+then choose **Edit variables**. Grenton reads the variable declarations from the
+controller's Object Manager project. Use **Run devices discovery** after changing
+the project to refresh the list. Newly discovered variable entities start
+disabled. Enable the ones you need in Home Assistant's entity settings.
+
+For each discovered variable, you can change the display name, value type and
+read mode in **Edit variables**.
 
 - **Boolean** creates a switch that writes `true` / `false` and reads the CLU
   state back after a change.
@@ -651,8 +664,8 @@ optional display name, and select its Grenton type and read mode:
   class and unit settings as VALUE_V2. Select **None** for a plain value sensor.
 
 Each variable supports **Realtime** or **Polling**. Polling uses the selected
-CLU's interval and `fetchValues`; HTTP Gate always uses polling. Existing
-variables retain realtime reads unless configured otherwise.
+CLU's interval and `fetchValues`. HTTP Gate always uses polling. Existing
+variables keep their saved read modes. New string variables default to polling.
 
 For a variable containing Unix seconds, choose **Timestamp** to display the date
 and time, or **Date** to display its calendar date in Home Assistant's configured
@@ -660,14 +673,10 @@ time zone. These classes have no measurement state class or unit. **Uptime**
 (**Czas pracy** in Polish) expects Unix seconds for the last boot time; the
 built-in CLU Uptime entity still reports elapsed seconds as a duration.
 
-The same dialog lets you edit or remove a configured variable. These are
-existing Grenton variables selected for exposure in Home Assistant; adding or
-removing an entity does not create or delete a variable on the CLU. Their
-configuration is retained when the interface is refreshed. Renaming a variable
-keeps its Home Assistant identity; changing between Boolean and a sensor type
-changes its entity domain, so update references to its entity ID as needed.
-Custom variable entities also appear in the integration's **Configure entity**
-list. Configuration changes reload the integration.
+Variable entity settings persist across interface refreshes. Changing a display
+name keeps the entity's identity. Changing between Boolean and a sensor type
+changes its entity domain, so update any references to the entity ID.
+Saving variable settings reloads the integration.
 
 Use **Developer Tools → Actions → Grenton: Run script** (`grenton.run_script`)
 to select a CLU controller entity or device, enter its script name, and add
@@ -733,8 +742,8 @@ with typed arguments.
 
 ## Scene Actions and Arguments
 
-Select a scene button in **Grenton → Configure** to view its current settings.
-Changing the call type updates the fields immediately in the same form:
+Select a scene button under **Configure widgets → Configure entities** to view
+its settings. Changing the call type updates the target fields in the same form.
 
 - **Script**: CLU, script name, and optional arguments.
 - **Method**: CLU, object name, method index, and optional arguments.

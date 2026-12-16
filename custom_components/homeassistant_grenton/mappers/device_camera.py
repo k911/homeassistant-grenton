@@ -1,9 +1,9 @@
 """Mapper for converting ValueV2 widget DTO to domain device."""
 
 from ..coordinator import GrentonCoordinator
-from ..domain.devices.camera import GrentonDeviceCamera
-from ..domain.entities.camera import GrentonEntityCamera
 from ..dto.widgets.camera import GrentonWidgetCameraDto
+from ..entities.widgets.camera import GrentonEntityCamera
+from ..entities.widgets.devices.camera import GrentonDeviceCamera
 
 
 class DeviceCameraMapper:

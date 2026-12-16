@@ -99,7 +99,7 @@ def test_lost_renewal_reply_keeps_reports_and_group_ids_until_next_success(
             assert all(socket.closed for socket in owned_sockets)
 
     monkeypatch.setattr(
-        "custom_components.homeassistant_grenton.domain.api.clu.MIN_SEND_INTERVAL", 0
+        "custom_components.homeassistant_grenton.domain.api.clu_transport.MIN_SEND_INTERVAL", 0
     )
     asyncio.run(run())
 

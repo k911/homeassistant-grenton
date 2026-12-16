@@ -90,7 +90,7 @@ class GrentonObjectManagerApi:
                 "Object Manager request failed"
             ) from None
 
-    def _parse_interface_zip(self, zip_data: bytes) -> dict[str, Any]:
+    def _parse_interface_zip(self, zip_data: bytes | bytearray) -> dict[str, Any]:
         """Parse the interface ZIP file and extract mobile interface data.
 
         Args:

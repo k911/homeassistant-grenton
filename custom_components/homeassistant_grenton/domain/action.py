@@ -1,9 +1,17 @@
+from __future__ import annotations
+
 from abc import ABC
 from dataclasses import dataclass, field
 
+from ..dto.action import (
+    GrentonActionAttributeDto,
+    GrentonActionMethodDto,
+    GrentonActionScriptDto,
+    GrentonActionUnionDto,
+    GrentonActionVariableDto,
+)
 from .enums import GrentonActionEventType
 
-from ..dto.action import GrentonActionAttributeDto, GrentonActionVariableDto, GrentonActionMethodDto, GrentonActionScriptDto, GrentonActionUnionDto
 
 @dataclass
 class GrentonAction(ABC):
@@ -13,7 +21,7 @@ class GrentonAction(ABC):
     value: str
 
     @staticmethod
-    def from_dto(dto: GrentonActionUnionDto) -> "GrentonAction":
+    def from_dto(dto: GrentonActionUnionDto) -> GrentonAction:
         if isinstance(dto, GrentonActionAttributeDto):
             return GrentonActionAttribute.create(dto)
         elif isinstance(dto, GrentonActionVariableDto):
@@ -32,7 +40,7 @@ class GrentonActionAttribute(GrentonAction):
     lua_value: str | None = field(default=None, kw_only=True)
 
     @staticmethod
-    def create(dto: GrentonActionAttributeDto) -> "GrentonActionAttribute":
+    def create(dto: GrentonActionAttributeDto) -> GrentonActionAttribute:
         return GrentonActionAttribute(
             clu_id=dto.cluId,
             object_name=dto.objectName,
@@ -48,7 +56,7 @@ class GrentonActionVariable(GrentonAction):
     lua_value: str | None = field(default=None, kw_only=True)
 
     @staticmethod
-    def create(dto: GrentonActionVariableDto) -> "GrentonActionVariable":
+    def create(dto: GrentonActionVariableDto) -> GrentonActionVariable:
         return GrentonActionVariable(
             clu_id=dto.cluId,
             object_name=dto.objectName,
@@ -65,7 +73,7 @@ class GrentonActionMethod(GrentonAction):
     arguments: tuple[str, ...] | None = field(default=None, kw_only=True)
 
     @staticmethod
-    def create(dto: GrentonActionMethodDto) -> "GrentonActionMethod":
+    def create(dto: GrentonActionMethodDto) -> GrentonActionMethod:
         return GrentonActionMethod(
             clu_id=dto.cluId,
             object_name=dto.objectName,
@@ -78,7 +86,7 @@ class GrentonActionMethod(GrentonAction):
 class GrentonActionScript(GrentonAction):
 
     @staticmethod
-    def create(dto: GrentonActionScriptDto) -> "GrentonActionScript":
+    def create(dto: GrentonActionScriptDto) -> GrentonActionScript:
         return GrentonActionScript(
             clu_id=dto.cluId,
             object_name=dto.objectName,

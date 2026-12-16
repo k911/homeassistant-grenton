@@ -1,5 +1,491 @@
 {
   "title": "Grenton Home Assistant",
+  "common": {
+    "firmware_update_summary": "Zainstaluj aktualizację oprogramowania sprzętowego w Grenton Object Manager.",
+    "update_check": {
+      "catalog_installed": "Zainstalowana wersja **{version}**",
+      "catalog_not_installed": "Katalog nie jest zainstalowany.",
+      "catalog_latest": "Najnowsza opublikowana wersja **{version}**",
+      "catalog_update_available": "Dostępna jest aktualizacja katalogu. [Otwórz Aktualizacje w Home Assistant]({updates_url}).",
+      "catalog_no_update": "Brak aktualizacji katalogu.",
+      "catalog_check_unavailable": "Nie udało się sprawdzić najnowszej wersji katalogu.",
+      "firmware_checked": "Sprawdzone urządzenia **{checked} z {total}**",
+      "firmware_updates": "**Dostępne aktualizacje oprogramowania sprzętowego ({count})**",
+      "firmware_no_updates": "Brak aktualizacji dla sprawdzonych urządzeń.",
+      "firmware_unavailable": "**Niezweryfikowane urządzenia ({count})**",
+      "firmware_last_known": "ostatnia znana wersja **{version}**",
+      "firmware_version_unknown": "nieznana wersja oprogramowania sprzętowego",
+      "firmware_inventory_not_confirmed": "Nie udało się potwierdzić aktualnej wersji na podstawie danych z CLU.",
+      "firmware_comparison_unavailable": "Brak danych do porównania z katalogiem Grenton.",
+      "firmware_zwave_unverified": "Katalog Grenton nie pozwala zweryfikować aktualizacji Z-Wave.",
+      "firmware_inventory_unavailable": "Sterowniki CLU bez pełnej listy urządzeń **{count}**",
+      "firmware_check_unavailable": "Nie udało się sprawdzić aktualizacji oprogramowania sprzętowego.",
+      "firmware_no_devices": "Brak urządzeń do sprawdzenia."
+    }
+  },
+  "config_subentries": {
+    "widgets": {
+      "title": "Widżety i wirtualne obiekty",
+      "entry_type": "Interfejs mobilny",
+      "initiate_flow": {
+        "user": "Konfiguruj widżety"
+      },
+      "step": {
+        "manage": {
+          "title": "Konfiguruj widżety",
+          "menu_options": {
+            "entity_list": "Konfiguruj encje"
+          }
+        },
+        "entity_list": {
+          "title": "Konfiguruj encje",
+          "description": "Wybierz typ lub przeszukaj wszystkie encje.",
+          "data": {
+            "entity": "Encja"
+          }
+        },
+        "configure_sensor_class": {
+          "title": "Konfiguruj {entity_name} - Klasa urządzenia",
+          "description": "Wybierz klasę urządzenia.",
+          "data": {
+            "device_class": "Klasa urządzenia"
+          }
+        },
+        "configure_sensor_unit": {
+          "title": "Konfiguruj {entity_name} - Jednostka miary",
+          "description": "Wybierz jednostkę. Bez klasy urządzenia możesz też wpisać własną.",
+          "data": {
+            "unit_of_measurement": "Jednostka miary"
+          }
+        },
+        "configure_slider_mode": {
+          "title": "Konfiguruj {entity_name} - Tryb wyświetlania",
+          "description": "Wybierz tryb wyświetlania dla suwaka.",
+          "data": {
+            "mode": "Tryb"
+          }
+        },
+        "configure_slider_class": {
+          "title": "Konfiguruj {entity_name} - Klasa urządzenia",
+          "description": "Wybierz klasę urządzenia.",
+          "data": {
+            "device_class": "Klasa urządzenia"
+          }
+        },
+        "configure_slider_unit": {
+          "title": "Konfiguruj {entity_name} - Jednostka miary",
+          "description": "Wybierz jednostkę miary dla wybranej klasy urządzenia.",
+          "data": {
+            "unit_of_measurement": "Jednostka miary"
+          }
+        },
+        "configure_binary_sensor_class": {
+          "title": "Konfiguruj {entity_name} - Klasa urządzenia",
+          "description": "Wybierz klasę urządzenia.",
+          "data": {
+            "device_class": "Klasa urządzenia"
+          }
+        },
+        "configure_scene_action": {
+          "title": "Konfiguruj {entity_name} - Akcja sceny",
+          "description": "Wybierz typ wywołania, a następnie skonfiguruj jego cel i argumenty.",
+          "data": {
+            "action": "Wywołanie sceny"
+          }
+        },
+        "configure_on_off_state": {
+          "title": "Konfiguracja {entity_name} - Stan (1/3)",
+          "description": "Wybierz przełącznik lub światło i skonfiguruj cechę lub zmienną, która udostępnia aktualny stan. Zmiana typu encji zmienia jej identyfikator; po zapisaniu zaktualizuj odwołania w panelach i automatyzacjach.",
+          "data": {
+            "entity_type": "Typ encji",
+            "state": "Źródło stanu"
+          }
+        },
+        "configure_on_off_on_action": {
+          "title": "Konfiguracja {entity_name} - Włączanie (2/3)",
+          "description": "Wybierz typ wywołania i skonfiguruj obiekt, wartość lub argumenty akcji włączania.",
+          "data": {
+            "action_on": "Akcja włączania"
+          }
+        },
+        "configure_on_off_off_action": {
+          "title": "Konfiguracja {entity_name} - Wyłączanie (3/3)",
+          "description": "Wybierz typ wywołania i skonfiguruj obiekt, wartość lub argumenty akcji wyłączania. Zapisanie przeładowuje integrację i stosuje ustawienia ze wszystkich trzech formularzy.",
+          "data": {
+            "action_off": "Akcja wyłączania"
+          }
+        },
+        "configure_dimmer_state": {
+          "title": "Konfiguracja {entity_name} - Źródło jasności (1/4)",
+          "description": "Wybierz źródło jasności i jego zakres. Precyzja określa liczbę miejsc po przecinku wysyłanych do Grentona.",
+          "data": {
+            "state": "Źródło jasności",
+            "min": "Wartość minimalna",
+            "max": "Wartość maksymalna",
+            "precision": "Miejsca po przecinku"
+          }
+        },
+        "configure_dimmer_on_action": {
+          "title": "Konfiguracja {entity_name} - Włączanie (2/4)",
+          "description": "Skonfiguruj wywołanie włączania.",
+          "data": {
+            "action_on": "Akcja włączania"
+          }
+        },
+        "configure_dimmer_off_action": {
+          "title": "Konfiguracja {entity_name} - Wyłączanie (3/4)",
+          "description": "Skonfiguruj wywołanie wyłączania.",
+          "data": {
+            "action_off": "Akcja wyłączania"
+          }
+        },
+        "configure_dimmer_brightness_action": {
+          "title": "Konfiguracja {entity_name} - Ustawianie jasności (4/4)",
+          "description": "Użyj $value$ jako jasności w zakresie Grentona. Dla skryptu/metody wybierz argument typu wyrażenie Lua. Zachowaj pozostałe potrzebne argumenty. Zapisanie przeładowuje integrację.",
+          "data": {
+            "action_set_value": "Akcja ustawiania jasności"
+          }
+        },
+        "configure_value_v2_type": {
+          "title": "Konfiguracja {entity_name} - Typ encji",
+          "description": "Wybierz typ encji i tryb odczytu.",
+          "data": {
+            "entity_type": "Typ encji",
+            "read_mode": "Tryb odczytu"
+          },
+          "data_description": {
+            "read_mode": "Temperatury są odczytywane okresowo, zgodnie z interwałem ustawionym dla CLU."
+          }
+        },
+        "configure_value_v2_binary": {
+          "title": "Konfiguracja {entity_name} - Czujnik binarny",
+          "description": "Wybierz klasę urządzenia. Domyślnie wartości dodatnie oznaczają wyłączony (zamknięty), a 0 lub wartości ujemne oznaczają włączony (otwarty). Włącz opcję Odwróć stan, aby odwrócić to przypisanie. Brakujące lub nieprawidłowe wartości pozostają nieznane.",
+          "data": {
+            "device_class": "Klasa urządzenia",
+            "invert_state": "Odwróć stan"
+          },
+          "data_description": {
+            "invert_state": "Wyłączone: wartości dodatnie oznaczają wyłączony, a 0 oznacza włączony. Włączone: wartości dodatnie oznaczają włączony, a 0 oznacza wyłączony. Dla drzwi, okna i otwarcia stan włączony oznacza otwarty, a wyłączony oznacza zamknięty."
+          }
+        },
+        "configure_thermostat": {
+          "title": "Konfiguracja {entity_name} - Termostat",
+          "description": "Włącz opcjonalne chłodzenie, wybierz kierunek grzania/chłodzenia niezależnie od trybu ręcznego/harmonogramu i edytuj harmonogram tygodniowy. Zapis harmonogramu zachowuje zasilanie i tryb pracy.",
+          "data": {
+            "thermostat": "Ustawienia termostatu"
+          }
+        },
+        "shutter": {
+          "title": "Konfiguracja rolety/żaluzji",
+          "description": "{entity_name}",
+          "menu_options": {
+            "configure_entity": "Ustawienia rolety/żaluzji",
+            "shutter_calibration": "Kalibracja czasu otwierania i zamykania"
+          }
+        },
+        "configure_shutter_settings": {
+          "title": "Ustawienia rolety/żaluzji",
+          "description": "",
+          "data": {
+            "lamel_move_timeout": "Czas ruchu lameli (ms)",
+            "reverse_position": "Odwróć zakres pozycji urządzenia",
+            "mechanical_offset": "Czas kompensacji rozruchu napędu (ms)",
+            "blinds_up_max_time": "Czas ruchu rolety w górę (ms)",
+            "blinds_down_max_time": "Czas ruchu rolety w dół (ms)",
+            "tilt_enabled": "Obsługa sterowania lamelami"
+          }
+        },
+        "shutter_calibration": {
+          "title": "Przygotuj kalibrację",
+          "description": "",
+          "data": {
+            "direction": "Kierunek",
+            "tilt_enabled": "Obsługa sterowania lamelami",
+            "lamel_move_timeout": "Czas ruchu lameli (ms)",
+            "limit_up_ms": "Czas ruchu rolety w górę",
+            "limit_down_ms": "Czas ruchu rolety w dół"
+          },
+          "submit": "Zapisz i kontynuuj"
+        },
+        "shutter_ready": {
+          "title": "Pomiar",
+          "description": "Zakończ pomiar, gdy roleta osiągnie koniec przejazdu i silnik ucichnie.",
+          "menu_options": {
+            "shutter_start_measurement": "Rozpocznij pomiar",
+            "shutter_cancel": "Anuluj"
+          }
+        },
+        "shutter_measurement": {
+          "title": "Pomiar",
+          "description": "",
+          "data": {
+            "measurement": ""
+          },
+          "submit": "Zakończ pomiar"
+        },
+        "shutter_review": {
+          "title": "Wynik pomiaru",
+          "description": "Zmierzony czas: {measured_ms} ms.\n\nObecne ustawienia:\n- Czas ruchu rolety w górę: {configured_up_ms} ms\n- Czas ruchu rolety w dół: {configured_down_ms} ms",
+          "data": {
+            "total_ms": "Zmierzony czas"
+          },
+          "submit": "Zapisz"
+        },
+        "shutter_error": {
+          "title": "Błąd polecenia napędu",
+          "description": "Nie udało się potwierdzić stanu rolety.",
+          "menu_options": {
+            "shutter_cancel": "Anuluj"
+          }
+        },
+        "shutter_wait": {
+          "title": "Trwa ruch rolety",
+          "description": ""
+        },
+        "shutter_check_position": {
+          "title": "Pozycja początkowa"
+        },
+        "shutter_position_closed": {
+          "title": "Pozycja początkowa",
+          "description": "Roleta powinna być już całkowicie zamknięta. Jeśli nie jest, wybierz „Zamknij roletę”.",
+          "menu_options": {
+            "shutter_position_up": "Otwórz roletę",
+            "shutter_position_down": "Zamknij roletę",
+            "shutter_edge_ready": "Dalej",
+            "shutter_cancel": "Anuluj"
+          }
+        },
+        "shutter_position_open": {
+          "title": "Pozycja początkowa",
+          "description": "Roleta powinna być już całkowicie otwarta. Jeśli nie jest, wybierz „Otwórz roletę”.",
+          "menu_options": {
+            "shutter_position_up": "Otwórz roletę",
+            "shutter_position_down": "Zamknij roletę",
+            "shutter_edge_ready": "Dalej",
+            "shutter_cancel": "Anuluj"
+          }
+        },
+        "shutter_position_close_required": {
+          "title": "Pozycja początkowa",
+          "description": "Przed rozpoczęciem pomiaru roleta musi być całkowicie zamknięta.",
+          "menu_options": {
+            "shutter_position_up": "Otwórz roletę",
+            "shutter_position_down": "Zamknij roletę",
+            "shutter_edge_ready": "Dalej",
+            "shutter_cancel": "Anuluj"
+          }
+        },
+        "shutter_position_open_required": {
+          "title": "Pozycja początkowa",
+          "description": "Przed rozpoczęciem pomiaru roleta musi być całkowicie otwarta.",
+          "menu_options": {
+            "shutter_position_up": "Otwórz roletę",
+            "shutter_position_down": "Zamknij roletę",
+            "shutter_edge_ready": "Dalej",
+            "shutter_cancel": "Anuluj"
+          }
+        },
+        "shutter_ready_tilt": {
+          "title": "Pomiar czasu rolety i lameli",
+          "description": "Kliknij, gdy roleta osiągnie koniec przejazdu i lamele zaczną się obracać. Kliknij ponownie, gdy lamele zakończą ruch.",
+          "menu_options": {
+            "shutter_start_measurement": "Rozpocznij pomiar",
+            "shutter_cancel": "Anuluj"
+          }
+        },
+        "shutter_measurement_tilt_start": {
+          "title": "Pomiar czasu przejazdu",
+          "description": "Kliknij, gdy lamele zaczną się obracać.",
+          "data": {
+            "measurement": ""
+          },
+          "submit": "Lamele zaczęły ruch"
+        },
+        "shutter_measurement_tilt_end": {
+          "title": "Pomiar czasu lameli",
+          "description": "Zakończ pomiar, gdy lamele zakończą ruch.",
+          "data": {
+            "measurement": ""
+          },
+          "submit": "Lamele zakończyły ruch"
+        },
+        "shutter_tilt_review": {
+          "title": "Wynik kalibracji",
+          "description": "",
+          "data": {
+            "timings": ""
+          },
+          "submit": "Zapisz"
+        },
+        "shutter_calibrated": {
+          "title": "Kalibracja zapisana",
+          "menu_options": {
+            "shutter_tilt_test": "Przetestuj pozycję lameli",
+            "shutter_tilt_adjust": "Dostosuj czasy ruchu",
+            "shutter_done": "Zakończ"
+          }
+        },
+        "shutter_tilt_test": {
+          "title": "Test pozycji lameli",
+          "description": "0° — otwarte, 90° — zamknięte.",
+          "data": {
+            "lamel_position": "Pozycja lameli"
+          },
+          "submit": "Ustaw pozycję"
+        },
+        "shutter_tilt_adjust": {
+          "title": "Czasy ruchu",
+          "data": {
+            "timings": ""
+          },
+          "submit": "Zapisz"
+        },
+        "shutter_ready_tilt_up": {
+          "title": "Pomiar czasu lameli i otwierania",
+          "description": "Kliknij, gdy lamele zakończą obrót, a następnie gdy roleta całkowicie się otworzy.",
+          "menu_options": {
+            "shutter_start_measurement": "Rozpocznij pomiar",
+            "shutter_cancel": "Anuluj"
+          }
+        },
+        "shutter_measurement_opening_tilt": {
+          "title": "Pomiar czasu lameli",
+          "description": "Kliknij, gdy lamele zakończą obrót.",
+          "data": {
+            "measurement": ""
+          },
+          "submit": "Lamele zakończyły ruch"
+        },
+        "shutter_measurement_opening_travel": {
+          "title": "Pomiar czasu otwierania",
+          "description": "Zakończ pomiar, gdy roleta całkowicie się otworzy i silnik ucichnie.",
+          "data": {
+            "measurement": ""
+          },
+          "submit": "Roleta jest otwarta"
+        }
+      },
+      "abort": {
+        "no_configurable_entities": "Nie znaleziono konfigurowalnych encji.",
+        "entity_not_found": "Wybrana encja nie została znaleziona.",
+        "entity_not_configurable": "Ta encja nie może być skonfigurowana.",
+        "calibration_unavailable": "Kalibracja jest niedostępna.",
+        "calibration_expired": "Pomiar jest niedostępny.",
+        "calibration_cancelled": "Pomiar anulowany."
+      },
+      "error": {
+        "invalid_configuration": "Wybierz poprawne opcje i wprowadź poprawne wartości.",
+        "cannot_apply_configuration": "Nie udało się zapisać ustawień. Sprawdź połączenie i wprowadzone wartości.",
+        "cannot_read_configuration": "Nie udało się odczytać aktualnych ustawień z CLU. Sprawdź połączenie i otwórz konfigurację ponownie.",
+        "cannot_test_tilt": "Nie udało się ustawić pozycji lameli. Poczekaj na zakończenie ruchu i spróbuj ponownie."
+      },
+      "progress": {
+        "shutter_up": "↑ Otwieranie",
+        "shutter_down": "↓ Zamykanie",
+        "shutter_check_position": "Sprawdzanie pozycji…"
+      }
+    },
+    "physical_devices": {
+      "title": "Urządzenia",
+      "entry_type": "Sterowniki i moduły",
+      "initiate_flow": {
+        "user": "Wyszukaj i konfiguruj urządzenia"
+      },
+      "step": {
+        "manage": {
+          "title": "Urządzenia",
+          "menu_options": {
+            "discover_devices": "Uruchom wykrywanie urządzeń",
+            "clu_read_settings": "Konfiguruj CLU"
+          }
+        },
+        "discover_devices": {
+          "title": "Wykrywanie urządzeń"
+        },
+        "select_devices": {
+          "title": "Wybierz urządzenia",
+          "description": "Zaznacz moduły TF-BUS i Z-WAVE, z których ma korzystać Home Assistant.",
+          "data": {
+            "modules": "Urządzenia",
+            "remove_deselected": "Usuń odznaczone urządzenia"
+          },
+          "data_description": {
+            "remove_deselected": "Usuwa odznaczone moduły i ich encje z Home Assistant."
+          }
+        },
+        "clu_read_settings": {
+          "title": "Konfiguruj CLU",
+          "description": "Wybierz CLU do konfiguracji.",
+          "data": {
+            "clu_id": "CLU"
+          }
+        },
+        "clu_configuration": {
+          "title": "Konfiguruj CLU",
+          "description": "{clu_name}",
+          "menu_options": {
+            "clu_read_interval": "Połączenie i odpytywanie",
+            "clu_variables": "Edycja zmiennych"
+          }
+        },
+        "clu_read_interval": {
+          "title": "Konfiguracja {clu_name}",
+          "description": "Ustawienia połączenia i odpytywania. Domyślny interwał odnawiania subskrypcji CLU Z-Wave to 45 sekund. Subskrypcja wygasa nominalnie po 60 sekundach; interwał 60 sekund nie pozostawia zapasu na opóźnienia lub utratę pakietów.",
+          "data": {
+            "slow_read_interval": "Interwał odpytywania (sekundy)",
+            "subscription_id": "Początkowy identyfikator subskrypcji",
+            "registration_interval": "Interwał odnawiania subskrypcji (sekundy)"
+          }
+        },
+        "clu_variables": {
+          "title": "Edycja zmiennych",
+          "description": "Wybierz zmienną ze sterownika {clu_name}.",
+          "data": {
+            "variable_id": "Zmienna"
+          }
+        },
+        "configure_clu_variable": {
+          "title": "Konfiguracja zmiennej {entity_name}",
+          "data": {
+            "label": "Nazwa wyświetlana",
+            "grenton_type": "Typ Grenton",
+            "read_mode": "Tryb odczytu"
+          },
+          "data_description": {
+            "read_mode": "Odpytywanie korzysta z interwału ustawionego dla CLU."
+          }
+        },
+        "configure_sensor_class": {
+          "title": "Konfiguruj {entity_name} - Klasa urządzenia",
+          "description": "Wybierz klasę urządzenia.",
+          "data": {
+            "device_class": "Klasa urządzenia"
+          }
+        },
+        "configure_sensor_unit": {
+          "title": "Konfiguruj {entity_name} - Jednostka miary",
+          "description": "Wybierz jednostkę. Bez klasy urządzenia możesz też wpisać własną.",
+          "data": {
+            "unit_of_measurement": "Jednostka miary"
+          }
+        }
+      },
+      "progress": {
+        "discover_devices": "Wykrywanie urządzeń podłączonych do sterowników CLU."
+      },
+      "error": {
+        "physical_catalog_unavailable": "Nie udało się pobrać katalogu interfejsów. Możesz kontynuować konfigurację widżetów i sterowników, a wykrywanie urządzeń ponowić później.",
+        "physical_controller_unavailable": "Nie udało się odczytać inwentarza lub plików projektu z niektórych CLU. Możesz kontynuować z urządzeniami z listy.",
+        "physical_invalid_selection": "Wybierz urządzenia z listy.",
+        "invalid_configuration": "Wybierz poprawne opcje i wprowadź poprawne wartości.",
+        "cannot_apply_configuration": "Nie udało się zapisać ustawień. Sprawdź połączenie i wprowadzone wartości."
+      },
+      "abort": {
+        "physical_discovery_skipped": "Pominięto wykrywanie urządzeń. Zapisany wybór pozostał bez zmian.",
+        "no_clu_variables": "Nie wykryto zmiennych na tym sterowniku CLU."
+      }
+    }
+  },
   "issues": {
     "clu_unreachable": {
       "title": "Brak połączenia z {clu_name}",
@@ -25,13 +511,23 @@
           "port": "Port",
           "pin": "PIN"
         }
+      },
+      "physical_devices": {
+        "title": "Wybierz urządzenia",
+        "description": "Wybierz moduły TF-BUS i Z-WAVE do dodania. Ponowne wykrywanie jest dostępne w sekcji „Urządzenia”.",
+        "data": {
+          "modules": "Urządzenia"
+        }
       }
     },
     "error": {
       "invalid_auth": "Nieprawidłowy PIN lub błąd uwierzytelniania.",
       "invalid_data": "Dane z urządzenia były niekompletne lub nieprawidłowe.",
       "cannot_connect": "Nie można połączyć się z Grenton Object Manager pod podanym adresem.",
-      "unknown": "Wystąpił nieznany błąd."
+      "unknown": "Wystąpił nieznany błąd.",
+      "physical_catalog_unavailable": "Nie udało się pobrać katalogu interfejsów. Możesz kontynuować konfigurację widżetów i sterowników, a wykrywanie urządzeń ponowić później.",
+      "physical_controller_unavailable": "Nie udało się odczytać inwentarza lub plików projektu z niektórych CLU. Możesz kontynuować z urządzeniami z listy.",
+      "physical_invalid_selection": "Wybierz urządzenia z listy."
     },
     "abort": {
       "reconfigure_successful": "Interfejs został pomyślnie odświeżony.",
@@ -40,185 +536,17 @@
   },
   "options": {
     "step": {
-      "entity_list": {
-        "title": "Konfiguruj encje",
-        "description": "Wybierz typ lub przeszukaj wszystkie encje.",
-        "data": {
-          "entity": "Encja"
-        }
-      },
-      "configure_sensor_class": {
-        "title": "Konfiguruj {entity_name} - Klasa urządzenia",
-        "description": "Wybierz klasę urządzenia.",
-        "data": {
-          "device_class": "Klasa urządzenia"
-        }
-      },
-      "configure_sensor_unit": {
-        "title": "Konfiguruj {entity_name} - Jednostka miary",
-        "description": "Wybierz jednostkę. Bez klasy urządzenia możesz też wpisać własną.",
-        "data": {
-          "unit_of_measurement": "Jednostka miary"
-        }
-      },
-      "configure_slider_mode": {
-        "title": "Konfiguruj {entity_name} - Tryb wyświetlania",
-        "description": "Wybierz tryb wyświetlania dla suwaka.",
-        "data": {
-          "mode": "Tryb"
-        }
-      },
-      "configure_slider_class": {
-        "title": "Konfiguruj {entity_name} - Klasa urządzenia",
-        "description": "Wybierz klasę urządzenia.",
-        "data": {
-          "device_class": "Klasa urządzenia"
-        }
-      },
-      "configure_slider_unit": {
-        "title": "Konfiguruj {entity_name} - Jednostka miary",
-        "description": "Wybierz jednostkę miary dla wybranej klasy urządzenia.",
-        "data": {
-          "unit_of_measurement": "Jednostka miary"
-        }
-      },
-      "configure_binary_sensor_class": {
-        "title": "Konfiguruj {entity_name} - Klasa urządzenia",
-        "description": "Wybierz klasę urządzenia.",
-        "data": {
-          "device_class": "Klasa urządzenia"
-        }
-      },
-      "configure_scene_action": {
-        "title": "Konfiguruj {entity_name} - Akcja sceny",
-        "description": "Wybierz typ wywołania, a następnie skonfiguruj jego cel i argumenty.",
-        "data": {
-          "action": "Wywołanie sceny"
-        }
-      },
-      "configure_on_off_state": {
-        "title": "Konfiguracja {entity_name} - Stan (1/3)",
-        "description": "Wybierz przełącznik lub światło i skonfiguruj cechę lub zmienną, która udostępnia aktualny stan. Zmiana typu encji zmienia jej identyfikator; po zapisaniu zaktualizuj odwołania w panelach i automatyzacjach.",
-        "data": {
-          "entity_type": "Typ encji",
-          "state": "Źródło stanu"
-        }
-      },
-      "configure_on_off_on_action": {
-        "title": "Konfiguracja {entity_name} - Włączanie (2/3)",
-        "description": "Wybierz typ wywołania i skonfiguruj obiekt, wartość lub argumenty akcji włączania.",
-        "data": {
-          "action_on": "Akcja włączania"
-        }
-      },
-      "configure_on_off_off_action": {
-        "title": "Konfiguracja {entity_name} - Wyłączanie (3/3)",
-        "description": "Wybierz typ wywołania i skonfiguruj obiekt, wartość lub argumenty akcji wyłączania. Zapisanie przeładowuje integrację i stosuje ustawienia ze wszystkich trzech formularzy.",
-        "data": {
-          "action_off": "Akcja wyłączania"
-        }
-      },
-      "configure_dimmer_state": {
-        "title": "Konfiguracja {entity_name} - Źródło jasności (1/4)",
-        "description": "Wybierz źródło jasności i jego zakres. Precyzja określa liczbę miejsc po przecinku wysyłanych do Grentona.",
-        "data": {
-          "state": "Źródło jasności",
-          "min": "Wartość minimalna",
-          "max": "Wartość maksymalna",
-          "precision": "Miejsca po przecinku"
-        }
-      },
-      "configure_dimmer_on_action": {
-        "title": "Konfiguracja {entity_name} - Włączanie (2/4)",
-        "description": "Skonfiguruj wywołanie włączania.",
-        "data": {
-          "action_on": "Akcja włączania"
-        }
-      },
-      "configure_dimmer_off_action": {
-        "title": "Konfiguracja {entity_name} - Wyłączanie (3/4)",
-        "description": "Skonfiguruj wywołanie wyłączania.",
-        "data": {
-          "action_off": "Akcja wyłączania"
-        }
-      },
-      "configure_dimmer_brightness_action": {
-        "title": "Konfiguracja {entity_name} - Ustawianie jasności (4/4)",
-        "description": "Użyj $value$ jako jasności w zakresie Grentona. Dla skryptu/metody wybierz argument typu wyrażenie Lua. Zachowaj pozostałe potrzebne argumenty. Zapisanie przeładowuje integrację.",
-        "data": {
-          "action_set_value": "Akcja ustawiania jasności"
-        }
-      },
-      "clu_variables": {
-        "title": "Konfiguracja zmiennych {clu_name}",
-        "description": "Dodaj, edytuj lub usuń własne zmienne CLU udostępnione w Home Assistant.",
-        "data": {
-          "operation": "Operacja"
-        }
-      },
-      "clu_variable_select": {
-        "title": "Edycja zmiennej CLU",
-        "description": "Wybierz zmienną do konfiguracji.",
-        "data": {
-          "variable_id": "Zmienna"
-        }
-      },
-      "clu_variable_remove": {
-        "title": "Usunięcie encji zmiennej CLU",
-        "description": "Usuń wybraną zmienną z Home Assistant. Jej wartość na CLU zostanie zachowana.",
-        "data": {
-          "variable_id": "Zmienna"
-        }
-      },
-      "configure_clu_variable": {
-        "title": "Konfiguracja zmiennej CLU",
-        "description": "Podaj nazwę zmiennej dokładnie tak jak w Grenton i wybierz typ wartości. Zmienne logiczne są przełącznikami, a pozostałe typy czujnikami.",
-        "data": {
-          "variable_name": "Nazwa zmiennej",
-          "label": "Nazwa wyświetlana",
-          "grenton_type": "Typ Grenton",
-          "read_mode": "Tryb odczytu"
-        },
-        "data_description": {
-          "read_mode": "Odpytywanie korzysta z interwału ustawionego dla CLU."
-        }
-      },
-      "configure_value_v2_type": {
-        "title": "Konfiguracja {entity_name} - Typ encji",
-        "description": "Wybierz typ encji i tryb odczytu.",
-        "data": {
-          "entity_type": "Typ encji",
-          "read_mode": "Tryb odczytu"
-        },
-        "data_description": {
-          "read_mode": "Temperatury są odczytywane okresowo, zgodnie z interwałem ustawionym dla CLU."
-        }
-      },
-      "configure_value_v2_binary": {
-        "title": "Konfiguracja {entity_name} - Czujnik binarny",
-        "description": "Wybierz klasę urządzenia. Domyślnie wartości dodatnie oznaczają wyłączony (zamknięty), a 0 lub wartości ujemne oznaczają włączony (otwarty). Włącz opcję Odwróć stan, aby odwrócić to przypisanie. Brakujące lub nieprawidłowe wartości pozostają nieznane.",
-        "data": {
-          "device_class": "Klasa urządzenia",
-          "invert_state": "Odwróć stan"
-        },
-        "data_description": {
-          "invert_state": "Wyłączone: wartości dodatnie oznaczają wyłączony, a 0 oznacza włączony. Włączone: wartości dodatnie oznaczają włączony, a 0 oznacza wyłączony. Dla drzwi, okna i otwarcia stan włączony oznacza otwarty, a wyłączony oznacza zamknięty."
-        }
-      },
-      "configure_thermostat": {
-        "title": "Konfiguracja {entity_name} - Termostat",
-        "description": "Włącz opcjonalne chłodzenie, wybierz kierunek grzania/chłodzenia niezależnie od trybu ręcznego/harmonogramu i edytuj harmonogram tygodniowy. Zapis harmonogramu zachowuje zasilanie i tryb pracy.",
-        "data": {
-          "thermostat": "Ustawienia termostatu"
-        }
-      },
       "init": {
         "title": "Ustawienia Grenton",
         "menu_options": {
-          "entity_list": "Konfiguruj encje",
-          "clu_read_settings": "Konfiguruj CLU",
-          "firmware_checks": "Sprawdzanie aktualizacji"
+          "firmware_checks": "Sprawdzanie aktualizacji",
+          "check_updates_now": "Sprawdź aktualizacje teraz"
         }
+      },
+      "check_updates_summary": {
+        "title": "Wyniki sprawdzania aktualizacji",
+        "description": "**Katalog interfejsów**\n\n{catalog_summary}\n\n**Oprogramowanie sprzętowe urządzeń**\n\n{firmware_summary}",
+        "submit": "Zamknij"
       },
       "firmware_checks": {
         "title": "Sprawdzanie aktualizacji",
@@ -234,239 +562,15 @@
           "inventory_day": "Dzień odświeżania danych",
           "inventory_time": "Godzina odświeżania danych"
         }
-      },
-      "clu_read_settings": {
-        "title": "Konfiguruj CLU",
-        "description": "Wybierz CLU do konfiguracji.",
-        "data": {
-          "clu_id": "CLU"
-        }
-      },
-      "clu_configuration": {
-        "title": "Konfiguruj CLU",
-        "description": "{clu_name}",
-        "menu_options": {
-          "clu_read_interval": "Połączenie i odpytywanie",
-          "clu_variables": "Zmienne"
-        }
-      },
-      "clu_read_interval": {
-        "title": "Konfiguracja {clu_name}",
-        "description": "Ustawienia połączenia i odpytywania. Domyślny interwał odnawiania subskrypcji CLU Z-Wave to 45 sekund. Subskrypcja wygasa nominalnie po 60 sekundach; interwał 60 sekund nie pozostawia zapasu na opóźnienia lub utratę pakietów.",
-        "data": {
-          "slow_read_interval": "Interwał odpytywania (sekundy)",
-          "subscription_id": "Początkowy identyfikator subskrypcji",
-          "registration_interval": "Interwał odnawiania subskrypcji (sekundy)"
-        }
-      },
-      "shutter": {
-        "title": "Konfiguracja rolety/żaluzji",
-        "description": "{entity_name}",
-        "menu_options": {
-          "configure_entity": "Ustawienia rolety/żaluzji",
-          "shutter_calibration": "Kalibracja czasu otwierania i zamykania"
-        }
-      },
-      "configure_shutter_settings": {
-        "title": "Ustawienia rolety/żaluzji",
-        "description": "",
-        "data": {
-          "lamel_move_timeout": "Czas ruchu lameli (ms)",
-          "reverse_position": "Odwróć zakres pozycji urządzenia",
-          "mechanical_offset": "Czas kompensacji rozruchu napędu (ms)",
-          "blinds_up_max_time": "Czas ruchu rolety w górę (ms)",
-          "blinds_down_max_time": "Czas ruchu rolety w dół (ms)",
-          "tilt_enabled": "Obsługa sterowania lamelami"
-        }
-      },
-      "shutter_calibration": {
-        "title": "Przygotuj kalibrację",
-        "description": "",
-        "data": {
-          "direction": "Kierunek",
-          "tilt_enabled": "Obsługa sterowania lamelami",
-          "lamel_move_timeout": "Czas ruchu lameli (ms)",
-          "limit_up_ms": "Czas ruchu rolety w górę",
-          "limit_down_ms": "Czas ruchu rolety w dół"
-        },
-        "submit": "Zapisz i kontynuuj"
-      },
-      "shutter_ready": {
-        "title": "Pomiar",
-        "description": "Zakończ pomiar, gdy roleta osiągnie koniec przejazdu i silnik ucichnie.",
-        "menu_options": {
-          "shutter_start_measurement": "Rozpocznij pomiar",
-          "shutter_cancel": "Anuluj"
-        }
-      },
-      "shutter_measurement": {
-        "title": "Pomiar",
-        "description": "",
-        "data": {
-          "measurement": ""
-        },
-        "submit": "Zakończ pomiar"
-      },
-      "shutter_review": {
-        "title": "Wynik pomiaru",
-        "description": "Zmierzony czas: {measured_ms} ms.\n\nObecne ustawienia:\n- Czas ruchu rolety w górę: {configured_up_ms} ms\n- Czas ruchu rolety w dół: {configured_down_ms} ms",
-        "data": {
-          "total_ms": "Zmierzony czas"
-        },
-        "submit": "Zapisz"
-      },
-      "shutter_error": {
-        "title": "Błąd polecenia napędu",
-        "description": "Nie udało się potwierdzić stanu rolety.",
-        "menu_options": {
-          "shutter_cancel": "Anuluj"
-        }
-      },
-      "shutter_wait": {
-        "title": "Trwa ruch rolety",
-        "description": ""
-      },
-      "shutter_check_position": {
-        "title": "Pozycja początkowa"
-      },
-      "shutter_position_closed": {
-        "title": "Pozycja początkowa",
-        "description": "Roleta powinna być już całkowicie zamknięta. Jeśli nie jest, wybierz „Zamknij roletę”.",
-        "menu_options": {
-          "shutter_position_up": "Otwórz roletę",
-          "shutter_position_down": "Zamknij roletę",
-          "shutter_edge_ready": "Dalej",
-          "shutter_cancel": "Anuluj"
-        }
-      },
-      "shutter_position_open": {
-        "title": "Pozycja początkowa",
-        "description": "Roleta powinna być już całkowicie otwarta. Jeśli nie jest, wybierz „Otwórz roletę”.",
-        "menu_options": {
-          "shutter_position_up": "Otwórz roletę",
-          "shutter_position_down": "Zamknij roletę",
-          "shutter_edge_ready": "Dalej",
-          "shutter_cancel": "Anuluj"
-        }
-      },
-      "shutter_position_close_required": {
-        "title": "Pozycja początkowa",
-        "description": "Przed rozpoczęciem pomiaru roleta musi być całkowicie zamknięta.",
-        "menu_options": {
-          "shutter_position_up": "Otwórz roletę",
-          "shutter_position_down": "Zamknij roletę",
-          "shutter_edge_ready": "Dalej",
-          "shutter_cancel": "Anuluj"
-        }
-      },
-      "shutter_position_open_required": {
-        "title": "Pozycja początkowa",
-        "description": "Przed rozpoczęciem pomiaru roleta musi być całkowicie otwarta.",
-        "menu_options": {
-          "shutter_position_up": "Otwórz roletę",
-          "shutter_position_down": "Zamknij roletę",
-          "shutter_edge_ready": "Dalej",
-          "shutter_cancel": "Anuluj"
-        }
-      },
-      "shutter_ready_tilt": {
-        "title": "Pomiar czasu rolety i lameli",
-        "description": "Kliknij, gdy roleta osiągnie koniec przejazdu i lamele zaczną się obracać. Kliknij ponownie, gdy lamele zakończą ruch.",
-        "menu_options": {
-          "shutter_start_measurement": "Rozpocznij pomiar",
-          "shutter_cancel": "Anuluj"
-        }
-      },
-      "shutter_measurement_tilt_start": {
-        "title": "Pomiar czasu przejazdu",
-        "description": "Kliknij, gdy lamele zaczną się obracać.",
-        "data": {
-          "measurement": ""
-        },
-        "submit": "Lamele zaczęły ruch"
-      },
-      "shutter_measurement_tilt_end": {
-        "title": "Pomiar czasu lameli",
-        "description": "Zakończ pomiar, gdy lamele zakończą ruch.",
-        "data": {
-          "measurement": ""
-        },
-        "submit": "Lamele zakończyły ruch"
-      },
-      "shutter_tilt_review": {
-        "title": "Wynik kalibracji",
-        "description": "",
-        "data": {
-          "timings": ""
-        },
-        "submit": "Zapisz"
-      },
-      "shutter_calibrated": {
-        "title": "Kalibracja zapisana",
-        "menu_options": {
-          "shutter_tilt_test": "Przetestuj pozycję lameli",
-          "shutter_tilt_adjust": "Dostosuj czasy ruchu",
-          "shutter_done": "Zakończ"
-        }
-      },
-      "shutter_tilt_test": {
-        "title": "Test pozycji lameli",
-        "description": "0° — otwarte, 90° — zamknięte.",
-        "data": {
-          "lamel_position": "Pozycja lameli"
-        },
-        "submit": "Ustaw pozycję"
-      },
-      "shutter_tilt_adjust": {
-        "title": "Czasy ruchu",
-        "data": {
-          "timings": ""
-        },
-        "submit": "Zapisz"
-      },
-      "shutter_ready_tilt_up": {
-        "title": "Pomiar czasu lameli i otwierania",
-        "description": "Kliknij, gdy lamele zakończą obrót, a następnie gdy roleta całkowicie się otworzy.",
-        "menu_options": {
-          "shutter_start_measurement": "Rozpocznij pomiar",
-          "shutter_cancel": "Anuluj"
-        }
-      },
-      "shutter_measurement_opening_tilt": {
-        "title": "Pomiar czasu lameli",
-        "description": "Kliknij, gdy lamele zakończą obrót.",
-        "data": {
-          "measurement": ""
-        },
-        "submit": "Lamele zakończyły ruch"
-      },
-      "shutter_measurement_opening_travel": {
-        "title": "Pomiar czasu otwierania",
-        "description": "Zakończ pomiar, gdy roleta całkowicie się otworzy i silnik ucichnie.",
-        "data": {
-          "measurement": ""
-        },
-        "submit": "Roleta jest otwarta"
       }
     },
-    "abort": {
-      "no_configurable_entities": "Nie znaleziono konfigurowalnych encji.",
-      "entity_not_found": "Wybrana encja nie została znaleziona.",
-      "entity_not_configurable": "Ta encja nie może być skonfigurowana.",
-      "calibration_unavailable": "Kalibracja jest niedostępna.",
-      "calibration_expired": "Pomiar jest niedostępny.",
-      "calibration_cancelled": "Pomiar anulowany."
-    },
-    "error": {
-      "invalid_configuration": "Wybierz poprawne opcje i wprowadź poprawne wartości.",
-      "cannot_apply_configuration": "Nie udało się zapisać ustawień. Sprawdź połączenie i wprowadzone wartości.",
-      "cannot_read_configuration": "Nie udało się odczytać aktualnych ustawień z CLU. Sprawdź połączenie i otwórz konfigurację ponownie.",
-      "cannot_test_tilt": "Nie udało się ustawić pozycji lameli. Poczekaj na zakończenie ruchu i spróbuj ponownie."
-    },
     "progress": {
-      "shutter_up": "↑ Otwieranie",
-      "shutter_down": "↓ Zamykanie",
-      "shutter_check_position": "Sprawdzanie pozycji…"
+      "check_updates_now": "Sprawdzanie katalogu interfejsów i oprogramowania sprzętowego urządzeń…"
+    },
+    "abort": {
+      "no_firmware_checks": "Sprawdzanie aktualizacji jest niedostępne dla skonfigurowanych sterowników.",
+      "update_check_unavailable": "Załaduj integrację Grenton, aby sprawdzić aktualizacje.",
+      "update_check_failed": "Nie udało się sprawdzić aktualizacji."
     }
   },
   "services": {
@@ -550,6 +654,11 @@
     }
   },
   "entity": {
+    "update": {
+      "interface_catalog": {
+        "name": "Interfejsy Grenton"
+      }
+    },
     "sensor": {
       "roller_shutter_state": {
         "state": {
@@ -682,6 +791,9 @@
       },
       "thermostat_maximum": {
         "name": "Temperatura maksymalna"
+      },
+      "thermostat_target_temperature": {
+        "name": "Temperatura docelowa"
       }
     },
     "binary_sensor": {
@@ -711,15 +823,28 @@
   },
   "selector": {
     "firmware_catalog_interval": {
-      "options": { "off": "Wyłączone", "8_hours": "Co 8 godzin", "daily": "Co 24 godziny" }
+      "options": {
+        "off": "Wyłączone",
+        "8_hours": "Co 8 godzin",
+        "daily": "Co 24 godziny"
+      }
     },
     "firmware_inventory_interval": {
-      "options": { "off": "Wyłączone", "daily": "Codziennie", "weekly": "Co tydzień" }
+      "options": {
+        "off": "Wyłączone",
+        "daily": "Codziennie",
+        "weekly": "Co tydzień"
+      }
     },
     "firmware_inventory_day": {
       "options": {
-        "monday": "Poniedziałek", "tuesday": "Wtorek", "wednesday": "Środa",
-        "thursday": "Czwartek", "friday": "Piątek", "saturday": "Sobota", "sunday": "Niedziela"
+        "monday": "Poniedziałek",
+        "tuesday": "Wtorek",
+        "wednesday": "Środa",
+        "thursday": "Czwartek",
+        "friday": "Piątek",
+        "saturday": "Sobota",
+        "sunday": "Niedziela"
       }
     },
     "slider_modes": {
@@ -962,13 +1087,6 @@
       "options": {
         "switch": "Przełącznik",
         "light": "Światło"
-      }
-    },
-    "clu_variable_operations": {
-      "options": {
-        "add": "Dodaj zmienną",
-        "edit": "Edytuj zmienną",
-        "remove": "Usuń zmienną"
       }
     },
     "grenton_variable_types": {

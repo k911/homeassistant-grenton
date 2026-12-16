@@ -1,13 +1,13 @@
 """Mapper for converting Contact Sensor widget DTO to domain device."""
 
 from ..coordinator import GrentonCoordinator
-from ..domain.devices.contact_sensor import GrentonDeviceContactSensor
 from ..domain.action import GrentonAction
 from ..domain.state_object import GrentonStateObject
-from ..domain.entities.base import BaseGrentonEntity
-from ..domain.entities.binary_sensor import GrentonEntityBinarySensor
-from ..domain.entities.button import GrentonEntityButton
 from ..dto.widgets.contact_sensor import GrentonWidgetContactSensorDto
+from ..entities.base import BaseGrentonEntity
+from ..entities.widgets.binary_sensor import GrentonEntityBinarySensor
+from ..entities.widgets.button import GrentonEntityButton
+from ..entities.widgets.devices.contact_sensor import GrentonDeviceContactSensor
 
 
 class DeviceContactSensorMapper:

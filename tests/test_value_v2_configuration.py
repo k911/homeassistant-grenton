@@ -6,7 +6,7 @@ import logging
 from datetime import timedelta
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
-from unittest.mock import AsyncMock, Mock, PropertyMock, patch
+from unittest.mock import AsyncMock, PropertyMock, patch
 
 import pytest
 from homeassistant.components.binary_sensor import (
@@ -14,8 +14,8 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
-from homeassistant.config_entries import OptionsFlowManager
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -25,7 +25,7 @@ from probatio import to_field_list
 from test_clu_scripts import make_entry
 from test_on_off_configuration import coordinator
 
-from custom_components.homeassistant_grenton import _cleanup_orphans
+from custom_components.homeassistant_grenton.entity_registry import async_cleanup_orphans
 from custom_components.homeassistant_grenton.dto.value import GrentonValueVariableDto
 from custom_components.homeassistant_grenton.dto.widgets.value_double import (
     GrentonWidgetValueDoubleDto,
@@ -34,7 +34,9 @@ from custom_components.homeassistant_grenton.dto.widgets.value_v2 import (
     GrentonWidgetValueV2Dto,
 )
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
-from custom_components.homeassistant_grenton.options_flow import GrentonOptionsFlow
+from test_scene_configuration import assert_widget_settings_saved, make_widget_flow, widget_entry_storage
+from custom_components.homeassistant_grenton.entity_groups import WIDGETS
+from custom_components.homeassistant_grenton.widget_flow import GrentonWidgetsFlow
 
 
 def widget(value_type="INTEGER"):
@@ -185,21 +187,16 @@ def test_integration_options_flow_switches_domains_and_clears_incompatible_setti
         entry.update_listeners = []
         entry.runtime_data = SimpleNamespace(devices=[device])
         hass = HomeAssistant(str(tmp_path))
-        hass.config_entries = SimpleNamespace(
-            async_wait_initialized=AsyncMock(),
-            async_get_known_entry=Mock(return_value=entry),
-            async_update_entry=Mock(return_value=True),
-            async_schedule_reload=Mock(),
-        )
+        hass.config_entries = widget_entry_storage(entry)
         with patch.object(
-            GrentonOptionsFlow,
+            GrentonWidgetsFlow,
             "config_entry",
             new_callable=PropertyMock,
             return_value=entry,
         ):
-            flow = GrentonOptionsFlow()
+            flow = make_widget_flow(coord.config_entry)
             flow.hass = hass
-            flow.handler = entry.entry_id
+            flow.handler = (entry.entry_id, WIDGETS)
             result = await flow.async_step_entity_list({"entity": entity.entity_id})
             assert result["step_id"] == "configure_value_v2_type"
             assert fields(result)["entity_type"]["default"] == "sensor"
@@ -220,30 +217,29 @@ def test_integration_options_flow_switches_domains_and_clears_incompatible_setti
             result = await flow.async_step_configure_value_v2_binary(
                 {"device_class": "door", "invert_state": invert_state}
             )
-            assert result["type"] == "create_entry"
-            assert result["data"]["entities"][entity.unique_id] == {
+            assert_widget_settings_saved(result)
+            assert coord.config_entry.options["entities"][entity.unique_id] == {
                 "entity_type": "binary_sensor",
                 "read_mode": "realtime",
                 "device_class": "door",
                 "invert_state": invert_state,
             }
-            assert result["data"]["other"] is True
-            assert result["data"]["entities"]["front_door_1"] == {
+            assert coord.config_entry.options["other"] is True
+            assert coord.config_entry.options["entities"]["front_door_1"] == {
                 "device_class": "temperature",
                 "unit_of_measurement": "°C",
             }
-            assert result["data"]["entities"]["other_0"] == {
+            assert coord.config_entry.options["entities"]["other_0"] == {
                 "device_class": "temperature"
             }
-            await OptionsFlowManager(hass).async_finish_flow(flow, result)
+
             hass.config_entries.async_schedule_reload.assert_called_once_with(
                 entry.entry_id
             )
-            entry.options = result["data"]
             restored = DeviceMapper.to_domain(widget_factory(), coord)
             restored.entities[0].entity_id = "binary_sensor.front_door"
             entry.runtime_data.devices = [restored]
-            flow = GrentonOptionsFlow()
+            flow = make_widget_flow(coord.config_entry)
             result = await flow.async_step_entity_list(
                 {"entity": restored.entities[0].entity_id}
             )
@@ -252,7 +248,7 @@ def test_integration_options_flow_switches_domains_and_clears_incompatible_setti
                 {"entity_type": "binary_sensor"}
             )
             assert fields(result)["invert_state"]["default"] is invert_state
-            flow = GrentonOptionsFlow()
+            flow = make_widget_flow(coord.config_entry)
             await flow.async_step_entity_list(
                 {"entity": restored.entities[0].entity_id}
             )
@@ -269,12 +265,46 @@ def test_integration_options_flow_switches_domains_and_clears_incompatible_setti
             result = await flow.async_step_configure_sensor_unit(
                 {"unit_of_measurement": "°C"}
             )
-            assert result["data"]["entities"]["front_door_0"] == {
+            assert_widget_settings_saved(result)
+            assert coord.config_entry.options["entities"]["front_door_0"] == {
                 "entity_type": "sensor",
                 "read_mode": "slow",
                 "device_class": "temperature",
                 "unit_of_measurement": "°C",
             }
+
+    asyncio.run(run())
+
+
+def test_widget_flow_retries_a_failed_save_when_remaining_steps_are_skipped():
+    async def run():
+        coord = coordinator({})
+        device = DeviceMapper.to_domain(widget(), coord)
+        entity = device.entities[0]
+        entity.entity_id = "sensor.front_door"
+        entry = coord.config_entry
+        entry.runtime_data = SimpleNamespace(devices=[device])
+        apply = AsyncMock(side_effect=[HomeAssistantError("Unavailable"), {"saved": True}])
+        with (
+            patch.object(GrentonWidgetsFlow, "config_entry", return_value=entry, new_callable=PropertyMock),
+            patch.object(entity, "apply_configuration", apply),
+        ):
+            flow = make_widget_flow(coord.config_entry)
+            await flow.async_step_entity_list({"entity": entity.entity_id})
+            await flow.async_step_configure_value_v2_type({"entity_type": "binary_sensor"})
+            result = await flow.async_step_configure_value_v2_binary(
+                {"device_class": "door", "invert_state": True},
+            )
+            assert result["step_id"] == "configure_value_v2_binary"
+            assert result["errors"] == {"base": "cannot_apply_configuration"}
+            assert fields(result)["invert_state"]["default"] is True
+            result = await flow.async_step_configure_value_v2_binary(
+                {"device_class": "door", "invert_state": False},
+            )
+            assert_widget_settings_saved(result)
+            assert coord.config_entry.options == {"saved": True}
+            assert apply.await_args.args[0]["entity_type"] == "binary_sensor"
+            assert apply.await_args.args[0]["invert_state"] is False
 
     asyncio.run(run())
 
@@ -318,7 +348,7 @@ def test_native_ha_registration_round_trip_and_enum_has_no_measurement_warning(
                 ),
             )
             device = DeviceMapper.to_domain(widget(), coord)
-            _cleanup_orphans(hass, entry, [device], [])
+            async_cleanup_orphans(hass, entry, [device], [])
             if previous_id:
                 assert registry.async_get(previous_id) is None
             platform = EntityPlatform(
@@ -369,13 +399,13 @@ def test_value_v2_type_selection_translations(language):
             / f"{language}.json"
         ).read_text()
     )
-    assert data["options"]["step"]["configure_value_v2_type"]["data"]["entity_type"]
+    assert data["config_subentries"][WIDGETS]["step"]["configure_value_v2_type"]["data"]["entity_type"]
     assert set(data["selector"]["value_v2_entity_types"]["options"]) == {
         "sensor",
         "binary_sensor",
     }
     assert data["selector"]["binary_sensor_device_classes"]["options"]["none"]
-    assert data["options"]["step"]["configure_value_v2_binary"]["data"]["invert_state"]
+    assert data["config_subentries"][WIDGETS]["step"]["configure_value_v2_binary"]["data"]["invert_state"]
 
 
 @pytest.mark.parametrize("binary_index", [0, 1])
@@ -485,7 +515,7 @@ def test_double_domain_cleanup_keeps_the_other_channel_registration(tmp_path):
             ),
         )
         device = DeviceMapper.to_domain(double_widget(), coord)
-        _cleanup_orphans(hass, entry, [device], [])
+        async_cleanup_orphans(hass, entry, [device], [])
         assert registry.async_get(left.entity_id) is None
         assert registry.async_get(right.entity_id) is right
 
@@ -577,27 +607,27 @@ def test_native_binary_dialog_loads_localized_field_labels(
         )
         hass = HomeAssistant(str(tmp_path))
         with patch.object(
-            GrentonOptionsFlow,
+            GrentonWidgetsFlow,
             "config_entry",
             new_callable=PropertyMock,
             return_value=coord.config_entry,
         ):
-            flow = GrentonOptionsFlow()
+            flow = make_widget_flow(coord.config_entry)
             flow.hass = hass
             await flow.async_step_entity_list({"entity": device.entities[0].entity_id})
             form = await flow.async_step_configure_value_v2_type(
                 {"entity_type": "binary_sensor"}
             )
-        # Load the options category exactly as the native HA dialog does,
+        # Load the subentry category exactly as the native HA dialog does,
         # then look up labels using the step ID emitted by the actual flow.
         with patch(
             "homeassistant.helpers.translation.async_get_integrations",
             AsyncMock(return_value={"grenton": integration}),
         ):
             translations = await async_get_translations(
-                hass, language, "options", {"grenton"}
+                hass, language, "config_subentries", {"grenton"}
             )
-        prefix = f"component.grenton.options.step.{form['step_id']}"
+        prefix = f"component.grenton.config_subentries.widgets.step.{form['step_id']}"
         for field in fields(form):
             assert translations[f"{prefix}.data.{field}"]
         assert translations[f"{prefix}.data.invert_state"] == expected_label

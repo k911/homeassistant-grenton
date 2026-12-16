@@ -1,8 +1,11 @@
 from __future__ import annotations
-from typing import Annotated, Literal, Union
+
+from typing import Annotated, Literal
+
 from pydantic import BaseModel, Field
 
 from ..domain.enums import GrentonValueCallType
+
 
 class GrentonValueDto(BaseModel):
     cluId: str
@@ -16,9 +19,6 @@ class GrentonValueAttributeDto(GrentonValueDto):
     callType: Literal[GrentonValueCallType.ATTRIBUTE] = GrentonValueCallType.ATTRIBUTE
 
 GrentonValueUnionDto = Annotated[
-    Union[
-        GrentonValueVariableDto,
-        GrentonValueAttributeDto,
-    ],
+    GrentonValueVariableDto | GrentonValueAttributeDto,
     Field(discriminator="callType"),
 ]

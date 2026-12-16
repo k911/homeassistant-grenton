@@ -20,7 +20,7 @@ from test_on_off_configuration import coordinator
 from test_thermostat_v2 import widget
 
 from custom_components.homeassistant_grenton import sensor as sensor_platform
-from custom_components.homeassistant_grenton.domain.entities.thermostat_schedule_sensor import (
+from custom_components.homeassistant_grenton.entities.widgets.thermostat_schedule_sensor import (
     GrentonThermostatScheduleSensor,
 )
 from custom_components.homeassistant_grenton.domain.thermostat_schedule import (
@@ -240,13 +240,13 @@ def test_native_sensor_registration_shares_device_preserves_climate_id_and_remov
         old = registry.async_get_or_create(
             "climate", "grenton", climate.unique_id, suggested_object_id="living_room"
         )
-        entry.runtime_data = SimpleNamespace(devices=[device], clu_entities=[])
+        entry.runtime_data = SimpleNamespace(devices=[device], clu_entities=[], physical_entities=[])
         # Setup logs may inspect names before HA attaches the entity.
         assert schedule.name == "Living room"
         platforms = []
         cancel = Mock()
         with patch(
-            "custom_components.homeassistant_grenton.domain.entities.thermostat_schedule_sensor.async_track_time_change",
+            "custom_components.homeassistant_grenton.entities.widgets.thermostat_schedule_sensor.async_track_time_change",
             return_value=cancel,
         ) as track:
             for domain, entities in (("climate", [climate]), ("sensor", [schedule])):
@@ -325,7 +325,8 @@ def test_native_sensor_registration_shares_device_preserves_climate_id_and_remov
 def test_sensor_platform_discovers_the_schedule_but_not_the_climate_control():
     device, _, _, _, _ = make_sensor()
     entry = SimpleNamespace(
-        runtime_data=SimpleNamespace(devices=[device], clu_entities=[])
+        subentries={},
+        runtime_data=SimpleNamespace(devices=[device], clu_entities=[], physical_entities=[])
     )
     added = []
     asyncio.run(

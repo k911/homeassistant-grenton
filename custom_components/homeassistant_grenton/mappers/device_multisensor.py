@@ -3,10 +3,10 @@
 from homeassistant.components.sensor import SensorDeviceClass
 
 from ..coordinator import GrentonCoordinator
-from ..domain.devices.multisensor import GrentonDeviceMultisensor
 from ..domain.state_object import GrentonStateObject
-from ..domain.entities.multisensor import GrentonEntityMultisensor
 from ..dto.widgets.multisensor import GrentonWidgetMultisensorDto
+from ..entities.widgets.devices.multisensor import GrentonDeviceMultisensor
+from ..entities.widgets.multisensor import GrentonEntityMultisensor
 
 
 class DeviceMultisensorMapper:

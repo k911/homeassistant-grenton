@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 from ..dto.encryption import GrentonEncryptionDto
+
 
 @dataclass
 class GrentonEncryption:
@@ -8,7 +11,7 @@ class GrentonEncryption:
     iv: str
 
     @staticmethod
-    def from_dto(dto: GrentonEncryptionDto) -> "GrentonEncryption":
+    def from_dto(dto: GrentonEncryptionDto) -> GrentonEncryption:
         return GrentonEncryption(
             key=dto.key,
             iv=dto.iv,

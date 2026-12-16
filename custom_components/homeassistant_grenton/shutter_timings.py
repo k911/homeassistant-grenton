@@ -5,7 +5,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.helpers import selector
 
-from .domain.entities.roller_shutter_configuration import SETTING_LIMITS, milliseconds
+from .entities.widgets.roller_shutter_configuration import SETTING_LIMITS, milliseconds
 
 TIMING_LIMITS = {
     'total_ms': SETTING_LIMITS['blinds_up_max_time'] + SETTING_LIMITS['lamel_move_timeout'],

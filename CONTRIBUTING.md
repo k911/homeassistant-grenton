@@ -1,149 +1,51 @@
-# Contributing to Grenton Home Assistant Integration
+# Contributing to Home Assistant Grenton
 
-Thank you for considering a contribution to this project! We welcome improvements to code, documentation, translations, tests, and user experience.
+## Set up a checkout
 
-## How to Contribute
-
-### 1. Fork the Repository
-
-Click **Fork** on GitHub and clone your fork:
+Fork the project on GitHub and replace `YOUR_GITHUB_USERNAME` with your username when cloning.
 
 ```bash
-git clone https://github.com/k911/homeassistant-grenton.git
+git clone https://github.com/YOUR_GITHUB_USERNAME/homeassistant-grenton.git
 cd homeassistant-grenton
+git switch -c feature/my-improvement
 ```
 
-### 2. Create a Feature Branch
-
-Use clear, descriptive names:
+Use Python 3.14 for integration development and Node.js 22 for frontend tests. The test requirements pin Home Assistant to 2026.11.1. The separate CLI package supports Python 3.12 and newer.
 
 ```bash
-git checkout -b feature/my-improvement
-```
-
-Examples:
-- fix/config-flow-validation
-- feature/roller-shutter-v3-tilt
-- docs/update-readme-widgets
-- refactor/entity-config-schema
-
-### 3. Make Your Changes
-
-Keep each change focused and tested. Update docs and translations when behavior or UI changes.
-
-#### General Guidelines
-- Keep changes **atomic** and avoid mixing unrelated edits
-- Write clear commit messages (see format below)
-- Update README and translations (`translations/en.json`, `translations/pl.json`) when relevant
-- Ensure all entities and options have proper translation keys
-- Test thoroughly in a local HA instance
-
-#### Python/Integration Guidelines
-- Follow existing project structure under `custom_components/homeassistant_grenton`
-- Prefer small, maintainable modules (entities, devices, mappers, DTOs)
-- Validate config data and handle errors gracefully (options flows, selectors)
-- Use Home Assistant device classes and units consistently
-- Keep public APIs stable; avoid breaking changes without migration
-
-#### Documentation Guidelines
-- Use clear, concise language
-- Keep formatting consistent with README sections
-- Explain new widgets, entities, options, or behaviors
-
-### 4. Development Setup
-
-Recommended environment:
-- Python 3.14.2+
-- Home Assistant 2026.11.1 (pinned in `tests/requirements.txt`)
-- Node.js 20 or newer for frontend tests
-
-Create a virtual environment and install dependencies:
-
-```bash
-python3 -m venv .venv
+python3.14 -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip
-pip install -r tests/requirements.txt
+python -m pip install -r tests/requirements.txt ./cli
 ```
 
-### 5. Testing & Quality
-
-Run tests and checks before opening a PR:
+## Run the checks
 
 ```bash
-# Unit tests
 python -m pytest tests
-
-# Standalone CLI tests (run from the CLI directory for its local imports)
-(cd examples/cli && python -m pytest)
-
-# Frontend regression tests (Node.js; no additional packages)
+python -m pytest cli/tests
 node --test tests/*.test.mjs
-
-# Static type checking
-mypy custom_components/homeassistant_grenton
-
-# Linting
-ruff check custom_components/homeassistant_grenton
+mypy
+ruff check custom_components/homeassistant_grenton cli
 ```
 
-The integration suite uses mocked CLUs and does not move real devices. Check
-shutter calibration and thermostat limit changes on supported hardware before
-releasing changes to their native write paths. Protocol details and action
-examples belong in [the reference](docs/reference.md); keep the README focused
-on installation and everyday use.
+The integration suite runs against mocked CLUs. When changing native writes for shutter calibration or thermostat limits, also verify the behavior on supported hardware before release.
 
-### Commit Message Format
+## Integration layout
 
-Use clear, structured commit messages:
+- The package root contains Home Assistant entry points. `runtime.py` assembles a config entry, `entity_groups.py` routes entities to their subentries, and `entity_registry.py` reconciles saved settings and polling.
+- `entities/` contains the Home Assistant implementations for widgets, CLUs, and physical modules.
+- `discovery/` scans the configured CLUs. `firmware/` contains firmware checks, inventory, and scheduling. Both use the shared inventory model in `domain/`.
+- `domain/api/` contains the wire protocol, UDP transport, and file parsers shared by the integration and CLI.
+- `cli/` is an installable Python subproject. Protocol code lives in the Home Assistant integration. The checkout launcher imports that source directly, and the CLI build includes it in standalone distributions.
 
-```
-<type>: <short description>
+## Open a pull request
 
-[optional longer description]
-```
+Keep the change focused and include the checks you ran, the hardware you tested if applicable, and a link to the related issue. Use a short commit subject such as `fix: handle an empty slider unit` or `docs: explain device discovery`.
 
-Types:
-- fix: bug fix
-- feat: new feature
-- docs: documentation or translations
-- refactor: code restructuring
-- test: tests or CI-related updates
-- chore: maintenance tasks
+Update the English and Polish translations when a change adds or renames entities, settings or controls. Keep the README focused on setup and everyday use. Put protocol details and automation examples in the [device and protocol reference](docs/reference.md).
 
-Examples:
-- fix: handle None units in slider options flow
-- feat: add roller shutter V3 lamel control
-- docs: update README supported widgets table
+## Report a problem
 
-### Pull Request Checklist
+Include your Home Assistant and integration versions, steps to reproduce the problem, and what you expected to happen. Attach relevant screenshots, sanitized logs or a Grenton diagnostics export after reviewing them. [Issues](https://github.com/k911/homeassistant-grenton/issues) and [Discussions](https://github.com/k911/homeassistant-grenton/discussions) are available on GitHub. Report vulnerabilities through the private channels in the [security policy](SECURITY.md).
 
-Before submitting:
-- Code compiles and tests pass
-- Linting and type checks pass
-- README updated if user-facing behavior changed
-- Translations updated where applicable
-- Linked issue (if any) referenced in PR description
-
-### Reporting Issues
-
-When filing an issue, please include:
-- Home Assistant version
-- Integration version/commit
-- Steps to reproduce
-- Expected vs. actual behavior
-- Logs or screenshots if helpful
-
-Open an issue here:
-- Issues: https://github.com/k911/homeassistant-grenton/issues
-- Discussions: https://github.com/k911/homeassistant-grenton/discussions
-
-### License
-
-By contributing, you agree your contributions are licensed under **GPL-3.0** (same as this project).
-
-### Code of Conduct
-
-Be respectful and collaborative. Follow GitHub Community Guidelines. Discrimination, harassment, or toxicity is not tolerated.
-
-Thank you for your contributions!
+Contributions use the project's [GPL-3.0 license](LICENSE). Follow the [code of conduct](CODE_OF_CONDUCT.md) when contributing.
