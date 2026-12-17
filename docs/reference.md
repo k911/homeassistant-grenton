@@ -268,8 +268,22 @@ The **Target temperature** sensor reports the active setpoint from the CLU in
 manual and Auto modes. It supports Home Assistant long-term statistics, so you
 can graph it alongside the room temperature.
 
-Activity comes from `controlOutValue`: 1 means heating or cooling according to
-direction, and 0 means idle when enabled. Unsupported or missing values remain unknown.
+The **Activity** sensor records the thermostat's control state as `off`, `idle`,
+`heating` or `cooling`. `off` means the thermostat is stopped. `idle` means the
+thermostat is enabled and `controlOutValue` is zero. A positive output means
+heating or cooling, according to the control direction. Missing feedback can make
+the activity unknown.
+
+Add **Activity**, **Target temperature** and the thermostat to a History graph to
+compare demand with room temperature and setpoint. For daily runtime, create a
+History Stats helper that tracks `heating` or `cooling` on the **Activity** sensor.
+Use the `time` type with the start set to `{{ today_at() }}`, the end set to
+`{{ now() }}`, and the state class set to `total_increasing` for long-term totals.
+[History Stats](https://www.home-assistant.io/integrations/history_stats/)
+
+If the CLU exposes valve position or relay feedback, add that entity to the graph
+to compare the physical output with thermostat demand.
+
 When enabled, modes 1 and 3 are retained in the `grenton_mode` attribute with an
 unknown HVAC mode and disabled temperature editing. Fan controls are not exposed.
 

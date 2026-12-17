@@ -373,7 +373,7 @@ class GrentonEntityThermostatV2(
         if state != 1:
             return None
         output = self._number("controlOutValue")
-        if output == 1:
+        if output is not None and output > 0:
             direction = self._direction()
             if direction == 0:
                 return HVACAction.HEATING

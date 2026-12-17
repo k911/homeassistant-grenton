@@ -269,7 +269,7 @@ def test_range_and_schedule_feedback_in_either_order_recovers_when_consistent():
     )
 
 
-def test_thermostat_temperature_sensors_use_native_ha_units_and_device_names(tmp_path):
+def test_thermostat_feedback_sensors_use_native_ha_states_and_device_names(tmp_path):
     import logging
     from datetime import timedelta
 
@@ -281,8 +281,8 @@ def test_thermostat_temperature_sensors_use_native_ha_units_and_device_names(tmp
         entry = make_entry()
         hass = await make_hass(tmp_path, [entry])
         hass.config.units = US_CUSTOMARY_SYSTEM
-        device, _, _, coord, values = make_sensor(**{"10": 10, "11": 30, "12": 22})
-        minimum, maximum, target = device.entities[2:]
+        device, _, _, coord, values = make_sensor(**{"10": 10, "11": 30, "12": 22, "13": 0})
+        minimum, maximum, target, activity = device.entities[2:]
         coord.config_entry = entry
         platform = EntityPlatform(
             hass=hass,
@@ -300,12 +300,13 @@ def test_thermostat_temperature_sensors_use_native_ha_units_and_device_names(tmp
                 ("minimum", "Minimum temperature"),
                 ("maximum", "Maximum temperature"),
                 ("target_temperature", "Target temperature"),
+                ("activity", "Activity"),
             )
         }
         platform.platform_data.platform_translations = translations
         platform.platform_data.object_id_platform_translations = translations
         platform.platform_data.default_language_platform_translations = translations
-        await platform.async_add_entities([minimum, maximum, target])
+        await platform.async_add_entities([minimum, maximum, target, activity])
         for sensor, value, name in (
             (minimum, 50, "Minimum temperature"),
             (maximum, 86, "Maximum temperature"),
@@ -325,7 +326,15 @@ def test_thermostat_temperature_sensors_use_native_ha_units_and_device_names(tmp
         )
         assert minimum.registry_entry.device_id == maximum.registry_entry.device_id
         assert target.registry_entry.device_id == minimum.registry_entry.device_id
-        assert coord.register_component_state.call_count == 9
+        assert activity.registry_entry.device_id == minimum.registry_entry.device_id
+        assert activity.unique_id == "thermostat1_activity"
+        assert activity.device_class == SensorDeviceClass.ENUM
+        assert set(activity.options) == {"heating", "cooling", "idle", "off"}
+        assert {source.index for source in activity.read_sources} == {"6", "7", "13"}
+        state = hass.states.get(activity.entity_id)
+        assert state.state == "idle"
+        assert state.attributes["friendly_name"] == "Living room Activity"
+        assert "state_class" not in state.attributes
 
         values.update({"8": 0, "12": "20.5"})
         target._handle_coordinator_update()
@@ -334,6 +343,24 @@ def test_thermostat_temperature_sensors_use_native_ha_units_and_device_names(tmp
         values["12"] = "nan"
         target._handle_coordinator_update()
         assert hass.states.get(target.entity_id).state == "unknown"
+
+        for feedback, stale, expected in (
+            ({"6": 0, "7": None, "13": None}, {"7", "13"}, "off"),
+            ({"6": 1, "7": None, "13": 0}, {"7"}, "idle"),
+            ({"6": 1, "7": 0, "13": 0.5}, set(), "heating"),
+            ({"6": 1, "7": 1, "13": 25}, set(), "cooling"),
+            ({"6": 1, "7": 1, "13": None}, set(), "unknown"),
+            ({"6": 1, "7": 1, "13": None}, {"13"}, "unavailable"),
+        ):
+            values.update(feedback)
+            coord.states_available.side_effect = lambda states, stale=stale: not any(
+                state.index in stale for state in states
+            )
+            activity._handle_coordinator_update()
+            assert hass.states.get(activity.entity_id).state == expected
+
+        assert coord.register_component_state.call_count == 9
+        coord.execute_action.assert_not_called()
         await platform.async_reset()
         await hass.async_stop()
 

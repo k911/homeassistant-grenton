@@ -794,6 +794,15 @@
       },
       "thermostat_target_temperature": {
         "name": "Target temperature"
+      },
+      "thermostat_activity": {
+        "name": "Activity",
+        "state": {
+          "off": "Off",
+          "idle": "Idle",
+          "heating": "Heating",
+          "cooling": "Cooling"
+        }
       }
     },
     "binary_sensor": {
