@@ -363,14 +363,24 @@ def test_climate_platform_adds_only_climate_entities():
 
 
 @pytest.mark.parametrize(
-    "units, current_temperature, target_temperature, temperature_unit",
+    (
+        "units, current_temperature, scheduled_target, next_scheduled_target, "
+        "manual_target, temperature_unit"
+    ),
     [
-        (METRIC_SYSTEM, 21.2, 22.5, "°C"),
-        (US_CUSTOMARY_SYSTEM, 70, 72, "°F"),
+        (METRIC_SYSTEM, 21.2, 23.5, 20.5, 22.5, "°C"),
+        (US_CUSTOMARY_SYSTEM, 70, 74, 69, 72, "°F"),
     ],
 )
 def test_native_climate_entity_registration_and_state(
-    tmp_path, units, current_temperature, target_temperature, temperature_unit, caplog
+    tmp_path,
+    units,
+    current_temperature,
+    scheduled_target,
+    next_scheduled_target,
+    manual_target,
+    temperature_unit,
+    caplog,
 ):
     async def run():
         hass = HomeAssistant(str(tmp_path))
@@ -406,7 +416,7 @@ def test_native_climate_entity_registration_and_state(
         assert entity.native_current_temperature == 21.2
         assert entity.native_target_temperature == 23.5
         assert entity.native_temperature_unit == "°C"
-        assert "temperature" not in state.attributes
+        assert state.attributes["temperature"] == scheduled_target
         assert state.attributes["scheduled_target_temperature_celsius"] == 23.5
         assert state.attributes["hvac_action"] == "idle"
         assert "preset_mode" not in state.attributes
@@ -415,20 +425,30 @@ def test_native_climate_entity_registration_and_state(
             & ClimateEntityFeature.TARGET_TEMPERATURE
         )
         await entity.apply_configuration({"cooling_enabled": True})
-        coord.get_value_for_component.side_effect = lambda source: {
+        scheduled_values = {
             "6": 1,
             "7": 1,
             "8": 2,
             "13": 1,
             "14": 21.2,
             "12": 23.5,
-        }.get(source.index)
+        }
+        coord.get_value_for_component.side_effect = lambda source: scheduled_values.get(
+            source.index
+        )
         entity._handle_coordinator_update()
         cooling_state = hass.states.get(entity.entity_id)
         assert cooling_state.state == "auto"
         assert cooling_state.attributes["control_direction_name"] == "cooling"
         assert cooling_state.attributes["hvac_action"] == "cooling"
         assert "cool" in cooling_state.attributes["hvac_modes"]
+
+        scheduled_values["12"] = 20.5
+        entity._handle_coordinator_update()
+        state = hass.states.get(entity.entity_id)
+        assert state.state == "auto"
+        assert state.attributes["temperature"] == next_scheduled_target
+
         coord.get_value_for_component.side_effect = lambda source: {
             "6": 1,
             "7": 0,
@@ -440,7 +460,7 @@ def test_native_climate_entity_registration_and_state(
         entity._handle_coordinator_update()
         state = hass.states.get(entity.entity_id)
         assert state.state == "heat"
-        assert state.attributes["temperature"] == target_temperature
+        assert state.attributes["temperature"] == manual_target
         assert (
             state.attributes["supported_features"]
             & ClimateEntityFeature.TARGET_TEMPERATURE

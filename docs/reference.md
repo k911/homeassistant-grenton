@@ -261,8 +261,9 @@ or change the manual target first. Limits and schedules are read back from the C
 before success is reported. A failed multi-write save can leave partial changes;
 reopen configuration to inspect the device's current values before retrying.
 Home Assistant converts Celsius temperatures to the installation's preferred unit.
-While Auto hides the editable target control, the effective scheduled target is
-available as the read-only `scheduled_target_temperature_celsius` attribute.
+In Auto, the climate entity publishes the effective scheduled target for the
+History graph. The setpoint stays read-only and is also available in Celsius as
+`scheduled_target_temperature_celsius`.
 
 The **Target temperature** sensor reports the active setpoint from the CLU in
 manual and Auto modes. It supports Home Assistant long-term statistics, so you
@@ -274,9 +275,10 @@ thermostat is enabled and `controlOutValue` is zero. A positive output means
 heating or cooling, according to the control direction. Missing feedback can make
 the activity unknown.
 
-Add **Activity**, **Target temperature** and the thermostat to a History graph to
-compare demand with room temperature and setpoint. For daily runtime, create a
-History Stats helper that tracks `heating` or `cooling` on the **Activity** sensor.
+Add the thermostat to a History graph to compare demand with room temperature and
+setpoint. Add **Activity** to show a separate timeline of state changes. For daily
+runtime, create a History Stats helper that tracks `heating` or `cooling` on the
+**Activity** sensor.
 Use the `time` type with the start set to `{{ today_at() }}`, the end set to
 `{{ now() }}`, and the state class set to `total_increasing` for long-term totals.
 [History Stats](https://www.home-assistant.io/integrations/history_stats/)

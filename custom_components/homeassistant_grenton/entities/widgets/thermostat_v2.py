@@ -17,6 +17,7 @@ from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.temperature import display_temp
 
 from ...coordinator import GrentonCoordinator
 from ...domain.action import GrentonAction
@@ -385,7 +386,6 @@ class GrentonEntityThermostatV2(
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        # Preserve effective scheduled targets when editing is not advertised.
         attributes = {
             "grenton_mode": self._value("mode"),
             "schedule_status": self.schedule_status,
@@ -393,7 +393,13 @@ class GrentonEntityThermostatV2(
             "control_direction_name": self.control_direction_name,
         }
         if self._number("mode") == 2:
-            attributes["scheduled_target_temperature_celsius"] = self.native_target_temperature
+            target = self.native_target_temperature
+            attributes["scheduled_target_temperature_celsius"] = target
+            if self.hass is not None:
+                # The history graph reads temperature even when editing is disabled.
+                attributes[ATTR_TEMPERATURE] = display_temp(
+                    self.hass, target, self.native_temperature_unit, self.precision
+                )
         if schedule := self.decoded_schedule:
             attributes["weekly_schedule"] = schedule.periods()
         return attributes
