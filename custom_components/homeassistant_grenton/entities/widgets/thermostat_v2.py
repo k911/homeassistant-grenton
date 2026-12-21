@@ -4,7 +4,7 @@ import asyncio
 import logging
 import math
 from dataclasses import replace
-from typing import Any
+from typing import Any, Literal
 
 from homeassistant.components.climate import (
     ClimateEntity,
@@ -17,11 +17,13 @@ from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.temperature import display_temp
 
 from ...coordinator import GrentonCoordinator
 from ...domain.action import GrentonAction
 from ...domain.state_object import GrentonStateObject
 from ...domain.thermostat_schedule import (
+    SCALE,
     ThermostatSchedule,
     decode_schedule,
     encode_schedule,
@@ -37,6 +39,8 @@ from .thermostat_configuration import (
 _LOGGER = logging.getLogger(__name__)
 
 MODE_VALUES = {HVACMode.HEAT: 0, HVACMode.COOL: 0, HVACMode.AUTO: 2}
+# Beyond this maximum, the factor in the schedule trailer rounds to zero.
+MAXIMUM_SCHEDULE_TEMPERATURE = 2.0 * SCALE
 
 
 class GrentonEntityThermostatV2(
@@ -373,7 +377,7 @@ class GrentonEntityThermostatV2(
         if state != 1:
             return None
         output = self._number("controlOutValue")
-        if output == 1:
+        if output is not None and output > 0:
             direction = self._direction()
             if direction == 0:
                 return HVACAction.HEATING
@@ -385,7 +389,6 @@ class GrentonEntityThermostatV2(
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        # Preserve effective scheduled targets when editing is not advertised.
         attributes = {
             "grenton_mode": self._value("mode"),
             "schedule_status": self.schedule_status,
@@ -393,7 +396,13 @@ class GrentonEntityThermostatV2(
             "control_direction_name": self.control_direction_name,
         }
         if self._number("mode") == 2:
-            attributes["scheduled_target_temperature_celsius"] = self.native_target_temperature
+            target = self.native_target_temperature
+            attributes["scheduled_target_temperature_celsius"] = target
+            if self.hass is not None:
+                # The history graph reads temperature even when editing is disabled.
+                attributes[ATTR_TEMPERATURE] = display_temp(
+                    self.hass, target, self.native_temperature_unit, self.precision
+                )
         if schedule := self.decoded_schedule:
             attributes["weekly_schedule"] = schedule.periods()
         return attributes
@@ -487,16 +496,27 @@ class GrentonEntityThermostatV2(
         async with self._command_lock:
             await self._set_schedule(schedule)
 
-    async def _refresh_schedule(self) -> bool:
-        states = [
-            self.states[name]
-            for name in (
-                "scheduleData",
-                "minTemperature",
-                "maxTemperature",
-                "targetTemperature",
+    async def async_set_temperature_limit(self, minimum: bool, value: float) -> None:
+        """Update one limit while retaining the other limit read from the CLU."""
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not 0 <= value <= MAXIMUM_SCHEDULE_TEMPERATURE
+        ):
+            raise ServiceValidationError("Invalid thermostat temperature limit")
+        temperature = round(value * 2) / 2
+        if not math.isclose(value, temperature, rel_tol=0, abs_tol=1e-6):
+            raise ServiceValidationError("Temperature limits must use 0.5 °C increments")
+        async with self._command_lock:
+            await self._set_schedule_and_limits(
+                single_limit=("minimum" if minimum else "maximum", temperature)
             )
-        ]
+
+    async def _refresh_schedule(self, *, include_mode: bool = False) -> bool:
+        names = ["scheduleData", "minTemperature", "maxTemperature", "targetTemperature"]
+        if include_mode:
+            names.append("mode")
+        states = [self.states[name] for name in names]
         # Bindings may refer to different CLUs; each required source must reply.
         results = []
         for clu_id in dict.fromkeys(state.clu_id for state in states):
@@ -516,10 +536,14 @@ class GrentonEntityThermostatV2(
         await self._set_schedule_and_limits(schedule)
 
     async def _set_schedule_and_limits(
-        self, schedule: Any = None, limits: Any = None
+        self,
+        schedule: Any = None,
+        limits: Any = None,
+        *,
+        single_limit: tuple[Literal["minimum", "maximum"], float] | None = None,
     ) -> None:
         """Validate everything, write under the command lock, then verify CLU data."""
-        if not await self._refresh_schedule():
+        if not await self._refresh_schedule(include_mode=single_limit is not None):
             raise HomeAssistantError(
                 "Could not read the current thermostat schedule and limits from the CLU"
             )
@@ -535,6 +559,9 @@ class GrentonEntityThermostatV2(
         try:
             existing = decode_schedule(data, maximum)
             new_minimum, new_maximum = minimum, maximum
+            if single_limit is not None:
+                limit, temperature = single_limit
+                limits = {"minimum": minimum, "maximum": maximum, limit: temperature}
             if limits is not None:
                 if not isinstance(limits, dict) or set(limits) != {
                     "minimum",
@@ -543,11 +570,16 @@ class GrentonEntityThermostatV2(
                     raise ValueError("Provide both minimum and maximum temperature")
                 new_minimum, new_maximum = limits["minimum"], limits["maximum"]
                 validate_limits(new_minimum, new_maximum)
+                mode = self._number("mode")
+                target = self.native_target_temperature if mode == 0 else None
                 if (
-                    self._number("mode") == 0
-                    and (target := self.native_target_temperature) is not None
-                    and not new_minimum <= target <= new_maximum
+                    single_limit is not None
+                    and (mode not in (0, 1, 2, 3) or (mode == 0 and target is None))
                 ):
+                    raise ValueError(
+                        "Could not verify the current thermostat mode and manual target"
+                    )
+                if target is not None and not new_minimum <= target <= new_maximum:
                     raise ValueError(
                         "The manual target is outside the proposed limits; change the target first"
                     )

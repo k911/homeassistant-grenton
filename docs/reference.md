@@ -250,10 +250,11 @@ in Auto; choose Heat or Cool before changing the target. A temperature action
 cannot leave Auto, including when it also requests a manual mode.
 Setting only a temperature in manual mode preserves the enabled state.
 The widget's minimum and maximum temperature bindings supply the control's bounds.
-Each device also exposes **Minimum temperature** and **Maximum temperature** sensors
-from attributes **10** and **11**, using Home Assistant's preferred temperature unit.
-To change them, select the thermostat in the widget editor and enable **Edit
-temperature limits**. Enter both limits in Celsius, in 0.5°C increments.
+Enable **Minimum temperature** and **Maximum temperature** on the device page to
+edit the bounds under **Configuration**. To change both bounds and the schedule
+together, select the thermostat in the widget editor and enable **Edit temperature
+limits**. The CLU accepts bounds in 0.5°C increments. Existing read-only limit
+sensors appear under **Diagnostics** and keep their entity IDs.
 The captured schedule format supports nonnegative targets and a maximum above 1°C.
 Changing the maximum re-encodes the saved week to preserve its temperatures.
 Targets outside the new limits are rejected; edit the schedule in the same popup
@@ -261,15 +262,30 @@ or change the manual target first. Limits and schedules are read back from the C
 before success is reported. A failed multi-write save can leave partial changes;
 reopen configuration to inspect the device's current values before retrying.
 Home Assistant converts Celsius temperatures to the installation's preferred unit.
-While Auto hides the editable target control, the effective scheduled target is
-available as the read-only `scheduled_target_temperature_celsius` attribute.
+In Auto, the climate entity publishes the effective scheduled target for the
+History graph. The setpoint stays read-only and is also available in Celsius as
+`scheduled_target_temperature_celsius`.
 
-The **Target temperature** sensor reports the active setpoint from the CLU in
-manual and Auto modes. It supports Home Assistant long-term statistics, so you
-can graph it alongside the room temperature.
+Enable the optional **Target temperature** sensor to collect Home Assistant
+long-term statistics for the active setpoint in manual and Auto modes.
 
-Activity comes from `controlOutValue`: 1 means heating or cooling according to
-direction, and 0 means idle when enabled. Unsupported or missing values remain unknown.
+The optional **Activity** sensor records the thermostat's control state as `off`, `idle`,
+`heating` or `cooling`. `off` means the thermostat is stopped. `idle` means the
+thermostat is enabled and `controlOutValue` is zero. A positive output means
+heating or cooling, according to the control direction. Missing feedback can make
+the activity unknown.
+
+Add the thermostat to a History graph to compare demand with room temperature and
+setpoint. Enable **Activity** for a separate state timeline or a daily runtime
+helper. Home Assistant translates the activity labels in the UI. Use the raw
+states `heating` or `cooling` in a History Stats helper for the **Activity** sensor.
+Use the `time` type with the start set to `{{ today_at() }}`, the end set to
+`{{ now() }}`, and the state class set to `total_increasing` for long-term totals.
+[History Stats](https://www.home-assistant.io/integrations/history_stats/)
+
+If the CLU exposes valve position or relay feedback, add that entity to the graph
+to compare the physical output with thermostat demand.
+
 When enabled, modes 1 and 3 are retained in the `grenton_mode` attribute with an
 unknown HVAC mode and disabled temperature editing. Fan controls are not exposed.
 

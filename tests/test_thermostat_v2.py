@@ -3,8 +3,9 @@
 import asyncio
 import logging
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from homeassistant.components.climate import (
@@ -13,13 +14,16 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import EntityPlatform
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
-from test_clu_scripts import make_entry
+from test_clu_scripts import make_entry, make_hass
+from test_clu_state import register_platforms
 from test_on_off_configuration import coordinator
 
 from custom_components.homeassistant_grenton import PLATFORMS, climate
@@ -30,7 +34,9 @@ from custom_components.homeassistant_grenton.dto.page import GrentonPageDto
 from custom_components.homeassistant_grenton.dto.widgets.thermostat_v2 import (
     GrentonWidgetThermostatV2Dto,
 )
+from custom_components.homeassistant_grenton.entity_registry import async_cleanup_orphans
 from custom_components.homeassistant_grenton.mappers.device_mapper import DeviceMapper
+from custom_components.homeassistant_grenton.runtime import async_build_runtime
 
 
 def widget(*, with_direction=False):
@@ -137,9 +143,12 @@ def test_page_discovers_thermostat_and_registers_all_heating_feedback():
         (0, 1, HVACMode.OFF, HVACAction.OFF),
         ("0", "0", HVACMode.OFF, HVACAction.OFF),
         (1, 1, HVACMode.HEAT, HVACAction.HEATING),
+        (1, 0.5, HVACMode.HEAT, HVACAction.HEATING),
+        (1, "75", HVACMode.HEAT, HVACAction.HEATING),
         ("1", "0", HVACMode.HEAT, HVACAction.IDLE),
         (1, None, HVACMode.HEAT, None),
-        (1, 0.5, HVACMode.HEAT, None),
+        (1, -1, HVACMode.HEAT, None),
+        (1, "inf", HVACMode.HEAT, None),
         (None, 1, None, None),
         ("", "", None, None),
         (2, 1, None, None),
@@ -360,14 +369,24 @@ def test_climate_platform_adds_only_climate_entities():
 
 
 @pytest.mark.parametrize(
-    "units, current_temperature, target_temperature, temperature_unit",
+    (
+        "units, current_temperature, scheduled_target, next_scheduled_target, "
+        "manual_target, temperature_unit"
+    ),
     [
-        (METRIC_SYSTEM, 21.2, 22.5, "°C"),
-        (US_CUSTOMARY_SYSTEM, 70, 72, "°F"),
+        (METRIC_SYSTEM, 21.2, 23.5, 20.5, 22.5, "°C"),
+        (US_CUSTOMARY_SYSTEM, 70, 74, 69, 72, "°F"),
     ],
 )
 def test_native_climate_entity_registration_and_state(
-    tmp_path, units, current_temperature, target_temperature, temperature_unit, caplog
+    tmp_path,
+    units,
+    current_temperature,
+    scheduled_target,
+    next_scheduled_target,
+    manual_target,
+    temperature_unit,
+    caplog,
 ):
     async def run():
         hass = HomeAssistant(str(tmp_path))
@@ -403,7 +422,7 @@ def test_native_climate_entity_registration_and_state(
         assert entity.native_current_temperature == 21.2
         assert entity.native_target_temperature == 23.5
         assert entity.native_temperature_unit == "°C"
-        assert "temperature" not in state.attributes
+        assert state.attributes["temperature"] == scheduled_target
         assert state.attributes["scheduled_target_temperature_celsius"] == 23.5
         assert state.attributes["hvac_action"] == "idle"
         assert "preset_mode" not in state.attributes
@@ -412,20 +431,30 @@ def test_native_climate_entity_registration_and_state(
             & ClimateEntityFeature.TARGET_TEMPERATURE
         )
         await entity.apply_configuration({"cooling_enabled": True})
-        coord.get_value_for_component.side_effect = lambda source: {
+        scheduled_values = {
             "6": 1,
             "7": 1,
             "8": 2,
             "13": 1,
             "14": 21.2,
             "12": 23.5,
-        }.get(source.index)
+        }
+        coord.get_value_for_component.side_effect = lambda source: scheduled_values.get(
+            source.index
+        )
         entity._handle_coordinator_update()
         cooling_state = hass.states.get(entity.entity_id)
         assert cooling_state.state == "auto"
         assert cooling_state.attributes["control_direction_name"] == "cooling"
         assert cooling_state.attributes["hvac_action"] == "cooling"
         assert "cool" in cooling_state.attributes["hvac_modes"]
+
+        scheduled_values["12"] = 20.5
+        entity._handle_coordinator_update()
+        state = hass.states.get(entity.entity_id)
+        assert state.state == "auto"
+        assert state.attributes["temperature"] == next_scheduled_target
+
         coord.get_value_for_component.side_effect = lambda source: {
             "6": 1,
             "7": 0,
@@ -437,7 +466,7 @@ def test_native_climate_entity_registration_and_state(
         entity._handle_coordinator_update()
         state = hass.states.get(entity.entity_id)
         assert state.state == "heat"
-        assert state.attributes["temperature"] == target_temperature
+        assert state.attributes["temperature"] == manual_target
         assert (
             state.attributes["supported_features"]
             & ClimateEntityFeature.TARGET_TEMPERATURE
@@ -448,3 +477,90 @@ def test_native_climate_entity_registration_and_state(
 
     asyncio.run(run())
     assert not any("deprecated" in record.message.lower() for record in caplog.records)
+
+
+def test_runtime_preserves_existing_limit_sensor_ids_without_creating_new_ones(tmp_path):
+    existing = widget().model_dump()
+    fresh = {**existing, "id": "thermostat2", "label": "Bedroom"}
+    interface = {
+        "id": "interface1",
+        "version": 1,
+        "name": "Home",
+        "icon": "home",
+        "theme": "GRENTON",
+        "encryption": {"key": "00" * 16, "iv": "00" * 16},
+        "clus": [],
+        "pages": [
+            {
+                "name": "Home",
+                "icon": "home",
+                "isFullscreenWidget": False,
+                "widgets": [existing, fresh],
+            }
+        ],
+        "pushNotifications": [],
+    }
+
+    async def run():
+        entry = make_entry(interface=interface)
+        hass = await make_hass(tmp_path, [entry])
+        registry = er.async_get(hass)
+        minimum = registry.async_get_or_create(
+            "sensor", "grenton", "thermostat1_min_temperature", config_entry=entry,
+        )
+        minimum = registry.async_update_entity(
+            minimum.entity_id, new_entity_id="sensor.living_room_minimum_custom"
+        )
+        maximum = registry.async_get_or_create(
+            "sensor", "grenton", "thermostat1_max_temperature", config_entry=entry,
+            disabled_by=er.RegistryEntryDisabler.USER,
+        )
+
+        runtime, can_cleanup = await async_build_runtime(hass, entry)
+        assert can_cleanup
+        entry.runtime_data = runtime
+        platforms = await register_platforms(hass, entry)
+        async_cleanup_orphans(hass, entry, runtime.devices, runtime.clu_entities)
+
+        for row in (minimum, maximum):
+            current = registry.async_get(row.entity_id)
+            assert current is not None
+            assert current.unique_id == row.unique_id
+            assert current.disabled_by == row.disabled_by
+            assert current.entity_category == EntityCategory.DIAGNOSTIC
+        for bound in ("min", "max"):
+            assert registry.async_get_entity_id(
+                "sensor", "grenton", f"thermostat2_{bound}_temperature"
+            ) is None
+        for platform in platforms:
+            await platform.async_reset()
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
+def test_thermostat_activity_has_polish_state_labels(tmp_path):
+    async def run():
+        integration = SimpleNamespace(
+            file_path=Path(__file__).parents[1] / "custom_components/homeassistant_grenton",
+            has_translations=True,
+            name="Grenton",
+        )
+        hass = await make_hass(tmp_path, [])
+        with patch(
+            "homeassistant.helpers.translation.async_get_integrations",
+            AsyncMock(return_value={"grenton": integration}),
+        ):
+            translations = await async_get_translations(hass, "pl", "entity", {"grenton"})
+        prefix = "component.grenton.entity.sensor.thermostat_activity"
+        assert translations[f"{prefix}.name"] == "Aktywność"
+        for state, label in {
+            "off": "Wyłączony",
+            "idle": "Bezczynny",
+            "heating": "Grzanie",
+            "cooling": "Chłodzenie",
+        }.items():
+            assert translations[f"{prefix}.state.{state}"] == label
+        await hass.async_stop()
+
+    asyncio.run(run())

@@ -3,7 +3,7 @@
 from typing import cast
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import EntityCategory, UnitOfTemperature
 from homeassistant.helpers.device_registry import DeviceInfo
 
 from ...domain.state_object import GrentonStateObject
@@ -15,6 +15,8 @@ class GrentonThermostatLimitSensor(BaseGrentonEntity, SensorEntity):
     """Expose the actual CLU limit without inventing a fallback value."""
 
     _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_suggested_display_precision = 1
 

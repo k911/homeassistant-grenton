@@ -794,6 +794,23 @@
       },
       "thermostat_target_temperature": {
         "name": "Temperatura docelowa"
+      },
+      "thermostat_activity": {
+        "name": "Aktywność",
+        "state": {
+          "off": "Wyłączony",
+          "idle": "Bezczynny",
+          "heating": "Grzanie",
+          "cooling": "Chłodzenie"
+        }
+      }
+    },
+    "number": {
+      "thermostat_minimum": {
+        "name": "Temperatura minimalna"
+      },
+      "thermostat_maximum": {
+        "name": "Temperatura maksymalna"
       }
     },
     "binary_sensor": {
