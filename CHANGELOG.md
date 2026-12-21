@@ -1,5 +1,18 @@
 # Release notes
 
+## 0.5.1
+
+Requires Home Assistant **2026.11.0 or newer**. Restart Home Assistant after updating.
+
+### Thermostat history and temperature limits
+
+- The climate **History graph** shows the scheduled setpoint in **Auto** for new readings. The setpoint remains read-only in Auto. Grenton uses positive CLU output to identify heating or cooling by direction and reports zero output as idle while the thermostat is on.
+- Enable **Activity** for a state timeline or to track daily heating and cooling time with **History Stats**. The UI translates the labels, and automations use `off`, `idle`, `heating`, and `cooling`. Enable **Target temperature** to collect long-term setpoint statistics.
+- Enable **Minimum temperature** and **Maximum temperature** on the thermostat device page to edit them under **Configuration**. Grenton checks the schedule and confirms changes from the CLU. A new maximum preserves the saved weekly setpoints. Use the widget editor to change both limits and the schedule together.
+- The optional sensors and controls start disabled on first registration. Existing entities keep their IDs and enabled settings. Existing read-only limit sensors move to **Diagnostics**.
+
+[Thermostat changes (#14)](https://github.com/k911/homeassistant-grenton/pull/14) · [Full changelog](https://github.com/k911/homeassistant-grenton/compare/0.5.0...0.5.1)
+
 ## 0.5.0
 
 Requires Home Assistant **2026.11.0 or newer**. Restart Home Assistant and refresh the browser after updating.
