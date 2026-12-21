@@ -3,9 +3,12 @@
 import logging
 from typing import cast
 
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 
+from .const import DOMAIN
 from .coordinator import GrentonCoordinator
 from .discovery.physical import CONF_PHYSICAL_MODULES
 from .discovery.variables import (
@@ -21,6 +24,8 @@ from .entities.modules.physical_devices import (
     load_native_definitions,
     native_entities,
 )
+from .entities.widgets.devices.thermostat_v2 import GrentonDeviceThermostatV2
+from .entities.widgets.thermostat_limit_sensor import GrentonThermostatLimitSensor
 from .entity_groups import PHYSICAL
 from .firmware.checks import FirmwareChecks
 from .integration_config import GrentonConfigEntry, GrentonConfigEntryData, RuntimeData
@@ -64,6 +69,23 @@ async def async_build_runtime(
         _LOGGER.debug("- CLU %s (%s) at %s:%d", clu.name, clu.serial_number, clu.ip, clu.port)
 
     devices = DeviceMapper.from_mobile_interface(mobile_interface_dto, coordinator)
+    thermostats = [device for device in devices if isinstance(device, GrentonDeviceThermostatV2)]
+    if thermostats:
+        registered_sensors = {
+            row.unique_id
+            for row in er.async_entries_for_config_entry(
+                er.async_get(hass), config_entry.entry_id
+            )
+            if row.platform == DOMAIN and row.domain == Platform.SENSOR
+        }
+        # Keep read-only thermostat bounds for existing dashboards and automations.
+        for thermostat in thermostats:
+            thermostat.entities = [
+                entity
+                for entity in thermostat.entities
+                if not isinstance(entity, GrentonThermostatLimitSensor)
+                or entity.unique_id in registered_sensors
+            ]
 
     _LOGGER.debug("Mapped %d device(s) from mobile interface", len(devices))
     _LOGGER.debug("Device details:")

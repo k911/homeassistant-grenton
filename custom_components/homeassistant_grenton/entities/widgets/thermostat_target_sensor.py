@@ -15,6 +15,7 @@ from .thermostat_v2 import GrentonEntityThermostatV2
 class GrentonThermostatTargetSensor(BaseGrentonEntity, SensorEntity):
     _attr_translation_key = "thermostat_target_temperature"
     _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_entity_registry_enabled_default = False
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 1

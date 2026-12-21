@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from homeassistant.components.sensor import SensorEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -322,7 +323,7 @@ def test_native_sensor_registration_shares_device_preserves_climate_id_and_remov
     asyncio.run(run())
 
 
-def test_sensor_platform_discovers_the_schedule_but_not_the_climate_control():
+def test_sensor_platform_adds_the_schedule_and_other_sensors():
     device, _, _, _, _ = make_sensor()
     entry = SimpleNamespace(
         subentries={},
@@ -334,4 +335,5 @@ def test_sensor_platform_discovers_the_schedule_but_not_the_climate_control():
             Mock(), entry, lambda entities: added.extend(entities)
         )
     )
-    assert added == device.entities[1:]
+    assert added == [entity for entity in device.entities if isinstance(entity, SensorEntity)]
+    assert any(isinstance(entity, GrentonThermostatScheduleSensor) for entity in added)

@@ -805,6 +805,14 @@
         }
       }
     },
+    "number": {
+      "thermostat_minimum": {
+        "name": "Temperatura minimalna"
+      },
+      "thermostat_maximum": {
+        "name": "Temperatura maksymalna"
+      }
+    },
     "binary_sensor": {
       "clu_connection": {
         "name": "Połączenie"

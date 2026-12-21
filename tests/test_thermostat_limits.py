@@ -2,28 +2,48 @@
 
 import asyncio
 import json
+import logging
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
+from homeassistant.components.number import NumberDeviceClass, NumberEntity
+from homeassistant.components.number.const import DATA_COMPONENT as NUMBER_COMPONENT
+from homeassistant.components.number.services import async_setup_services
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+from homeassistant.const import EntityCategory
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_component import EntityComponent
+from homeassistant.helpers.entity_platform import EntityPlatform
+from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
+from test_clu_scripts import make_entry, make_hass
 from test_thermostat_configuration import sections, thermostat
 from test_thermostat_schedule import constant_week
 from test_thermostat_schedule_sensor import make_sensor
 from test_thermostat_v2 import payloads
 
+from custom_components.homeassistant_grenton.domain.thermostat_schedule import (
+    decode_schedule,
+)
 from custom_components.homeassistant_grenton.entities.widgets.thermostat_configuration import (
     GrentonThermostatSelector,
 )
-from custom_components.homeassistant_grenton.domain.thermostat_schedule import (
-    decode_schedule,
+from custom_components.homeassistant_grenton.entities.widgets.thermostat_limit_number import (
+    GrentonThermostatLimitNumber,
 )
 
 
 def test_limits_are_reported_sensors_on_the_same_device_without_new_subscriptions():
     device, climate, _, coord, values = make_sensor(**{"10": 10, "11": 30})
     minimum, maximum = device.entities[2:4]
+    numbers = [entity for entity in device.entities if isinstance(entity, NumberEntity)]
+    assert [number.unique_id for number in numbers] == [
+        "thermostat1_min_temperature_limit",
+        "thermostat1_max_temperature_limit",
+    ]
+    assert all(number.device_info == climate.device_info for number in numbers)
     assert [sensor.unique_id for sensor in (minimum, maximum)] == [
         "thermostat1_min_temperature",
         "thermostat1_max_temperature",
@@ -34,6 +54,8 @@ def test_limits_are_reported_sensors_on_the_same_device_without_new_subscription
         assert sensor.native_unit_of_measurement == "°C"
         assert sensor.state_class is None
         assert sensor.device_info == climate.device_info
+        assert sensor.entity_category == EntityCategory.DIAGNOSTIC
+        assert not sensor.entity_registry_enabled_default
     values["10"] = "12.5"
     assert minimum.native_value == 12.5
     for bad in (None, "", True, "nan", "inf", "bad"):
@@ -51,6 +73,108 @@ def test_limits_are_reported_sensors_on_the_same_device_without_new_subscription
         )
         assert translations["entity"]["sensor"][minimum.translation_key]["name"]
         assert translations["entity"]["sensor"][maximum.translation_key]["name"]
+
+
+def test_number_changes_maximum_using_fresh_bounds_and_preserves_schedule():
+    entity, coord = thermostat(imported=True, values={"8": 2, "7": 1})
+    maximum = GrentonThermostatLimitNumber(entity, "maximum", minimum=False)
+    read_value = coord.get_value_for_component.side_effect
+    refresh = coord.async_refresh_clu_state.side_effect
+    bounds_read = False
+
+    def cached_until_refresh(source):
+        if source.index == "10" and not bounds_read:
+            return 25  # The wider range on the CLU still fits its schedule.
+        return read_value(source)
+
+    async def read_device(*args, **kwargs):
+        nonlocal bounds_read
+        bounds_read = True
+        return await refresh(*args, **kwargs)
+
+    coord.get_value_for_component.side_effect = cached_until_refresh
+    coord.async_refresh_clu_state.side_effect = read_device
+    asyncio.run(maximum.async_set_native_value(33))
+
+    assert [call.args[0].index for call in coord.execute_action.await_args_list] == [
+        "11",
+        "9",
+    ]
+    assert maximum.native_value == 33
+    assert entity.min_temp == 0
+    assert entity.decoded_schedule.periods() == constant_week(20)
+    assert entity.hvac_mode == "auto" and entity.control_direction_name == "cooling"
+    assert coord.async_refresh_clu_state.await_count == 2
+
+    coord.execute_action.reset_mock()
+    with pytest.raises(ServiceValidationError):
+        asyncio.run(maximum.async_set_native_value(19))
+    coord.execute_action.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "units,unit,step,initial,submitted",
+    [
+        (METRIC_SYSTEM, "°C", 0.5, 10, 10.5),
+        (US_CUSTOMARY_SYSTEM, "°F", 0.9, 50, 50.9),
+    ],
+)
+def test_limit_numbers_use_home_assistant_units_and_set_value_service(
+    tmp_path, units, unit, step, initial, submitted
+):
+    async def run():
+        entry = make_entry()
+        hass = await make_hass(tmp_path, [entry])
+        hass.config.units = units
+        entity, coord = thermostat(values={"10": 10, "12": 20})
+        coord.config_entry = entry
+        minimum = GrentonThermostatLimitNumber(
+            entity, "thermostat1_min_temperature_limit", minimum=True
+        )
+        maximum = GrentonThermostatLimitNumber(
+            entity, "thermostat1_max_temperature_limit", minimum=False
+        )
+        component = EntityComponent(logging.getLogger(__name__), "number", hass)
+        hass.data[NUMBER_COMPONENT] = component
+        platform = component._async_init_entity_platform("grenton", "grenton", None)
+        platform.config_entry = entry
+        registry = er.async_get(hass)
+        registry.async_get_or_create(
+            "number", "grenton", minimum.unique_id, config_entry=entry
+        )
+        async_setup_services(hass)
+        await platform.async_add_entities([minimum, maximum])
+
+        for number in (minimum, maximum):
+            assert number.device_class == NumberDeviceClass.TEMPERATURE
+            assert number.entity_category == EntityCategory.CONFIG
+            assert not number.entity_registry_enabled_default
+            assert number.registry_entry.device_id == minimum.registry_entry.device_id
+        assert maximum.registry_entry.disabled_by == er.RegistryEntryDisabler.INTEGRATION
+        assert hass.states.get(maximum.entity_id) is None
+        state = hass.states.get(minimum.entity_id)
+        assert float(state.state) == initial
+        assert state.attributes["unit_of_measurement"] == unit
+        assert state.attributes["step"] == pytest.approx(step)
+
+        await hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": minimum.entity_id, "value": submitted},
+            blocking=True,
+        )
+        minimum._handle_coordinator_update()
+        assert payloads(coord) == ['THERMOSTAT1:set(10,"10.5")']
+        assert minimum.native_value == 10.5
+        state = hass.states.get(minimum.entity_id)
+        assert float(state.state) == pytest.approx(submitted)
+        assert entity.max_temp == 30
+        assert entity.decoded_schedule.periods() == constant_week(20)
+
+        await platform.async_reset()
+        await hass.async_stop()
+
+    asyncio.run(run())
 
 
 def test_editor_limits_are_opt_in_and_validation_is_idempotent_with_new_bounds():
@@ -270,19 +394,14 @@ def test_range_and_schedule_feedback_in_either_order_recovers_when_consistent():
 
 
 def test_thermostat_feedback_sensors_use_native_ha_states_and_device_names(tmp_path):
-    import logging
-    from datetime import timedelta
-
-    from homeassistant.helpers.entity_platform import EntityPlatform
-    from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
-    from test_clu_scripts import make_entry, make_hass
-
     async def run():
         entry = make_entry()
         hass = await make_hass(tmp_path, [entry])
         hass.config.units = US_CUSTOMARY_SYSTEM
         device, _, _, coord, values = make_sensor(**{"10": 10, "11": 30, "12": 22, "13": 0})
-        minimum, maximum, target, activity = device.entities[2:]
+        minimum, maximum, target, activity = (
+            entity for entity in device.entities[2:] if not isinstance(entity, NumberEntity)
+        )
         coord.config_entry = entry
         platform = EntityPlatform(
             hass=hass,
@@ -306,6 +425,12 @@ def test_thermostat_feedback_sensors_use_native_ha_states_and_device_names(tmp_p
         platform.platform_data.platform_translations = translations
         platform.platform_data.object_id_platform_translations = translations
         platform.platform_data.default_language_platform_translations = translations
+        registry = er.async_get(hass)
+        for sensor in (minimum, maximum, target, activity):
+            assert not sensor.entity_registry_enabled_default
+            registry.async_get_or_create(
+                "sensor", "grenton", sensor.unique_id, config_entry=entry
+            )
         await platform.async_add_entities([minimum, maximum, target, activity])
         for sensor, value, name in (
             (minimum, 50, "Minimum temperature"),
@@ -318,6 +443,9 @@ def test_thermostat_feedback_sensors_use_native_ha_states_and_device_names(tmp_p
             assert state.attributes["friendly_name"] == f"Living room {name}"
         for limit in (minimum, maximum):
             assert "state_class" not in hass.states.get(limit.entity_id).attributes
+            assert limit.registry_entry.entity_category == EntityCategory.DIAGNOSTIC
+        assert target.registry_entry.entity_category is None
+        assert activity.registry_entry.entity_category is None
         assert target.unique_id == "thermostat1_target_temperature"
         assert target.device_class == SensorDeviceClass.TEMPERATURE
         assert (

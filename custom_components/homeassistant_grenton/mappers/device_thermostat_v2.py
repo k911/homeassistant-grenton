@@ -1,4 +1,4 @@
-"""Map a thermostat widget to its climate entity and sensors."""
+"""Map a thermostat widget to its climate entity, sensors and controls."""
 
 from ..coordinator import GrentonCoordinator
 from ..domain.action import GrentonAction
@@ -8,6 +8,7 @@ from ..entities.widgets.devices.thermostat_v2 import GrentonDeviceThermostatV2
 from ..entities.widgets.thermostat_activity_sensor import (
     GrentonThermostatActivitySensor,
 )
+from ..entities.widgets.thermostat_limit_number import GrentonThermostatLimitNumber
 from ..entities.widgets.thermostat_limit_sensor import GrentonThermostatLimitSensor
 from ..entities.widgets.thermostat_schedule_sensor import (
     GrentonThermostatScheduleSensor,
@@ -77,5 +78,7 @@ class DeviceThermostatV2Mapper:
             ),
             GrentonThermostatTargetSensor(thermostat, f"{dto.id}_target_temperature"),
             GrentonThermostatActivitySensor(thermostat, f"{dto.id}_activity"),
+            GrentonThermostatLimitNumber(thermostat, f"{dto.id}_min_temperature_limit", True),
+            GrentonThermostatLimitNumber(thermostat, f"{dto.id}_max_temperature_limit", False),
         ]
         return device

@@ -14,6 +14,7 @@ from .thermostat_v2 import GrentonEntityThermostatV2
 class GrentonThermostatActivitySensor(BaseGrentonEntity, SensorEntity):
     _attr_translation_key = "thermostat_activity"
     _attr_device_class = SensorDeviceClass.ENUM
+    _attr_entity_registry_enabled_default = False
     _attr_options = ["off", "idle", "heating", "cooling"]
 
     def __init__(self, thermostat: GrentonEntityThermostatV2, id: str) -> None:
