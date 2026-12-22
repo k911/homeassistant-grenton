@@ -166,6 +166,10 @@ If you enabled **Debug mode** on its own, Home Assistant restores it after detec
 
 Home Assistant logs an uptime-based warning when it detects a restart. The **Last restart** sensor includes the detection time and observed uptime.
 
+## RCLU (experimental)
+
+RCLU lets you expose selected Home Assistant entity states, attributes and actions to Grenton scripts and subscribe to Grenton events in Home Assistant. See the [RCLU setup guide](docs/rclu.md).
+
 ## Troubleshooting
 
 - **Cannot connect:** check Object Manager's address, port and PIN, and connectivity from Home Assistant to the Grenton network.

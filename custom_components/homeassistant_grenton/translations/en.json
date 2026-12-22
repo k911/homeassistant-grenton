@@ -574,6 +574,20 @@
     }
   },
   "services": {
+    "rclu_listener": {
+      "name": "Manage RCLU listener",
+      "description": "Control the listener configured under grenton.rclu in configuration.yaml. Requires administrator access.",
+      "fields": {
+        "command": {
+          "name": "Command",
+          "description": "Start or stop the listener, clear recent activity or log the current status."
+        },
+        "duration_minutes": {
+          "name": "Run time in minutes",
+          "description": "Applies to start only. Zero keeps the listener running until stopped or reloaded."
+        }
+      }
+    },
     "set_thermostat_schedule": {
       "name": "Set thermostat schedule",
       "description": "Replace the complete weekly thermostat schedule using its configured temperature limits. Preserves power, mode, heating/cooling direction and schedule metadata.",
@@ -668,6 +682,12 @@
           "locked": "locked",
           "unknown": "unknown"
         }
+      },
+      "rclu_status": {
+        "name": "Listener status"
+      },
+      "rclu_library_version": {
+        "name": "RCLU library version"
       },
       "clu_controller": {
         "name": "Controller"
@@ -813,7 +833,21 @@
         "name": "Maximum temperature"
       }
     },
+    "button": {
+      "rclu_start": {
+        "name": "Start listener"
+      },
+      "rclu_stop": {
+        "name": "Stop listener"
+      }
+    },
     "binary_sensor": {
+      "rclu_running": {
+        "name": "Listener"
+      },
+      "rclu_library_installed": {
+        "name": "RCLU library installed"
+      },
       "clu_connection": {
         "name": "Connection"
       },

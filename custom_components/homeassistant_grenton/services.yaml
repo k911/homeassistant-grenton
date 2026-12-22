@@ -62,3 +62,28 @@ run_script:
       required: false
       selector:
         grenton_arguments: {}
+
+rclu_listener:
+  name: Manage RCLU listener
+  description: Control the listener configured under grenton.rclu in configuration.yaml. Requires administrator access.
+  fields:
+    command:
+      name: Command
+      description: Start or stop the listener, clear recent activity or log the current status.
+      required: true
+      selector:
+        select:
+          options:
+            - start
+            - stop
+            - clear_logs
+            - log_status
+    duration_minutes:
+      name: Run time in minutes
+      description: Applies to start only. Zero keeps the listener running until stopped or reloaded.
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 1440
+          mode: box
