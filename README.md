@@ -160,7 +160,9 @@ For troubleshooting, supported controllers provide these optional switches:
 | **Debug mode** | Enables native DEBUG logging; turning it off disables native logging. |
 | **Debug log capture** | Enables DEBUG logging and streams CLU output into Home Assistant's full logs. |
 
-Only one Telnet client can listen to a CLU at a time. Close Object Manager's or the CLI's log listener before enabling **Debug log capture**. Capture starts off after every Home Assistant restart or integration reload. Turning it off closes the stream but leaves native DEBUG enabled; turn off **Debug mode** separately when finished.
+Only one Telnet client can listen to a CLU at a time. Close Object Manager's or the CLI's log listener before enabling **Debug log capture**. When an active stream disconnects, including during a CLU restart, capture shows **Reconnecting** and retries for up to 60 seconds. Turning capture off cancels retries and closes the stream. Use **Debug mode** to turn off native logging.
+
+If you enabled **Debug mode** on its own, Home Assistant restores it after detecting a CLU restart. Capture and automatic recovery apply for the current integration session.
 
 Home Assistant logs an uptime-based warning when it detects a restart. The **Last restart** sensor includes the detection time and observed uptime.
 
@@ -172,7 +174,7 @@ Home Assistant logs an uptime-based warning when it detects a restart. The **Las
 - **Old dialogs or missing settings after an update:** confirm the installed integration version, fully restart Home Assistant, then refresh the browser.
 - **States update slowly:** inspect the CLU's Connection diagnostics and polling interval. Temperature and HTTP Gate values use polling. Repeated failed reads can make entities unavailable.
 - **Settings fail to save:** complete the dialog and check **Settings → System → Logs**. Device writes are checked by reading back the result; a failed multi-setting save can leave partial changes, so reopen configuration to inspect current values.
-- **Telnet capture fails:** close other log clients, then enable the capture switch again. Disconnected streams do not reconnect automatically.
+- **Telnet capture fails or recovery times out:** close other log clients, then enable the capture switch again.
 
 ## Security and privacy
 

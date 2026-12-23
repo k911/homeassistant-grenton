@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from time import monotonic
@@ -53,9 +54,12 @@ def _uptime(value) -> int | None:
 class CluRestartMonitor:
     """Keep uptime baselines and restart observations in memory."""
 
-    def __init__(self, clus, intervals):
+    def __init__(
+        self, clus, intervals, on_restart: Callable[[str], None] | None = None
+    ):
         self.clus = {clu.id: clu for clu in clus}
         self.intervals = intervals
+        self._on_restart = on_restart
         self.records = {clu.id: RestartRecord() for clu in clus}
         self.last_uptime: dict[str, int] = {}
         self._last_observed: dict[str, tuple[float, datetime]] = {}
@@ -131,3 +135,5 @@ class CluRestartMonitor:
             seconds,
             boot.isoformat(),
         )
+        if previous is not None and self._on_restart is not None:
+            self._on_restart(clu_id)

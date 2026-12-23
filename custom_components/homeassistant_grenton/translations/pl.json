@@ -823,7 +823,12 @@
     },
     "switch": {
       "clu_telnet_logging": {
-        "name": "Przechwytywanie logów debugowania"
+        "name": "Przechwytywanie logów debugowania",
+        "state_attributes": {
+          "reconnecting": {
+            "name": "Ponowne łączenie"
+          }
+        }
       },
       "clu_debug_logging": {
         "name": "Tryb debugowania"
