@@ -120,7 +120,7 @@ def interface_data():
     return {
         **import_interface(),
         "clus": [{
-            "id": "clu1", "serialNumber": "221000921", "name": "Main CLU", "ip": "192.0.2.1",
+            "id": "clu1", "serialNumber": "221000001", "name": "Main CLU", "ip": "192.0.2.1",
             "port": 1234, "connectionType": "LOCAL_ONLY",
         }],
     }
@@ -400,12 +400,12 @@ def test_variable_inventory_refresh_uses_cached_results_for_unreachable_clus(tmp
         hass = await make_hass(tmp_path, [])
         interface = interface_data()
         interface["clus"].append({
-            "id": "gate", "name": "Gate", "serialNumber": "521000922", "ip": "192.0.2.2",
+            "id": "gate", "name": "Gate", "serialNumber": "521000002", "ip": "192.0.2.2",
             "port": 1234, "connectionType": "LOCAL_ONLY",
         })
-        cached_gate = {"sn": "521000922", "variables": {"Status": "string"}}
+        cached_gate = {"sn": "521000002", "variables": {"Status": "string"}}
         previous = {
-            "clu1": {"sn": "221000921", "variables": {"Deleted": "string"}},
+            "clu1": {"sn": "221000001", "variables": {"Deleted": "string"}},
             "gate": cached_gate,
         }
 

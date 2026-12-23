@@ -574,6 +574,20 @@
     }
   },
   "services": {
+    "rclu_listener": {
+      "name": "Zarządzaj nasłuchem RCLU",
+      "description": "Steruj nasłuchem skonfigurowanym w sekcji grenton.rclu pliku configuration.yaml. Wymaga uprawnień administratora.",
+      "fields": {
+        "command": {
+          "name": "Polecenie",
+          "description": "Uruchom lub zatrzymaj nasłuch, wyczyść historię lub zapisz bieżący stan w dzienniku."
+        },
+        "duration_minutes": {
+          "name": "Czas nasłuchu w minutach",
+          "description": "Dotyczy tylko uruchamiania. Zero oznacza nasłuch do zatrzymania lub ponownego załadowania integracji."
+        }
+      }
+    },
     "set_thermostat_schedule": {
       "name": "Ustaw harmonogram termostatu",
       "description": "Zastąp cały harmonogram tygodniowy termostatu, korzystając ze skonfigurowanych limitów temperatur. Zachowuje zasilanie, tryb, kierunek grzania/chłodzenia i metadane harmonogramu.",
@@ -674,6 +688,12 @@
       },
       "clu_subscriptions": {
         "name": "Subskrypcje w czasie rzeczywistym"
+      },
+      "rclu_status": {
+        "name": "Stan nasłuchu"
+      },
+      "rclu_library_version": {
+        "name": "Wersja biblioteki RCLU"
       },
       "clu_controller": {
         "name": "Sterownik"
@@ -813,7 +833,21 @@
         "name": "Temperatura maksymalna"
       }
     },
+    "button": {
+      "rclu_start": {
+        "name": "Uruchom nasłuch"
+      },
+      "rclu_stop": {
+        "name": "Zatrzymaj nasłuch"
+      }
+    },
     "binary_sensor": {
+      "rclu_running": {
+        "name": "Nasłuch"
+      },
+      "rclu_library_installed": {
+        "name": "Zainstalowana biblioteka RCLU"
+      },
       "clu_connection": {
         "name": "Połączenie"
       },
@@ -823,7 +857,12 @@
     },
     "switch": {
       "clu_telnet_logging": {
-        "name": "Przechwytywanie logów debugowania"
+        "name": "Przechwytywanie logów debugowania",
+        "state_attributes": {
+          "reconnecting": {
+            "name": "Ponowne łączenie"
+          }
+        }
       },
       "clu_debug_logging": {
         "name": "Tryb debugowania"

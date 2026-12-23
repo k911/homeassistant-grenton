@@ -1,5 +1,23 @@
 # Release notes
 
+## 0.6.0
+
+Requires Home Assistant **2026.11.0 or newer**. Restart Home Assistant after updating.
+
+### RCLU (experimental)
+
+- Add experimental bidirectional RCLU communication so Grenton controllers can read configured Home Assistant entity states and attributes, trigger configured Home Assistant scripts (with optional boolean or numeric responses), and deliver native Grenton events to Home Assistant over TCP and UDP.
+- Configure RCLU under `grenton.rclu` in `configuration.yaml`. Home Assistant exposes an `HA_RCLU` device with listener status, running state, and start/stop controls, plus the `grenton.rclu_listener` admin service.
+- Add per-controller **HAIntegrationLib** version and installation status entities, and support automatic syncing of configured event subscriptions after listener startup and controller restarts.
+- Document setup and the companion Lua library in the [RCLU setup guide](docs/rclu.md) and [`docs/HAIntegrationLib.lua`](docs/HAIntegrationLib.lua).
+
+### Diagnostics and Telnet logging
+
+- Keep **Debug log capture** active across disconnects and CLU restarts: the switch remains on, reports `reconnecting`, and retries for up to 60 seconds while confirming native DEBUG before opening Telnet. Turning capture off cancels retries and closes the stream.
+- Restore **Debug mode** after a detected CLU restart when it was enabled through Home Assistant during the current integration session.
+
+[Full changelog](https://github.com/k911/homeassistant-grenton/compare/0.5.1...0.6.0)
+
 ## 0.5.1
 
 Requires Home Assistant **2026.11.0 or newer**. Restart Home Assistant after updating.

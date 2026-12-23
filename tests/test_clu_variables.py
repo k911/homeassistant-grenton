@@ -330,7 +330,7 @@ def test_variable_read_policy_on_load_and_stale_polled_values(
         set_options(entry, {"clu_variables": {"clu1": {"value": config}}})
         hass = await make_hass(tmp_path, [entry])
         clu = make_clu("clu1")
-        clu.serial_number = "521000921" if http_gate else "221000921"
+        clu.serial_number = "521000001" if http_gate else "221000001"
         coord = coordinator(hass, entry, [clu])
         entity = custom_variable_entities(coord, clu)[0]
         key = coord._state_key(entity.state_object)

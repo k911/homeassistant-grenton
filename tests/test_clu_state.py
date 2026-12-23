@@ -71,7 +71,7 @@ from custom_components.homeassistant_grenton.switch import (
 
 def make_clu(clu_id, name="Main CLU", prefix="221"):
     clu = make_controller_clu(clu_id, name)
-    clu.serial_number = prefix + ("000921" if clu_id == "clu1" else "000922")
+    clu.serial_number = prefix + ("000001" if clu_id == "clu1" else "000002")
     return clu
 
 

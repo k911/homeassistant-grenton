@@ -583,9 +583,12 @@ The switch becomes on only after the CLU accepts the session.
 
 Only one Telnet client can use a CLU at a time. Stop the Object Manager or CLI
 listener before enabling this switch. A refused, reset, silent or prematurely
-closed connection fails the switch action with an error and a warning; the
-switch remains off. There are no automatic connection retries. If an established
-stream disconnects, the switch turns off and a warning explains how to reconnect.
+closed connection on first activation fails the switch action and leaves it off.
+If an established stream disconnects, the switch stays on and reports
+**Reconnecting** while it retries for up to 60 seconds. Each retry confirms
+native DEBUG before opening Telnet, unless **Debug mode** was explicitly turned
+off. Successful negotiation resumes capture. A timeout turns capture off and
+logs a warning.
 
 Received lines use the dedicated logger
 `custom_components.homeassistant_grenton.clu_logs`. Each record identifies the
@@ -599,11 +602,10 @@ Look in **Settings → System → Logs → Show full logs** or the HA log output
 the condensed error view contains warnings/errors rather than every DEBUG line.
 Log retention follows Home Assistant's logging configuration.
 
-Turning the switch off or unloading the integration closes the socket and stops
-its keepalive task, releasing the single Telnet slot. Native verbosity remains
-at the last setting, including when a connection attempt fails after DEBUG was
-enabled. Use **Debug mode** to turn it off. Partial lines and fragmented UTF-8
-are handled across TCP reads, with bounded buffers for unterminated output.
+Turning the switch off or unloading the integration cancels recovery and closes
+the socket, releasing the single Telnet slot. Native verbosity stays at the last
+setting. Use **Debug mode** to turn it off. Partial lines and fragmented UTF-8 are
+handled across TCP reads, with bounded buffers for unterminated output.
 
 The CLU type is detected from its serial number: `221…` is `CLU_Z_WAVE`,
 and `521…` is `CLU_GATE_HTTP`. The detected type is shown as the device model.
@@ -637,7 +639,11 @@ Use cloud writes a boolean to attribute 18 and reads the CLU state back. Debug
 logging writes a numeric level to the type-specific attribute and reads just
 that attribute back, updating both the switch and the log-level sensor. The
 switch is on only for DEBUG; ERROR, WARNING and INFO remain visible on the level
-sensor while the switch is off. Enabling it does not open a Telnet connection.
+sensor while the switch is off. When you enable **Debug mode** through Home
+Assistant, a confirmed uptime drop triggers up to 60 seconds of retries to
+restore DEBUG. Standalone recovery writes only the log level. Turning **Debug
+mode** off cancels that recovery. The recovery preference is scoped to the
+current integration session.
 To listen to native logs, enable **Debug log capture** or use the CLI `debug-logs`
 command after stopping Object Manager's log listener; each CLU supports only one
 Telnet session.

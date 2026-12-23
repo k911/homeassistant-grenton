@@ -55,7 +55,11 @@ from .state import (
     PreservedTextValue,
     cast_string_to_grenton_value,
 )
-from .telnet_logging import CluTelnetLogging
+from .telnet_logging import (
+    DEBUG_RECOVERY_TIMEOUT,
+    DEBUG_RETRY_INTERVAL,
+    CluTelnetLogging,
+)
 
 StateKey = GrentonCluStateVariableKey | GrentonCluStateAttributeKey
 
@@ -154,9 +158,14 @@ class GrentonCoordinator(DataUpdateCoordinator):
         }
         self._availability_signatures: dict[str, tuple[bool, frozenset[StateKey]]] = {}
         self._health_signal_prefix = f"grenton_health_{config_entry.entry_id}_"
-        self.restarts = CluRestartMonitor(clus, self._slow_read_intervals)
+        self._requested_debug_mode: dict[str, bool] = {}
+        self._debug_locks = {clu.id: asyncio.Lock() for clu in clus}
+        self._debug_restore_tasks: dict[str, asyncio.Task[None]] = {}
+        self.restarts = CluRestartMonitor(
+            clus, self._slow_read_intervals, self._schedule_debug_restore,
+        )
         self.telnet_logs = CluTelnetLogging(
-            clus, self.async_enable_debug_logging, self._publish_clu_update,
+            clus, self.async_prepare_debug_capture, self._publish_clu_update,
         )
 
         # Initialize API instances for each CLU
@@ -562,24 +571,82 @@ class GrentonCoordinator(DataUpdateCoordinator):
             self._light_command_locks[key] = asyncio.Lock()
         return self._light_command_locks[key]
 
-    async def async_enable_debug_logging(self, clu_id: str) -> None:
-        """Enable native DEBUG output and confirm only its model-specific attribute."""
+    async def async_prepare_debug_capture(self, clu_id: str, reconnecting: bool) -> None:
+        """Enable DEBUG before opening Telnet, honoring a manual OFF during recovery."""
+        async with self._debug_locks[clu_id]:
+            if reconnecting and self._requested_debug_mode.get(clu_id) is False:
+                return
+            if not await self._async_write_debug_mode(clu_id, True):
+                raise HomeAssistantError(
+                    f"Could not confirm DEBUG log level on CLU {self.telnet_logs.clus[clu_id].name}"
+                )
+            if self._requested_debug_mode.get(clu_id) is False:
+                self._requested_debug_mode.pop(clu_id)
+
+    async def async_set_debug_mode(self, clu_id: str, enabled: bool) -> None:
+        """Track the user's standalone Debug mode setting for this HA session."""
+        if not enabled and (task := self._debug_restore_tasks.get(clu_id)):
+            task.cancel()
+        async with self._debug_locks[clu_id]:
+            if not enabled:
+                self._requested_debug_mode[clu_id] = False
+            if await self._async_write_debug_mode(clu_id, enabled) and enabled:
+                self._requested_debug_mode[clu_id] = True
+
+    async def _async_write_debug_mode(self, clu_id: str, enabled: bool) -> bool:
         clu = self.telnet_logs.clus[clu_id]
         index = attribute_index(clu.device_type, "TelnetLogLevel")
         if index is None:
             raise HomeAssistantError(f"CLU {clu.name} has no supported log level")
         state = GrentonAttributeValueObject(clu.id, clu.object_name, index)
+        level = 4 if enabled else 0
+        literal = str(level)
         await self.execute_action(
             GrentonActionAttribute(
                 clu_id=clu.id, object_name=clu.object_name, index=index,
-                event=GrentonActionEventType.ON, value="4", lua_value="4",
+                event=GrentonActionEventType.ON if enabled else GrentonActionEventType.OFF,
+                value=literal, lua_value=literal,
             ),
             raise_on_error=True,
         )
         confirmed = await self.async_refresh_clu_state(clu.id, required_states=[state])
         value = self.get_value_for_component(state)
-        if not confirmed or isinstance(value, bool) or value not in (4, "4"):
-            raise HomeAssistantError(f"Could not confirm DEBUG log level on CLU {clu.name}")
+        return confirmed and not isinstance(value, bool) and value in (level, literal)
+
+    def _schedule_debug_restore(self, clu_id: str) -> None:
+        if (
+            self._stopping
+            or self._requested_debug_mode.get(clu_id) is not True
+            or self.telnet_logs.is_on(clu_id)
+            or clu_id in self._debug_restore_tasks
+        ):
+            return
+        task = asyncio.create_task(self._restore_debug_mode(clu_id))
+        self._debug_restore_tasks[clu_id] = task
+        task.add_done_callback(lambda _: self._debug_restore_tasks.pop(clu_id, None))
+
+    async def _restore_debug_mode(self, clu_id: str) -> None:
+        try:
+            async with asyncio.timeout(DEBUG_RECOVERY_TIMEOUT):
+                while True:
+                    async with self._debug_locks[clu_id]:
+                        if (
+                            self._requested_debug_mode.get(clu_id) is not True
+                            or self.telnet_logs.is_on(clu_id)
+                        ):
+                            return
+                        try:
+                            if await self._async_write_debug_mode(clu_id, True):
+                                return
+                        except HomeAssistantError:
+                            pass
+                    await asyncio.sleep(DEBUG_RETRY_INTERVAL)
+        except TimeoutError:
+            _LOGGER.warning(
+                "[%s] Could not restore DEBUG within %s seconds after the CLU restart",
+                self.telnet_logs.clus[clu_id].name,
+                DEBUG_RECOVERY_TIMEOUT,
+            )
 
     async def _process_report(
         self,
@@ -956,6 +1023,7 @@ class GrentonCoordinator(DataUpdateCoordinator):
                 if (task := getattr(self, name, None)) is not None
             ]
             tasks.extend(self._slow_tasks.values())
+            tasks.extend(self._debug_restore_tasks.values())
             for task in tasks:
                 task.cancel()
             if tasks:
