@@ -1,11 +1,11 @@
-"""Integration-level settings for Grenton firmware checks."""
+"""Grenton integration settings."""
 
 import asyncio
 import logging
 from typing import Any, cast
 
 import probatio as vol
-from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.helpers import selector
 
 from .domain.device_types import clu_device_type
@@ -22,13 +22,15 @@ from .firmware.schedule import (
     FirmwareSchedule,
 )
 from .integration_config import GrentonConfigEntry
+from .rclu.config import zwave_names
+from .rclu.flow import RcluOptionsFlow
 from .update_check import async_check_updates
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class GrentonOptionsFlow(OptionsFlow):
-    """Configure the integration's firmware checks."""
+class GrentonOptionsFlow(RcluOptionsFlow):
+    """Configure firmware checks and RCLU."""
 
     _update_check_task: asyncio.Task[dict[str, str]] | None = None
 
@@ -44,6 +46,8 @@ class GrentonOptionsFlow(OptionsFlow):
             for clu in clus
         ):
             menu.append("firmware_checks")
+        if zwave_names(self.config_entry):
+            menu.append("rclu")
         return self.async_show_menu(step_id="init", menu_options=menu)
 
     async def async_step_check_updates_now(

@@ -8,6 +8,30 @@ The startup script worked on a Z-Wave CLU running 5.17.06. If you use a GATE HTT
 
 ## Configure Home Assistant
 
+### Set up CLU Z-Wave in the UI
+
+Open **Settings → Devices & services → Grenton → Configure → RCLU (experimental)** on an entry with a Z-Wave controller. You can complete setup without editing YAML.
+
+1. In **Listener and controllers**, select the controllers that may access HA. Enter HA's LAN IPv4 address, enable RCLU and save. HA automatically uses TCP 2001 and each controller's UDP service port unless overridden in YAML. Adding a controller initially leaves its event handlers alone.
+2. [Install the library](#install-the-library-on-each-clu) in Object Manager. Check the version on the controller's device page. **HA_RCLU** shows the listener status and controls.
+3. In **Exposed entities**, search for an HA entity. **Main state** is selected by default. Choose any additional readable attributes. Review the values and give each its own Lua alias. For example, expose `light.desk` as `desk` and its brightness as `desk_brightness`. Read them with `HA.Get("desk")` and `HA.Get("desk_brightness")`. A preview of `nil` means the CLU cannot currently read the value. For a climate entity you can deselect the text state and expose the numeric temperature instead.
+4. In **Exposed scripts**, select an individual HA script. Give it an alias and optionally select or enter up to eight argument names in call order. Leave the response key empty to queue the script. See [optional script results](#optional-script-results) for requests that need a reply.
+5. In **Event subscriptions**, select a controller to read its project and match its physical objects against the installed interface catalog. Search by object name or ID, or by an associated HA entity, device or area. Select one or more objects, choose the events to keep, then select optional attributes for each event. Bulk editing requires matching events, fields and current subscriptions. Check for `confirmed` in the subscription overview or **Listener status**.
+
+To add another value or script, leave **Existing alias** empty. To change one, select its alias. To stop exposing it, select **Remove the selected alias**. Every controller allowed on the listener shares the exposed values and scripts.
+
+Value and script changes apply immediately. Event edits resynchronize the affected controller when the listener is running. Enabling or disabling RCLU, changing controller access or changing the LAN address reloads the Grenton entry. **Start listener automatically** applies at the next startup or reload.
+
+To remove events, use **Remove subscriptions** without selecting a controller to browse. Removing the last managed subscription sends an empty list to clear forwarding. Wait for confirmation before revoking controller access.
+
+### Combine YAML with the UI
+
+**🔒 YAML** marks read-only settings. YAML owns each explicitly supplied listener setting, controller grant, alias and object/event pair. You can add other aliases or events in the UI. For example, if YAML subscribes to `OnClick`, you can add `OnHold` on the same input without changing `OnClick`. An explicit `null` or `[]` locks the entire event policy for that controller. To manage its events entirely in the UI, remove the controller from YAML and grant access in the UI. If this leaves no YAML controllers, also remove `enabled: true` from YAML and enable the listener in the UI.
+
+Home Assistant stores UI settings separately. When YAML takes over a setting, the integration discards the conflicting saved UI value on load. Removing the YAML entry later will not restore the old grant. Check the effective settings after restarting HA.
+
+### YAML setup
+
 **Use your own CLU names in both YAML and Lua.** `CLU_Z_WAVE_1` and `CLU_Z_WAVE_2` are examples. Use the exact names from your Grenton entry. HA looks up each controller's address and service port when it loads the entry.
 
 Start with one CLU and one read-only alias. Merge this example into `configuration.yaml`. Replace `192.0.2.35` with HA's LAN address, `CLU_Z_WAVE_1` with your controller name and `switch.salon_socket` with a switch in HA.
@@ -27,7 +51,7 @@ The `null` entry leaves the CLU's event handlers alone. To give another CLU acce
 
 Check the configuration and restart HA after each YAML change. RCLU is disabled by default. Once enabled, the listener starts automatically unless you set `auto_start: false` under `rclu`. Set `enabled: false` to disable RCLU.
 
-Optional `tcp_port` and `udp_port` change the local HA bindings only. Setting `udp_port` overrides all controller service ports with one local port. Custom ports require matching forwarding because the Lua peer takes only an address.
+The YAML-only settings `tcp_port` and `udp_port` change the local HA bindings only. Setting `udp_port` overrides all controller service ports with one local port. Custom ports require matching forwarding because the Lua peer takes only an address.
 
 ## HA_RCLU device
 
@@ -96,7 +120,7 @@ With `diagnostics = true`, the supplied library saves a short error in `HAIntegr
 
 ## Registering events from HA
 
-HA registers events only after the CLU reports version `0.1.0`. Replace the `subscriptions` section under `grenton.rclu` with the events you want and restart HA. Use physical object IDs from your project and event and attribute names from the installed Grenton interface catalog.
+HA registers events only after the CLU reports version `0.1.0`. Use **Event subscriptions** in the UI or define the events under `grenton.rclu.subscriptions` in YAML and restart HA. Use physical object IDs from your project and event and attribute names from the installed Grenton interface catalog.
 
 This example subscribes to a button click and a blind stopping on the first CLU. The second CLU keeps its existing callbacks. Omit the second entry if you have one CLU.
 
@@ -116,12 +140,12 @@ HA checks the version directly before registration. It reads the project and mod
 
 HA stages the full set before switching callbacks. A TCP reconnect triggers a fresh check. HA also checks every 30 seconds after confirmation to detect a CLU reboot. The listener activity shows the result. Events before registration are lost. Stopping HA leaves the CLU callbacks installed until the next successful update or CLU restart.
 
-| Entry under `subscriptions` | RCLU access | What HA does on the controller |
+| YAML entry under `subscriptions` | RCLU access | What HA does on the controller |
 | --- | --- | --- |
-| A list of events | Enabled | Installs the listed callbacks |
+| A nonempty list of events | Enabled | Installs the listed callbacks and any UI additions |
 | `CLU_Z_WAVE_1: []` | Enabled | Clears managed forwarding |
 | `CLU_Z_WAVE_1: null` | Enabled | Leaves current callbacks alone |
-| Name omitted | Disabled | Leaves current callbacks alone |
+| Name omitted | Controlled by UI, disabled by default | Follows the UI selections if configured |
 
 To retire a controller, clear its list first and wait for confirmation before removing the name. Disable RCLU if it was the last controller. If you need a local boot default while HA starts, call `HA.RegisterEvent("DIN1234", "OnClick", 6, "Value", 0)` after the library initializes. The event slot and attribute index in this example are specific to this DIN type. HA replaces boot defaults on the first successful sync.
 

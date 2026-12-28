@@ -1,5 +1,6 @@
 """Share one RCLU listener across the controllers of a Grenton entry."""
 
+import asyncio
 import logging
 from collections import Counter
 
@@ -11,12 +12,17 @@ from homeassistant.helpers.service import async_register_admin_service
 
 from ..const import DOMAIN
 from ..integration_config import GrentonConfigEntry
-from .config import local_ip
+from .config import (
+    SETTINGS as SETTINGS,
+    editable_options,
+    effective,
+    local_ip,
+    zwave_names,
+)
 from .entities import SERVICE, ListenerButton, ListenerRunning, library_entities
 from .listener import Listener
 
 _LOGGER = logging.getLogger(__name__)
-SETTINGS = f"{DOMAIN}_rclu_settings"
 _SCHEMA = vol.Schema(
     {
         vol.Required("command"): vol.In(["start", "stop", "clear_logs", "log_status"]),
@@ -28,7 +34,18 @@ _SCHEMA = vol.Schema(
 
 
 async def async_attach(hass: HomeAssistant, entry: GrentonConfigEntry) -> None:
-    if not (settings := hass.data.get(SETTINGS)):
+    yaml = hass.data.get(SETTINGS, {})
+    saved = getattr(entry, "options", {}).get("rclu", {})
+    ui = editable_options(yaml, saved, zwave_names(entry)) if saved else {}
+    if saved != ui:
+        _LOGGER.warning("Removing obsolete or YAML-managed RCLU options")
+        hass.config_entries.async_update_entry(entry, options={**entry.options, "rclu": ui})
+    try:
+        settings = effective(yaml, ui)
+    except vol.Invalid as err:
+        _LOGGER.error("RCLU configuration incomplete after merging YAML and options: %s", err)
+        return
+    if not settings["enabled"]:
         return
     runtime = entry.runtime_data
     subscriptions = settings["subscriptions"]
@@ -76,6 +93,7 @@ async def async_attach(hass: HomeAssistant, entry: GrentonConfigEntry) -> None:
     listener = Listener(hass, apis, settings, entry.entry_id)
     if any(subscriptions.values()) and runtime.interface_catalog:
         listener.catalog = await runtime.interface_catalog.async_load_installed()
+    runtime.rclu_listener = listener
     status = listener.status
     runtime.clu_entities.extend(
         [
@@ -125,3 +143,53 @@ async def async_attach(hass: HomeAssistant, entry: GrentonConfigEntry) -> None:
             await listener.start()
         except HomeAssistantError as err:
             _LOGGER.error("%s", err)
+
+
+def track_options(entry: GrentonConfigEntry) -> None:
+    """React only to committed RCLU changes, never to a cancelled options flow."""
+    previous = entry.options.get("rclu", {})
+    lock = asyncio.Lock()
+
+    async def updated(hass: HomeAssistant, current: GrentonConfigEntry) -> None:
+        async with lock:
+            await apply(hass, current)
+
+    async def apply(hass: HomeAssistant, current: GrentonConfigEntry) -> None:
+        nonlocal previous
+        saved = current.options.get("rclu", {})
+        if saved == previous:
+            return
+        previous = saved
+        yaml = hass.data.get(SETTINGS, {})
+        settings = effective(yaml, editable_options(yaml, saved, zwave_names(current)))
+        runtime = current.runtime_data
+        listener = runtime.rclu_listener
+        if listener is None:
+            if settings["enabled"]:
+                hass.config_entries.async_schedule_reload(current.entry_id)
+            return
+        if listener.closed:
+            return
+        old = listener.settings
+        if not settings["enabled"] or any(
+            old.get(key) != settings.get(key) for key in ("listen_ip", "tcp_port", "udp_port")
+        ) or old["subscriptions"].keys() != settings["subscriptions"].keys():
+            listener.shutdown()
+            hass.config_entries.async_schedule_reload(current.entry_id)
+            return
+
+        listener.settings = settings
+        changed = [
+            host for host, api in listener.apis.items()
+            if old["subscriptions"][api.clu.name] != settings["subscriptions"][api.clu.name]
+        ]
+        if changed and runtime.interface_catalog:
+            listener.catalog = await runtime.interface_catalog.async_load_installed()
+            if listener.closed or listener.settings is not settings:
+                return
+        if listener.endpoint:
+            for host in changed:
+                listener.endpoint.refresh_subscription(host)
+        listener.status.record("RCLU settings updated")
+
+    entry.async_on_unload(entry.add_update_listener(updated))

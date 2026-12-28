@@ -1,5 +1,9 @@
 # Release notes
 
+## Unreleased
+
+- Configure RCLU for CLU Z-Wave from **Grenton → Configure**. Search physical objects before choosing events, preview exposed entity values, and allow individual Home Assistant scripts. Settings supplied by YAML remain visible and read-only.
+
 ## 0.6.0
 
 Requires Home Assistant **2026.11.0 or newer**. Restart Home Assistant after updating.

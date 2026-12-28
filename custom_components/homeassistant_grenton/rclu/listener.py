@@ -81,6 +81,7 @@ class ListenerStatus(SensorEntity):
         self.stats: dict[str, Any] = {
             "controllers": [api.clu.name for api in apis.values()],
             "connected_controllers": [],
+            "subscription_status": {},
             "listen_ip": None,
             "tcp_port": None,
             "udp_ports": [],
@@ -189,6 +190,7 @@ class Listener:
         self.status.stats.update(
             tcp_connected=False,
             connected_controllers=[],
+            subscription_status={},
             expires_at=None,
             listen_ip=None,
             tcp_port=None,
@@ -229,7 +231,7 @@ class Endpoint:
         self.udp: dict[int, asyncio.DatagramTransport] = {}
         self.tcp: asyncio.Server | None = None
         self.writers: dict[str, asyncio.StreamWriter] = {}
-        self.registrations: list[asyncio.Task] = []
+        self.registrations: dict[str, asyncio.Task] = {}
         self.wake: dict[str, asyncio.Event] = {}
         self.cache: dict[str, OrderedDict[bytes, tuple[float, bytes]]] = {
             host: OrderedDict() for host in listener.apis
@@ -237,7 +239,7 @@ class Endpoint:
         self.locks = {host: asyncio.Lock() for host in listener.apis}
 
     def close(self) -> None:
-        for task in self.registrations:
+        for task in self.registrations.values():
             task.cancel()
         self.registrations.clear()
         for endpoint in (*self.writers.values(), self.tcp, *self.udp.values()):
@@ -286,26 +288,37 @@ class Endpoint:
             return reply
 
     def start_subscriptions(self) -> None:
+        for host in self.listener.apis:
+            self.refresh_subscription(host)
+
+    def refresh_subscription(self, host: str) -> None:
         listener = self.listener
-        subscriptions = listener.settings.get("subscriptions", {})
-        for host, api in listener.apis.items():
-            rows = subscriptions.get(api.clu.name)
-            if rows is None:
-                continue
-            self.wake[host] = asyncio.Event()
-            self.registrations.append(
-                listener.hass.async_create_background_task(
-                    watch(
-                        listener.hass,
-                        api,
-                        rows,
-                        listener.catalog,
-                        self.wake[host],
-                        listener.status.record,
-                    ),
-                    f"Grenton RCLU events {host}",
-                )
-            )
+        api = listener.apis[host]
+        name = api.clu.name
+        if task := self.registrations.pop(host, None):
+            task.cancel()
+        self.wake.pop(host, None)
+        statuses = dict(listener.status.stats.get("subscription_status", {}))
+        rows = listener.settings.get("subscriptions", {}).get(name)
+        if rows is None:
+            statuses.pop(name, None)
+            listener.status.stats["subscription_status"] = statuses
+            return
+        statuses[name] = "pending"
+        listener.status.stats["subscription_status"] = statuses
+        wake = self.wake[host] = asyncio.Event()
+
+        def report(message: str, status: str) -> None:
+            if self.wake.get(host) is wake:
+                listener.status.stats["subscription_status"] = {
+                    **listener.status.stats["subscription_status"], name: status,
+                }
+                listener.status.record(message)
+
+        self.registrations[host] = listener.hass.async_create_background_task(
+            watch(listener.hass, api, rows, listener.catalog, wake, report),
+            f"Grenton RCLU events {host}",
+        )
 
     def _connection(self, host: str, message: str) -> None:
         listener = self.listener

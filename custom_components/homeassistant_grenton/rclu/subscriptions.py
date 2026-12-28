@@ -4,6 +4,7 @@ import asyncio
 import re
 import secrets
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -31,25 +32,33 @@ _VERSION_QUERY = f'getVar("{VERSION_VARIABLE}")'
 _COMMIT_QUERY = 'getVar("HAEventSyncState")'
 
 
-def _index(values: list[str], name: str) -> int:
-    if (
-        len(values) != 1
-        or not re.fullmatch(r"[0-9]{1,5}", values[0])
-        or int(values[0]) > 255
-    ):
-        raise ValueError(f"Unknown or ambiguous index for {name}")
-    return int(values[0])
+@dataclass(frozen=True)
+class EventObject:
+    label: str
+    events: dict[str, int]
+    fields: dict[str, int]
 
 
-def resolve(
-    rows: list[dict[str, Any]], source: bytes, report: dict[str, object], catalog: Path
-) -> list[str]:
-    """Build only validated helper calls. Never interpolate arbitrary Lua."""
+def _unique_indexes(pairs) -> dict[str, int]:
+    values: dict[str, list[str]] = {}
+    for name, value in pairs:
+        if _NAME.fullmatch(name):
+            values.setdefault(name, []).append(value)
+    return {
+        name: int(items[0])
+        for name, items in values.items()
+        if len(items) == 1 and re.fullmatch(r"[0-9]{1,5}", items[0]) and int(items[0]) <= 255
+    }
+
+
+def event_objects(
+    source: bytes, report: dict[str, object], catalog: Path, wanted: set[str] | None = None
+) -> dict[str, EventObject]:
+    """Use exactly the same project and catalog matching for the picker and registration."""
     project = read_project(source)
     devices = parse_module_inventory(report).modules
-    wanted = {row["object"] for row in rows}
     keys = Counter(obj["id"] for obj in project.objects)
-    modules = {obj["module"] for obj in project.objects if obj["id"] in wanted}
+    modules = {obj["module"] for obj in project.objects if wanted is None or obj["id"] in wanted}
     devices = [d for d in devices if f"mm_{d['serial']}" in modules]
     profiles = catalog_objects(catalog, devices)
     interfaces = {}
@@ -57,18 +66,40 @@ def resolve(
         profile = hardware_profile(device)
         if profile is None or profile not in profiles:
             continue
-        objects = objects_for_device(project, device)
+        try:
+            objects = objects_for_device(project, device)
+        except ValueError:
+            continue
         channels = Counter((obj["class"], obj["channel"]) for obj in objects)
         for obj in objects:
             if (
-                obj["id"] not in wanted
+                (wanted is not None and obj["id"] not in wanted)
+                or not _NAME.fullmatch(obj["id"])
                 or keys[obj["id"]] != 1
                 or channels[obj["class"], obj["channel"]] != 1
             ):
                 continue
             if native := native_object(profiles[profile], obj):
-                interfaces[obj["id"]] = interface_container(native.element)
+                interface = interface_container(native.element)
+                events = _unique_indexes(
+                    (e.get("name", ""), e.get("address", ""))
+                    for e in interface.findall("events/event")
+                )
+                fields = _unique_indexes((name, i) for i, name, _ in readable_features(interface))
+                if events:
+                    interfaces[obj["id"]] = EventObject(obj["name"] or obj["id"], events, fields)
+    return interfaces
 
+
+def resolve(
+    rows: list[dict[str, Any]], source: bytes, report: dict[str, object], catalog: Path
+) -> list[str]:
+    objects = event_objects(source, report, catalog, {row["object"] for row in rows})
+    return bindings(rows, objects)
+
+
+def bindings(rows: list[dict], interfaces: dict[str, EventObject]) -> list[str]:
+    """Validate all rows, including YAML bindings, before generating helper calls."""
     calls = []
     slots = set()
     for row in rows:
@@ -78,24 +109,18 @@ def resolve(
         if obj_id not in interfaces:
             raise ValueError(f"No unique catalog binding for {obj_id}")
         interface = interfaces[obj_id]
-        slot = _index(
-            [
-                e.get("address", "")
-                for e in interface.findall("events/event")
-                if e.get("name") == event
-            ],
-            event,
-        )
+        if event not in interface.events:
+            raise ValueError(f"Unknown or ambiguous index for {event}")
+        slot = interface.events[event]
         if (obj_id, slot) in slots:
             raise ValueError(f"Duplicate event slot for {obj_id}")
         slots.add((obj_id, slot))
         args = [f'"{obj_id}"', f'"{event}"', str(slot)]
         size = len(f'getVar("HA1|E|{obj_id}|{event}')
         for field in fields:
-            index = _index(
-                [i for i, name, _ in readable_features(interface) if name == field],
-                field,
-            )
+            if field not in interface.fields:
+                raise ValueError(f"Unknown or ambiguous index for {field}")
+            index = interface.fields[field]
             args.extend((f'"{field}"', str(index)))
             size += len(field) + 3
         if size > 94:
@@ -121,6 +146,15 @@ async def _query(api: GrentonCluApi, call: str) -> str:
     return response.payload
 
 
+async def load_project(api: GrentonCluApi) -> tuple[bytes, dict[str, object]]:
+    async with asyncio.timeout(22):
+        report = await read_controller_inventory(api.clu, api.encryption)
+        source = await async_read_clu_project(api.clu, api.encryption)
+    if source is None or str(report.get("sn")) != api.clu.serial_number:
+        raise OSError("Controller inventory unavailable")
+    return source, report
+
+
 async def sync(
     hass: HomeAssistant,
     api: GrentonCluApi,
@@ -144,20 +178,11 @@ async def sync(
     if rows:
         if catalog is None:
             raise ValueError("No installed Grenton interface catalog")
-        async with asyncio.timeout(22):
-            report = await read_controller_inventory(api.clu, api.encryption)
-            source = await async_read_clu_project(api.clu, api.encryption)
-        if source is None or str(report.get("sn")) != api.clu.serial_number:
-            raise OSError("Controller inventory unavailable")
-        bindings = await hass.async_add_executor_job(
-            resolve, rows, source, report, catalog
-        )
+        source, report = await load_project(api)
+        bindings = await hass.async_add_executor_job(resolve, rows, source, report, catalog)
 
     # Recheck after potentially slow discovery. The CLU also guards each stage.
-    if (
-        await _query(api, _VERSION_QUERY) != version
-        or await _query(api, _COMMIT_QUERY) != marker
-    ):
+    if await _query(api, _VERSION_QUERY) != version or await _query(api, _COMMIT_QUERY) != marker:
         raise OSError("CLU state changed during discovery")
     calls = [f'HAEventSync("begin","{token}")']
     calls.extend(f'HAEventSync("bind","{token}",{args})' for args in bindings)
@@ -194,7 +219,7 @@ async def watch(
             status = "unconfirmed"
             delay = min(delay * 2, 30)
         if previous != status:
-            record(f"{api.clu.name} · Subscriptions ({len(rows)}) · {status}")
+            record(f"{api.clu.name} · Subscriptions ({len(rows)}) · {status}", status)
             previous = status
         try:
             await asyncio.wait_for(wake.wait(), timeout=delay)

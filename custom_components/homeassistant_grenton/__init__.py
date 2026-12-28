@@ -18,7 +18,7 @@ from .firmware.inventory import CONF_CLU_INVENTORY, async_register_clu_mac
 from .frontend import async_register_scene_editor
 from .integration_config import GrentonConfigEntry
 from .platforms import PLATFORMS
-from .rclu import SETTINGS, async_attach
+from .rclu import SETTINGS, async_attach, track_options
 from .rclu.config import CONFIG_SCHEMA as CONFIG_SCHEMA
 from .runtime import async_build_runtime
 from .services import async_setup_services
@@ -27,8 +27,7 @@ from .services import async_setup_services
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Make CLU actions available even before a config entry is loaded."""
     settings = config.get(DOMAIN, {}).get("rclu", {})
-    if settings.get("enabled"):
-        hass.data[SETTINGS] = settings
+    hass.data[SETTINGS] = settings
     async_setup_services(hass)
     return True
 
@@ -72,6 +71,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
             async_cleanup_orphans(
                 hass, config_entry, runtime.devices, runtime.clu_entities, runtime.physical_entities,
             )
+        track_options(config_entry)
         cleanup.pop_all()
 
     return True

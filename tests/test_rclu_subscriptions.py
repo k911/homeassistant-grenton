@@ -160,7 +160,7 @@ def test_listener_restart_monitor(tmp_path, monkeypatch):
         )
         endpoint = Endpoint(listener)
         endpoint.start_subscriptions()
-        (task,) = endpoint.registrations
+        (task,) = endpoint.registrations.values()
         await asyncio.wait_for(checked.wait(), 1)
         checked.clear()
         endpoint.writers[HOST] = SimpleNamespace(close=lambda: None)

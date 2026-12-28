@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from .firmware.checks import FirmwareChecks
     from .firmware.inventory import CluProfile
     from .interface_updates import InterfaceCatalogCoordinator
+    from .rclu.listener import Listener
 
 
 class GrentonConfigEntryData(TypedDict):
@@ -41,6 +42,7 @@ class RuntimeData:
     physical_entities: list[Entity] = field(default_factory=list)
     native_modules: dict[str, NativeModule] = field(default_factory=dict)
     interface_catalog: InterfaceCatalogCoordinator | None = None
+    rclu_listener: Listener | None = None
 
 
 type GrentonConfigEntry = ConfigEntry[RuntimeData]

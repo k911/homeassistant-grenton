@@ -168,7 +168,7 @@ Home Assistant logs an uptime-based warning when it detects a restart. The **Las
 
 ## RCLU (experimental)
 
-RCLU lets you expose selected Home Assistant entity states, attributes and actions to Grenton scripts and subscribe to Grenton events in Home Assistant. See the [RCLU setup guide](docs/rclu.md).
+For CLU Z-Wave, open **Grenton → Configure → RCLU (experimental)** to select controllers, subscribe to physical object events, and expose Home Assistant states, attributes and scripts. Settings defined in YAML appear as read-only. Install the companion Lua library once on each controller. See the [RCLU setup guide](docs/rclu.md).
 
 ## Troubleshooting
 

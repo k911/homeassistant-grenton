@@ -48,7 +48,7 @@ def _scalar(value: str) -> bool | int | float | str:
     raise ValueError("Invalid RCLU scalar")
 
 
-def _state(hass: HomeAssistant, entity_id: str, attribute: str | None) -> str:
+def read_value(hass: HomeAssistant, entity_id: str, attribute: str | None) -> str:
     state = hass.states.get(entity_id)
     if state is None or state.state in ("unknown", "unavailable"):
         return "nil"
@@ -112,7 +112,7 @@ async def dispatch(
     match parts:
         case ["R" | "G", alias] if alias in config["exposed_entities"]:
             entity = config["exposed_entities"][alias]
-            value = _state(hass, entity["entity_id"], entity.get("attribute"))
+            value = read_value(hass, entity["entity_id"], entity.get("attribute"))
             method = ":get" if parts[0] == "G" else "getVar"
             return value, f"{method} · Read {alias}"
         case ["A", alias, *args] if alias in config["actions"]:

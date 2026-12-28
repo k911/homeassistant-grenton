@@ -192,14 +192,16 @@ async def exercise(tmp_path, monkeypatch):
     cfg = settings["grenton"]["rclu"]
     await async_setup(hass, CONFIG_SCHEMA({"grenton": {"rclu": {"enabled": False}}}))
     await async_attach(hass, entry)
-    assert not callbacks and SETTINGS not in hass.data
+    assert not callbacks and hass.data[SETTINGS] == {"enabled": False}
     await async_setup(hass, settings)
     # Reserve ephemeral loopback ports instead of binding a user's Grenton ports.
-    cfg.update(tcp_port=0, udp_port=0)
     opened = []
     start = Listener.start
 
     async def tracked_start(self, minutes=0):
+        self.settings.setdefault("udp_port", 0)
+        if self.settings["tcp_port"] == 2001:
+            self.settings["tcp_port"] = 0
         await start(self, minutes)
         opened.append(self)
 
@@ -415,7 +417,7 @@ async def exercise(tmp_path, monkeypatch):
         with socket.socket() as occupied:
             occupied.bind((HOST, 0))
             occupied.listen()
-            cfg["tcp_port"] = occupied.getsockname()[1]
+            opened[0].settings["tcp_port"] = occupied.getsockname()[1]
             with pytest.raises(HomeAssistantError):
                 await control("start")
             assert status.native_value == "error"
@@ -469,8 +471,15 @@ async def multiple_controllers(tmp_path, monkeypatch):
     )
     await async_setup(hass, config)
     cfg = hass.data[SETTINGS]
-    assert cfg["auto_start"] is True and cfg["tcp_port"] == 2001
-    cfg["tcp_port"] = 0
+    assert "auto_start" not in cfg and "tcp_port" not in cfg
+    start = Listener.start
+
+    async def ephemeral(self, minutes=0):
+        assert self.settings["auto_start"] is True and self.settings["tcp_port"] == 2001
+        self.settings["tcp_port"] = 0
+        await start(self, minutes)
+
+    monkeypatch.setattr(Listener, "start", ephemeral)
     await async_attach(hass, entry)
     assert not callbacks
     apis["second"] = second
@@ -573,8 +582,8 @@ async def virtual_device(tmp_path):
         }
     )
     await async_setup(hass, settings)
-    hass.data[SETTINGS].update(udp_port=0, tcp_port=0)
     await async_attach(hass, entry)
+    entry.runtime_data.rclu_listener.settings.update(udp_port=0, tcp_port=0)
     entities = entry.runtime_data.clu_entities
     status, running, start, stop, version, installed, missing, absent = entities
     assert not running.is_on and not version.available and not installed.available
