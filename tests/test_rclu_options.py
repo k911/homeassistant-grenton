@@ -14,8 +14,13 @@ from test_rclu_subscriptions import REPORT, ROW, SOURCE, XML
 
 from custom_components.homeassistant_grenton import CONFIG_SCHEMA, async_setup
 from custom_components.homeassistant_grenton.config_flow import GrentonConfigFlow
+from custom_components.homeassistant_grenton.discovery.inventory import (
+    cached_device_discovery,
+)
+from custom_components.homeassistant_grenton.discovery.physical import PhysicalDiscovery
 from custom_components.homeassistant_grenton.domain.clu import GrentonClu
 from custom_components.homeassistant_grenton.integration_config import RuntimeData
+from custom_components.homeassistant_grenton.interface_updates import CatalogStatus
 from custom_components.homeassistant_grenton.rclu import (
     SETTINGS,
     async_attach,
@@ -97,7 +102,10 @@ async def setup(tmp_path, yaml=None, ui=None, clus=None):
     entry.runtime_data = RuntimeData(
         coordinator,
         [],
-        interface_catalog=SimpleNamespace(async_load_installed=AsyncMock(return_value=tmp_path)),
+        interface_catalog=SimpleNamespace(
+            data=CatalogStatus(tmp_path, None),
+            async_load_installed=AsyncMock(return_value=tmp_path),
+        ),
     )
     await async_setup(hass, CONFIG_SCHEMA({"grenton": {"rclu": yaml or {}}}))
     return hass, entry
@@ -298,15 +306,23 @@ def test_events_flow(tmp_path):
         (tmp_path / "module_bench.xml").write_text(
             XML.replace("</events>", '<event address="5" name="OnStart"/></events>')
         )
-        with patch(
-            "custom_components.homeassistant_grenton.rclu.inventory.load_project",
-            AsyncMock(return_value=(SOURCE, REPORT)),
-        ) as load_project:
+        with (
+            patch(
+                "custom_components.homeassistant_grenton.discovery.physical.read_controller_inventory",
+                AsyncMock(return_value={**REPORT, "sn": BENCH["serialNumber"]}),
+            ) as load_report,
+            patch(
+                "custom_components.homeassistant_grenton.discovery.physical.async_read_clu_project",
+                AsyncMock(return_value=SOURCE),
+            ) as load_project,
+        ):
             progress, submit = await open_menu(hass, entry, "rclu_events")
             assert progress["type"] == "progress"
             await hass.async_block_till_done(wait_background_tasks=True)
             form = await submit()
             assert form["step_id"] == "rclu_objects"
+            module, = cached_device_discovery(entry).modules.values()
+            assert [obj["id"] for obj in module["objects"]] == [ROW["object"]]
             assert form["description_placeholders"] == {"controller": "Bench"}
             assert form["data_schema"]({}) == {"subscriptions": []}
             devices = form["data_schema"].schema["subscriptions"].config["devices"]
@@ -322,6 +338,7 @@ def test_events_flow(tmp_path):
             assert form["step_id"] == "rclu_objects"
             assert form["data_schema"]({}) == {"subscriptions": [extra]}
             load_project.assert_awaited_once()
+            load_report.assert_awaited_once()
             assert (await submit({"subscriptions": []}))["type"] == "create_entry"
             assert entry.options["rclu"] == {}
             assert effective(hass.data[SETTINGS], entry.options["rclu"])["subscriptions"] == {
@@ -377,11 +394,15 @@ def test_device_search_and_multiple_subscriptions(tmp_path):
         }
         with (
             patch(
-                "custom_components.homeassistant_grenton.rclu.inventory.load_project",
-                AsyncMock(return_value=(SOURCE, REPORT)),
+                "custom_components.homeassistant_grenton.discovery.inventory.async_scan_clu_inventory",
+                AsyncMock(return_value=SimpleNamespace(
+                    physical=PhysicalDiscovery(),
+                    source=SOURCE,
+                    report={**REPORT, "sn": BENCH["serialNumber"]},
+                )),
             ),
             patch(
-                "custom_components.homeassistant_grenton.rclu.inventory.event_objects",
+                "custom_components.homeassistant_grenton.rclu.subscriptions.event_objects",
                 return_value=objects,
             ),
         ):
@@ -420,7 +441,7 @@ def test_saved_events_can_be_removed_when_inventory_is_unavailable(tmp_path):
         ui = {"controllers": ["Bench"], "subscriptions": {"Bench": [ROW]}}
         hass, entry = await setup(tmp_path, ui=ui)
         with patch(
-            "custom_components.homeassistant_grenton.rclu.inventory.load_project",
+            "custom_components.homeassistant_grenton.discovery.inventory.async_scan_clu_inventory",
             AsyncMock(side_effect=OSError("CLU unreachable")),
         ):
             _, submit = await open_menu(hass, entry, "rclu_events")

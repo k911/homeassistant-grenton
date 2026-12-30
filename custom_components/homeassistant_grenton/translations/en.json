@@ -395,7 +395,8 @@
         "manage": {
           "title": "Physical devices",
           "menu_options": {
-            "discover_devices": "Run devices discovery",
+            "configure_devices": "Configure devices",
+            "discover_devices": "Run device discovery",
             "clu_read_settings": "Configure CLU"
           }
         },
@@ -404,7 +405,7 @@
         },
         "select_devices": {
           "title": "Select physical devices",
-          "description": "Check the TF-BUS and Z-WAVE modules you want Home Assistant to use.",
+          "description": "Select the devices you want Home Assistant to use.",
           "data": {
             "modules": "Physical devices",
             "remove_deselected": "Remove deselected devices"
@@ -475,6 +476,7 @@
       },
       "error": {
         "physical_catalog_unavailable": "Could not download the interface catalog. You can continue with widgets and controllers and try physical device discovery later.",
+        "physical_cached_catalog_unavailable": "Home Assistant could not load the interface catalog. You can configure saved or previously discovered devices.",
         "physical_controller_unavailable": "Some CLU inventories or project files could not be read. You can continue with the devices shown.",
         "physical_invalid_selection": "Select devices from the list.",
         "invalid_configuration": "Select valid options and enter valid values.",
@@ -482,6 +484,7 @@
       },
       "abort": {
         "physical_discovery_skipped": "Physical device discovery was skipped. Your saved selection is unchanged.",
+        "physical_no_cached_devices": "Run device discovery to build the device list.",
         "no_clu_variables": "No variables were discovered on this CLU."
       }
     }
@@ -514,7 +517,7 @@
       },
       "physical_devices": {
         "title": "Select physical devices",
-        "description": "Choose the TF-BUS and Z-WAVE modules to add. You can rediscover devices from the Physical devices menu.",
+        "description": "Choose the devices to add. You can manage them later under **Physical devices**.",
         "data": {
           "modules": "Physical devices"
         }

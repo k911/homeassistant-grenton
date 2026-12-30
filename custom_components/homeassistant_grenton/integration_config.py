@@ -11,13 +11,13 @@ if TYPE_CHECKING:
     from homeassistant.helpers.entity import Entity
 
     from .coordinator import GrentonCoordinator
+    from .discovery.inventory import ControllerInventory
     from .discovery.variables import CluVariableInventory
     from .entities.modules.physical_devices import NativeModule
     from .entities.widgets.devices.base import BaseGrentonDevice
     from .firmware.checks import FirmwareChecks
     from .firmware.inventory import CluProfile
     from .interface_updates import InterfaceCatalogCoordinator
-    from .rclu.inventory import EventInventory
     from .rclu.listener import Listener
 
 
@@ -44,7 +44,7 @@ class RuntimeData:
     native_modules: dict[str, NativeModule] = field(default_factory=dict)
     interface_catalog: InterfaceCatalogCoordinator | None = None
     rclu_listener: Listener | None = None
-    rclu_inventory: EventInventory | None = None
+    controller_inventory: ControllerInventory | None = None
 
 
 type GrentonConfigEntry = ConfigEntry[RuntimeData]

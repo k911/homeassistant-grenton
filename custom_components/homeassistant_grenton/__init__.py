@@ -6,6 +6,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
+from .discovery.inventory import async_controller_inventory
 from .entity_groups import PHYSICAL, async_prepare_entity_groups
 from .entity_registry import (
     async_cleanup_native_registry,
@@ -39,9 +40,11 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
     config_entry.runtime_data = runtime
     coordinator = runtime.coordinator
     firmware_checks = runtime.firmware_checks
+    inventory = async_controller_inventory(hass, config_entry)
 
     async with AsyncExitStack() as cleanup:
         cleanup.push_async_callback(coordinator.async_shutdown)
+        cleanup.callback(inventory.close)
         if firmware_checks is not None:
             cleanup.push_async_callback(firmware_checks.async_shutdown)
         await async_attach(hass, config_entry)
@@ -55,8 +58,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
         required_sources = firmware_checks.states.values() if firmware_checks else ()
         async_track_entity_reads(hass, config_entry, required_sources)
         await coordinator.async_setup()
-        if listener := runtime.rclu_listener:
-            listener.prefetch_inventory()
+        inventory.prefetch()
 
         cleanup.push_async_callback(
             hass.config_entries.async_unload_platforms, config_entry, PLATFORMS,

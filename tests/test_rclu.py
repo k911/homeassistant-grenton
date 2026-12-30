@@ -136,7 +136,6 @@ def test_rclu(tmp_path, monkeypatch):
 async def exercise(tmp_path, monkeypatch):
     hass = HomeAssistant(str(tmp_path))
     api = api_for()
-    callbacks = []
     runtime = RuntimeData(
         coordinator=SimpleNamespace(
             _apis={"test": api}, register_component_state=Mock()
@@ -144,9 +143,8 @@ async def exercise(tmp_path, monkeypatch):
         devices=[],
         clu_entities=[],
     )
-    entry = SimpleNamespace(
-        entry_id="interface", runtime_data=runtime, async_on_unload=callbacks.append
-    )
+    entry = make_entry(entry_id="interface")
+    entry.runtime_data = runtime
     settings = CONFIG_SCHEMA(
         {
             "grenton": {
@@ -193,7 +191,7 @@ async def exercise(tmp_path, monkeypatch):
     cfg = settings["grenton"]["rclu"]
     await async_setup(hass, CONFIG_SCHEMA({"grenton": {"rclu": {"enabled": False}}}))
     await async_attach(hass, entry)
-    assert not callbacks and hass.data[SETTINGS] == {"enabled": False}
+    assert not entry._on_unload and hass.data[SETTINGS] == {"enabled": False}
     await async_setup(hass, settings)
     # Reserve ephemeral loopback ports instead of binding a user's Grenton ports.
     opened = []
@@ -428,16 +426,13 @@ async def exercise(tmp_path, monkeypatch):
         await asyncio.sleep(0)
         assert status.native_value == "stopped"
     finally:
-        for remove in reversed(callbacks):
-            remove()
+        await entry._async_process_on_unload(hass)
     assert not hass.services.has_service("grenton", SERVICE)
-    callbacks.clear()
     cfg["auto_start"] = True
     entry.runtime_data = RuntimeData(runtime.coordinator, [])
     await async_attach(hass, entry)
     assert opened[-1].endpoint
-    for remove in reversed(callbacks):
-        remove()
+    await entry._async_process_on_unload(hass)
     assert opened[-1].endpoint is None
 
 
@@ -450,16 +445,14 @@ async def multiple_controllers(tmp_path, monkeypatch):
     other = "127.0.0.2"
     first, second = api_for(), api_for(other)
     second.clu.id, second.clu.name = "test2", "gate"
-    callbacks = []
-    apis = {"first": first}
+    apis = {first.clu.id: first}
     runtime = RuntimeData(
         coordinator=SimpleNamespace(_apis=apis, register_component_state=Mock()),
         devices=[],
         clu_entities=[],
     )
-    entry = SimpleNamespace(
-        entry_id="multi", runtime_data=runtime, async_on_unload=callbacks.append
-    )
+    entry = make_entry(entry_id="multi")
+    entry.runtime_data = runtime
     config = CONFIG_SCHEMA(
         {
             "grenton": {
@@ -484,8 +477,8 @@ async def multiple_controllers(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Listener, "start", ephemeral)
     await async_attach(hass, entry)
-    assert not callbacks
-    apis["second"] = second
+    assert not entry._on_unload
+    apis[second.clu.id] = second
     events = []
 
     @callback
@@ -557,8 +550,7 @@ async def multiple_controllers(tmp_path, monkeypatch):
     finally:
         for writer in writers:
             writer.close()
-        for remove in reversed(callbacks):
-            remove()
+        await entry._async_process_on_unload(hass)
 
 
 def test_virtual_device_and_library_reads(tmp_path):

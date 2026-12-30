@@ -470,7 +470,7 @@ def test_clu_flow_preserves_options_and_changes_only_selected_clu_timer(tmp_path
         manager = configure_subentry_manager(hass, entry)
         menu = await open_subentry(manager, entry, PHYSICAL)
         assert menu["type"] == "menu"
-        assert menu["menu_options"] == ["discover_devices", "clu_read_settings"]
+        assert menu["menu_options"] == ["configure_devices", "discover_devices", "clu_read_settings"]
         form = await manager.async_configure(
             menu["flow_id"], {"next_step_id": "clu_read_settings"}
         )

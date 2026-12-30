@@ -131,19 +131,12 @@ class Listener:
         self.closed = False
         self.receipts = _Receipts(self)
 
-    def prefetch_inventory(self) -> None:
-        if not self.closed:
-            for api in self.apis.values():
-                self.inventory.prefetch(api)
-
     def controller_restarted(self, clu_id: str) -> None:
-        if self.closed:
+        if self.closed or self.endpoint is None:
             return
         for host, api in self.apis.items():
             if api.clu.id == clu_id:
-                self.inventory.prefetch(api)
-                if self.endpoint:
-                    self.endpoint.refresh_subscription(host)
+                self.endpoint.refresh_subscription(host)
                 return
 
     async def start(self, minutes: int = 0) -> None:

@@ -126,6 +126,7 @@ def test_setup_discovers_variables_without_attaching_configuration_links(tmp_pat
         coord.async_setup = AsyncMock()
         coord.async_shutdown = AsyncMock()
         coord.clus = []
+        coord._apis = {}
         device = DeviceMapper.to_domain(widget(double=True), coord)
         def update_entry(current, *, data):
             object.__setattr__(current, "data", MappingProxyType(data))

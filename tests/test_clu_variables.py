@@ -95,7 +95,7 @@ async def open_clu_variables(manager, entry, *, source=SOURCE_RECONFIGURE):
     """Manage variables through the Devices menu's Configure CLU action."""
     form = await open_subentry(manager, entry, PHYSICAL, source=source)
     assert form["step_id"] == "manage"
-    assert form["menu_options"] == ["discover_devices", "clu_read_settings"]
+    assert form["menu_options"] == ["configure_devices", "discover_devices", "clu_read_settings"]
     form = await manager.async_configure(
         form["flow_id"], {"next_step_id": "clu_read_settings"}
     )

@@ -22,7 +22,7 @@ To change an existing exposure, select **Edit** beside its alias. To stop exposi
 
 Value and script changes apply immediately. Event edits resynchronize the affected controller when the listener is running. Enabling or disabling RCLU, changing controller access or changing the LAN address reloads the Grenton entry. **Start listener automatically** applies at the next startup or reload.
 
-Home Assistant loads each allowed controller's event inventory when RCLU starts and refreshes it after a detected controller restart. Opening the editor and changing subscriptions reuse that inventory.
+Grenton builds a shared device inventory in the background when the integration starts and after a detected CLU restart. Physical device discovery and rCLU reuse it. **Discover and configure devices → Run device discovery** refreshes it manually.
 
 For One Wire sensors declared only in the controller project, RCLU offers the events and attributes shared by the supported One Wire catalog profiles.
 

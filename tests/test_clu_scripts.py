@@ -61,6 +61,7 @@ def make_coordinator(entry, clus):
     return SimpleNamespace(
         config_entry=entry,
         clus=clus,
+        _apis={},
         last_update_success=True,
         async_add_listener=Mock(return_value=Mock()),
         async_setup=AsyncMock(),

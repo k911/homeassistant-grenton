@@ -37,7 +37,7 @@ After an update, restart Home Assistant and refresh the browser to load the upda
 
 1. If setup did not open after installation, go to **Settings → Devices & services → Add integration** and search for **Grenton**.
 2. Enter the Object Manager IP address, port (default **9998**), and mobile-interface PIN.
-3. If setup finds supported TF-BUS or Z-WAVE modules, choose which ones to add on **Select physical devices**.
+3. If setup finds supported physical devices, choose which ones to add on **Select physical devices**.
 
 Expand the Grenton entry under **Settings → Devices & services** to see two groups.
 
@@ -48,11 +48,11 @@ If you change widgets or their bindings in Object Manager, use **⋮ → Reconfi
 
 ## Discover physical devices
 
-From the Grenton integration page, choose **Discover and configure devices → Run devices discovery**. The checklist shows modules with at least one supported native entity, including modules whose entities are all disabled. Select the modules you want Home Assistant to use.
+From the Grenton integration page, choose **Discover and configure devices → Configure devices** to open the latest inventory. Choose **Run device discovery** to refresh it manually. The checklist shows devices with at least one supported native entity, including those whose entities are all disabled.
 
-Uncheck a module to disable it. Turn on **Remove deselected devices** before saving to remove unchecked modules and their entities from Home Assistant.
+Uncheck a module and save to remove it and its entities from Home Assistant. Clear **Remove deselected devices** before saving to disable unchecked modules and keep their entities.
 
-Discovery reads `CONFIG.JSON` and `OM.LUA` using the saved CLU connection and can run without the Object Manager PIN. Grenton keeps the saved selection for an unreachable CLU. When the interface catalog cannot be downloaded and no cached copy exists, setup shows a warning and continues with widgets and controllers.
+Grenton reads `CONFIG.JSON` and `OM.LUA` in the background when the integration starts and after a detected CLU restart. Physical discovery and rCLU share this inventory, including supported One Wire sensors declared in the CLU project. Grenton keeps the saved selection for an unreachable CLU. When the interface catalog cannot be downloaded and no cached copy exists, setup shows a warning and continues with widgets and controllers.
 
 Module names include the catalog model when available, as in `TF-BUS IO_MODULE_DIN_8 330010841`. A matched module exposes readable attributes as sensors and verified writable attributes as switches, numbers or selects. Optional attributes start disabled. For newer TF-BUS hardware revisions, discovery can use the newest matching descriptor for the same hardware type, firmware type and firmware API.
 
@@ -174,7 +174,7 @@ For CLU Z-Wave, open **Grenton → Configure → RCLU (experimental)** to select
 
 - **Cannot connect:** check Object Manager's address, port and PIN, and connectivity from Home Assistant to the Grenton network.
 - **Missing widget**. Check that the widget appears in the mobile interface, then run **Reconfigure**. A legacy `ROLLER_SHUTTER` widget has different support from `ROLLER_SHUTTER_V3`.
-- **Missing physical module**. Run **Discover and configure devices → Run devices discovery**. Check for an interface catalog update if a reachable module is absent from the list.
+- **Missing physical module**. Run **Discover and configure devices → Run device discovery**. Check for an interface catalog update if a reachable module is absent from the list.
 - **Old dialogs or missing settings after an update:** confirm the installed integration version, fully restart Home Assistant, then refresh the browser.
 - **States update slowly:** inspect the CLU's Connection diagnostics and polling interval. Temperature and HTTP Gate values use polling. Repeated failed reads can make entities unavailable.
 - **Settings fail to save:** complete the dialog and check **Settings → System → Logs**. Device writes are checked by reading back the result; a failed multi-setting save can leave partial changes, so reopen configuration to inspect current values.

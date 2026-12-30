@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from typing import Any
 
 import probatio as vol
@@ -39,12 +40,8 @@ from .clu_settings import (
     validate_subscription_id,
 )
 from .const import DOMAIN
-from .discovery.physical import (
-    CONF_PHYSICAL_MODULES,
-    PhysicalDiscovery,
-    async_discover_physical_devices,
-    module_name,
-)
+from .discovery.inventory import async_refresh_device_inventory, cached_device_discovery
+from .discovery.physical import CONF_PHYSICAL_MODULES, PhysicalDiscovery, module_name
 from .discovery.variables import (
     CONF_CLU_VARIABLE_INVENTORY,
     merge_clu_variable_inventory,
@@ -142,58 +139,78 @@ class GrentonPhysicalDevicesFlow(GrentonSettingsFlow):
         return await self.async_step_manage()
 
     async def async_step_manage(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        menu = ["discover_devices"]
+        menu = ["configure_devices", "discover_devices"]
         if self._configured_clus():
             menu.append("clu_read_settings")
         return self.async_show_menu(step_id="manage", menu_options=menu)
 
+    async def async_step_configure_devices(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        return await self.async_step_select_devices()
+
     async def async_step_discover_devices(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        # Give Home Assistant a progress transition even if the refresh finishes eagerly.
+        if self._discovery_task is not None and self._discovery_task.done():
+            return self.async_show_progress_done(next_step_id="select_devices")
         if self._discovery_task is None:
-            entry = self._get_entry()
+            entry = self.config_entry
             subentry = self._physical_subentry(entry)
             previous = subentry.data.get(CONF_PHYSICAL_MODULES, {}) if subentry else {}
             self._discovery_task = self.hass.async_create_task(
-                async_discover_physical_devices(self.hass, entry.data["interface"], previous),
+                async_refresh_device_inventory(self.hass, entry, previous),
                 "Discover Grenton physical devices",
             )
-        if not self._discovery_task.done():
-            return self.async_show_progress(
-                step_id="discover_devices", progress_action="discover_devices", progress_task=self._discovery_task,
-            )
-        return self.async_show_progress_done(next_step_id="select_devices")
+        return self.async_show_progress(
+            step_id="discover_devices", progress_action="discover_devices", progress_task=self._discovery_task,
+        )
 
     async def async_step_select_devices(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        entry = self._get_entry()
+        entry = self.config_entry
         subentry = self._physical_subentry(entry)
         if self._selection is None:
-            assert self._discovery_task is not None
             previous = subentry.data.get(CONF_PHYSICAL_MODULES, {}) if subentry else {}
-            self._selection = PhysicalDeviceSelection(self._discovery_task.result(), previous)
+            if self._discovery_task is None:
+                discovery = cached_device_discovery(entry)
+                if discovery.warning == "physical_catalog_unavailable":
+                    discovery = replace(discovery, warning="physical_cached_catalog_unavailable")
+            else:
+                discovery = self._discovery_task.result()
+            self._selection = PhysicalDeviceSelection(discovery, previous)
+        if self._discovery_task is None and not self._selection.candidates:
+            return self.async_abort(reason="physical_no_cached_devices")
         if user_input is not None:
             try:
                 modules = self._selection.validate(user_input)
             except ValueError:
                 pass
             else:
-                interface = entry.data["interface"]
-                previous_variables = entry.data.get(CONF_CLU_VARIABLE_INVENTORY, {})
-                variables = merge_clu_variable_inventory(
-                    interface, previous_variables, self._selection.result.variables,
-                )
-                previous_profiles = entry.data.get(CONF_CLU_INVENTORY, {})
-                profiles = merge_clu_profiles(
-                    {clu["id"]: str(clu["serialNumber"]) for clu in interface.get("clus", [])},
-                    previous_profiles, self._selection.result.profiles,
-                )
                 entry_updates: dict[str, Any] = {}
-                if variables != previous_variables:
-                    entry_updates[CONF_CLU_VARIABLE_INVENTORY] = variables
-                if profiles != previous_profiles:
-                    entry_updates[CONF_CLU_INVENTORY] = profiles
-                if entry_updates:
-                    self.hass.config_entries.async_update_entry(
-                        entry, data={**entry.data, **entry_updates},
+                if self._discovery_task is None:
+                    modules = {
+                        **{
+                            key: module for key, module in self._selection.previous.items()
+                            if key not in self._selection.candidates
+                        },
+                        **modules,
+                    }
+                else:
+                    interface = entry.data["interface"]
+                    previous_variables = entry.data.get(CONF_CLU_VARIABLE_INVENTORY, {})
+                    variables = merge_clu_variable_inventory(
+                        interface, previous_variables, self._selection.result.variables,
                     )
+                    previous_profiles = entry.data.get(CONF_CLU_INVENTORY, {})
+                    profiles = merge_clu_profiles(
+                        {clu["id"]: str(clu["serialNumber"]) for clu in interface.get("clus", [])},
+                        previous_profiles, self._selection.result.profiles,
+                    )
+                    if variables != previous_variables:
+                        entry_updates[CONF_CLU_VARIABLE_INVENTORY] = variables
+                    if profiles != previous_profiles:
+                        entry_updates[CONF_CLU_INVENTORY] = profiles
+                    if entry_updates:
+                        self.hass.config_entries.async_update_entry(
+                            entry, data={**entry.data, **entry_updates},
+                        )
                 if self._selection.result.warning == "physical_catalog_unavailable":
                     if entry_updates:
                         self.hass.config_entries.async_schedule_reload(entry.entry_id)

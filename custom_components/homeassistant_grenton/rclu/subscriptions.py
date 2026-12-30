@@ -11,29 +11,20 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from xml.etree.ElementTree import Element
 
-from ..discovery.variables import async_read_clu_project
 from ..domain.api.clu import GrentonCluApi
 from ..domain.api.clu_messages.base import GrentonCluApiRequest, GrentonCluApiResponse
-from ..domain.module_inventory import (
-    inventory_number,
-    module_records,
-    parse_module_inventory,
-)
+from ..domain.module_inventory import parse_module_inventory
 from ..domain.native_discovery import (
-    HardwareProfile,
-    ObjectProfiles,
-    ProjectDeclarations,
-    ProjectObject,
-    catalog_objects,
     hardware_profile,
     interface_container,
-    lua_number,
+    module_catalog,
     native_object,
     objects_for_device,
+    project_one_wire_sensors,
     read_project,
     readable_features,
+    unique_interface_indexes,
 )
-from ..firmware.inventory import read_controller_inventory
 
 if TYPE_CHECKING:
     from .inventory import EventInventory
@@ -43,30 +34,6 @@ LIBRARY_VERSION = "0.1.0"
 VERSION_VARIABLE = "HAIntegrationLibVersion"
 _VERSION_QUERY = f'getVar("{VERSION_VARIABLE}")'
 _COMMIT_QUERY = 'getVar("HAEventSyncState")'
-_ONE_WIRE_HARDWARE = 0xFF
-_ONE_WIRE_CLASS = 23
-_ONE_WIRE_MODEL = "ONE_WIRE"
-_ONE_WIRE_SENSOR = "ONEW_SENSOR"
-_ONE_WIRE_PROFILES = (
-    (_ONE_WIRE_HARDWARE, 1, 0x10, 1),
-    (_ONE_WIRE_HARDWARE, 1, 0x28, 1),
-    (_ONE_WIRE_HARDWARE, 1, 0x28, 2),
-    (_ONE_WIRE_HARDWARE, 1, 0x28, 3),
-)
-_ONE_WIRE_CATALOG_METADATA = tuple(
-    {
-        "hardware_type": hardware,
-        "hardware_revision": revision,
-        "firmware_type": family,
-        "firmware_api": api,
-    }
-    for hardware, revision, family, api in _ONE_WIRE_PROFILES
-)
-_ONE_WIRE_EVENT_ALIASES = {
-    "OnChange": "OnValueChange",
-    "OnRise": "OnValueRise",
-    "OnLower": "OnValueLower",
-}
 
 
 @dataclass(frozen=True)
@@ -77,94 +44,15 @@ class EventObject:
     device_type: str | None = None
 
 
-def _unique_indexes(pairs) -> dict[str, int]:
-    values: dict[str, list[str]] = {}
-    for name, value in pairs:
-        if _NAME.fullmatch(name):
-            values.setdefault(name, []).append(value)
-    return {
-        name: int(items[0])
-        for name, items in values.items()
-        if len(items) == 1 and re.fullmatch(r"[0-9]{1,5}", items[0]) and int(items[0]) <= 255
-    }
-
-
-def _interface_indexes(
-    element: Element, aliases: dict[str, str] | None = None
-) -> tuple[dict[str, int], dict[str, int]]:
+def _interface_indexes(element: Element) -> tuple[dict[str, int], dict[str, int]]:
     interface = interface_container(element)
-    names = aliases or {}
-    events = _unique_indexes(
-        (names.get(name, name), event.get("address", ""))
+    events = unique_interface_indexes(
+        (name, event.get("address", ""))
         for event in interface.findall("events/event")
         if (name := event.get("name")) is not None
     )
-    fields = _unique_indexes((name, index) for index, name, _ in readable_features(interface))
+    fields = unique_interface_indexes((name, index) for index, name, _ in readable_features(interface))
     return events, fields
-
-
-def _project_one_wire_sensors(
-    project: ProjectDeclarations,
-    report: dict[str, object],
-    keys: Counter[str],
-    wanted: set[str] | None,
-) -> list[ProjectObject]:
-    module_names = {
-        obj["module"] for obj in project.objects
-        if (wanted is None or obj["id"] in wanted)
-        and lua_number(obj["class"]) == _ONE_WIRE_CLASS and lua_number(obj["channel"]) == 0
-    }
-    if not module_names:
-        return []
-    # A reported serial owns its binding even when its records are invalid or duplicated.
-    reported = {
-        inventory_number(record.get("sn"))
-        for devices in module_records(report).values()
-        for record in devices
-    }
-    sensors = []
-    for module in module_names:
-        try:
-            serial, hardware = project.module_identity(module)
-        except ValueError:
-            continue
-        serial_number = int(serial)
-        if hardware != _ONE_WIRE_HARDWARE or serial_number == 0 or serial_number in reported:
-            continue
-        objects = project.objects_on_module(module)
-        if len(objects) == 1:
-            obj = objects[0]
-            if _NAME.fullmatch(obj["id"]) and keys[obj["id"]] == 1:
-                sensors.append(obj)
-    return sensors
-
-
-def _stable_one_wire_indexes(
-    profiles: dict[HardwareProfile, ObjectProfiles],
-) -> tuple[dict[str, int], dict[str, int]] | None:
-    events: dict[str, int] | None = None
-    fields: dict[str, int] = {}
-    for profile in _ONE_WIRE_PROFILES:
-        descriptors = profiles.get(profile, {}).get(_ONE_WIRE_CLASS, [])
-        if len(descriptors) != 1:
-            return None
-        descriptor = descriptors[0]
-        if (
-            descriptor.model != _ONE_WIRE_MODEL or descriptor.channels != 1
-            or descriptor.element.get("name") != _ONE_WIRE_SENSOR
-        ):
-            return None
-        found_events, found_fields = _interface_indexes(descriptor.element, _ONE_WIRE_EVENT_ALIASES)
-        if events is None:
-            events, fields = found_events, found_fields
-            continue
-        events = {
-            name: index for name, index in events.items() if found_events.get(name) == index
-        }
-        fields = {
-            name: index for name, index in fields.items() if found_fields.get(name) == index
-        }
-    return (events, fields) if events else None
 
 
 def event_objects(
@@ -176,9 +64,9 @@ def event_objects(
     keys = Counter(obj["id"] for obj in project.objects)
     modules = {obj["module"] for obj in project.objects if wanted is None or obj["id"] in wanted}
     devices = [d for d in devices if f"mm_{d['serial']}" in modules]
-    one_wire_sensors = _project_one_wire_sensors(project, report, keys, wanted)
-    fallback_metadata = _ONE_WIRE_CATALOG_METADATA if one_wire_sensors else ()
-    profiles = catalog_objects(catalog, [*fallback_metadata, *devices])
+    one_wire_sensors = project_one_wire_sensors(project, report, wanted)
+    descriptors = module_catalog(catalog, devices, include_project_one_wire=bool(one_wire_sensors))
+    profiles = descriptors.objects
     interfaces = {}
     for device in devices:
         profile = hardware_profile(device)
@@ -204,12 +92,13 @@ def event_objects(
                         obj["name"] or obj["id"], events, fields,
                         native.element.get("name") or native.model,
                     )
-    if one_wire_sensors and (indexes := _stable_one_wire_indexes(profiles)):
-        events, fields = indexes
-        for obj in one_wire_sensors:
-            interfaces[obj["id"]] = EventObject(
-                obj["name"] or obj["id"], events, fields, _ONE_WIRE_SENSOR,
-            )
+    if one_wire := descriptors.one_wire_sensor:
+        events, fields = _interface_indexes(one_wire.element)
+        if events:
+            for obj in one_wire_sensors.values():
+                interfaces[obj["id"]] = EventObject(
+                    obj["name"] or obj["id"], events, fields, one_wire.element.get("name"),
+                )
     return interfaces
 
 
@@ -266,15 +155,6 @@ async def _query(api: GrentonCluApi, call: str) -> str:
     if response.msg_id != request.msg_id or response.clu_ip != api.clu.ip:
         raise OSError("Unexpected registration reply")
     return response.payload
-
-
-async def load_project(api: GrentonCluApi) -> tuple[bytes, dict[str, object]]:
-    async with asyncio.timeout(22):
-        report = await read_controller_inventory(api.clu, api.encryption)
-        source = await async_read_clu_project(api.clu, api.encryption)
-    if source is None or str(report.get("sn")) != api.clu.serial_number:
-        raise OSError("Controller inventory unavailable")
-    return source, report
 
 
 async def sync(

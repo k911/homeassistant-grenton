@@ -13,8 +13,7 @@ _DEVICE_LISTS: dict[ModuleBus, str] = {
 }
 
 
-class InventoryModule(TypedDict):
-    bus: ModuleBus
+class ModuleHardware(TypedDict):
     serial: str
     hardware_type: int | None
     hardware_revision: int | None
@@ -22,6 +21,10 @@ class InventoryModule(TypedDict):
     firmware_api: int | None
     firmware: str | None
     status: object
+
+
+class InventoryModule(ModuleHardware):
+    bus: ModuleBus
 
 
 class CluModule(TypedDict):
