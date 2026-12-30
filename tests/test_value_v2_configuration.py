@@ -628,7 +628,7 @@ def test_native_binary_dialog_loads_localized_field_labels(
                 hass, language, "config_subentries", {"grenton"}
             )
         prefix = f"component.grenton.config_subentries.widgets.step.{form['step_id']}"
-        for field in fields(form):
+        for field in fields(form).keys() - {"grenton_cancel"}:
             assert translations[f"{prefix}.data.{field}"]
         assert translations[f"{prefix}.data.invert_state"] == expected_label
         assert translations[f"{prefix}.data_description.invert_state"]

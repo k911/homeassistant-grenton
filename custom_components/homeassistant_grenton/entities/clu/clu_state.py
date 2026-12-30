@@ -312,25 +312,10 @@ class GrentonCluDebugLogging(GrentonCluStateEntity, SwitchEntity):
         return level == 4 if level in GrentonCluTelnetLogLevel.codes else None
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self._set_level(4)
+        await self.coordinator.async_set_debug_mode(self.clu.id, True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self._set_level(0)
-
-    async def _set_level(self, level: int) -> None:
-        literal = str(level)
-        action = GrentonActionAttribute(
-            clu_id=self.clu.id,
-            object_name=self.state_object.object_name,
-            index=self.state_object.index,
-            event=GrentonActionEventType.ON if level else GrentonActionEventType.OFF,
-            value=literal,
-            lua_value=literal,
-        )
-        await self.coordinator.execute_action(action, raise_on_error=True)
-        await self.coordinator.async_refresh_clu_state(
-            self.clu.id, required_states=[self.state_object],
-        )
+        await self.coordinator.async_set_debug_mode(self.clu.id, False)
 
 
 def clu_entities(coordinator: GrentonCoordinator, clu: GrentonClu) -> list[Entity]:

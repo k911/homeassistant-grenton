@@ -33,7 +33,9 @@ from custom_components.homeassistant_grenton.entities.modules.native_attributes 
     NativeSwitch,
     native_attribute_entities,
 )
-from custom_components.homeassistant_grenton.domain.native_discovery import catalog_objects, native_object
+from custom_components.homeassistant_grenton.discovery.project_inventory import analyze_project_inventory
+from custom_components.homeassistant_grenton.domain.module_inventory import ModuleInventory
+from custom_components.homeassistant_grenton.domain.native_discovery import module_catalog, native_object, read_project
 from custom_components.homeassistant_grenton.entity_groups import PHYSICAL
 from custom_components.homeassistant_grenton.firmware.inventory import CONF_CLU_INVENTORY
 from custom_components.homeassistant_grenton.interface_updates import async_get_interface_catalog
@@ -120,7 +122,7 @@ def interface_data():
     return {
         **import_interface(),
         "clus": [{
-            "id": "clu1", "serialNumber": "221000921", "name": "Main CLU", "ip": "192.0.2.1",
+            "id": "clu1", "serialNumber": "221000001", "name": "Main CLU", "ip": "192.0.2.1",
             "port": 1234, "connectionType": "LOCAL_ONLY",
         }],
     }
@@ -266,14 +268,18 @@ def test_offline_catalog_still_discovers_variables_during_setup(tmp_path):
 
 def test_selection_preserves_incomplete_or_missing_modules():
     module = {
-        "clu_id": "clu1", "enabled": True, "present": True, "bus": "TF-BUS",
+        "clu_id": "clu1", "enabled": True, "present": True, "bus": "TF-BUS", "serial": "100",
         "objects": [{"id": "DOU6424", "class": 4, "channel": 0}],
     }
-    previous = {"module": module, "zwave": {**module, "bus": "Z-WAVE"}}
-    selected = {CONF_PHYSICAL_MODULES: list(previous)}
+    previous = {"module": module, "zwave": {**module, "bus": "Z-WAVE", "serial": "200"}}
+    expected_defaults = {CONF_PHYSICAL_MODULES: list(previous), CONF_REMOVE_DESELECTED: True}
     incomplete = PhysicalDeviceSelection(PhysicalDiscovery(warning="physical_controller_unavailable"), previous)
+    selected = incomplete.form(None, allow_removal=True)["data_schema"]({})
+    assert selected == expected_defaults
     assert incomplete.validate(selected) == previous
     absent = PhysicalDeviceSelection(PhysicalDiscovery(complete_buses={"clu1": frozenset({"TF-BUS"})}), previous)
+    selected = absent.form(None, allow_removal=True)["data_schema"]({})
+    assert selected == expected_defaults
     assert not absent.validate(selected)["module"]["present"]
     assert absent.validate(selected)["zwave"] == previous["zwave"]
 
@@ -400,12 +406,12 @@ def test_variable_inventory_refresh_uses_cached_results_for_unreachable_clus(tmp
         hass = await make_hass(tmp_path, [])
         interface = interface_data()
         interface["clus"].append({
-            "id": "gate", "name": "Gate", "serialNumber": "521000922", "ip": "192.0.2.2",
+            "id": "gate", "name": "Gate", "serialNumber": "521000002", "ip": "192.0.2.2",
             "port": 1234, "connectionType": "LOCAL_ONLY",
         })
-        cached_gate = {"sn": "521000922", "variables": {"Status": "string"}}
+        cached_gate = {"sn": "521000002", "variables": {"Status": "string"}}
         previous = {
-            "clu1": {"sn": "221000921", "variables": {"Deleted": "string"}},
+            "clu1": {"sn": "221000001", "variables": {"Deleted": "string"}},
             "gate": cached_gate,
         }
 
@@ -499,7 +505,8 @@ def test_native_voltage_precision(unit, feature_type, setter_type, expected_step
 
 @pytest.mark.parametrize("step", ["user", "reconfigure"])
 @pytest.mark.parametrize("remove_deselected", [False, True])
-def test_physical_subentry_uses_existing_interface_and_applies_selection(tmp_path, step, remove_deselected):
+@pytest.mark.parametrize("eager", [False, True])
+def test_physical_subentry_uses_existing_interface_and_applies_selection(tmp_path, step, remove_deselected, eager):
     async def run():
         entry_data = interface_data()
         entry = make_entry(interface=entry_data)
@@ -563,20 +570,22 @@ def test_physical_subentry_uses_existing_interface_and_applies_selection(tmp_pat
         scan_ready = asyncio.Event()
 
         async def scan(*_):
-            await scan_ready.wait()
+            if not eager:
+                await scan_ready.wait()
             return current
 
         with (
-            patch("custom_components.homeassistant_grenton.physical_flow.async_discover_physical_devices", AsyncMock(side_effect=scan)) as discover,
+            patch("custom_components.homeassistant_grenton.physical_flow.async_refresh_device_inventory", AsyncMock(side_effect=scan)) as discover,
             patch.object(hass.config_entries, "async_schedule_reload") as reload,
         ):
             run_step = getattr(flow, f"async_step_{step}")
             menu = await run_step()
             assert menu["type"] == FlowResultType.MENU
-            assert menu["menu_options"] == ["discover_devices", "clu_read_settings"]
+            assert menu["menu_options"] == ["configure_devices", "discover_devices", "clu_read_settings"]
             discover.assert_not_awaited()
-            progress = await flow.async_step_discover_devices()
+            progress = await flow.async_step_discover_devices({"next_step_id": "discover_devices"})
             assert progress["type"] == FlowResultType.SHOW_PROGRESS
+            assert progress["progress_task"].done() is eager
             scan_ready.set()
             await progress["progress_task"]
             done = await flow.async_step_discover_devices()
@@ -584,16 +593,17 @@ def test_physical_subentry_uses_existing_interface_and_applies_selection(tmp_pat
             assert done["step_id"] == "select_devices"
             form = await flow.async_step_select_devices()
             assert form["data_schema"]({}) == {
-                CONF_PHYSICAL_MODULES: [kept_id, old_id], CONF_REMOVE_DESELECTED: False,
+                CONF_PHYSICAL_MODULES: [kept_id, old_id], CONF_REMOVE_DESELECTED: True,
             }
             selector = form["data_schema"].schema[CONF_PHYSICAL_MODULES].config
             assert selector["multiple"] and selector["mode"] == "list"
             assert {option["value"] for option in selector["options"]} == {old_id, kept_id, new_id}
-            result = await flow.async_step_select_devices({
-                CONF_PHYSICAL_MODULES: [kept_id, new_id], CONF_REMOVE_DESELECTED: remove_deselected,
-            })
+            selection = {CONF_PHYSICAL_MODULES: [kept_id, new_id]}
+            if not remove_deselected:
+                selection[CONF_REMOVE_DESELECTED] = False
+            result = await flow.async_step_select_devices(form["data_schema"](selection))
             assert result["reason"] == "reconfigure_successful"
-            discover.assert_awaited_once_with(hass, entry_data, saved)
+            discover.assert_awaited_once_with(hass, entry, saved)
             reload.assert_called_once_with(entry.entry_id)
         await hass.async_block_till_done()
         modules = entry.subentries[subentry.subentry_id].data[CONF_PHYSICAL_MODULES]
@@ -617,6 +627,207 @@ def test_physical_subentry_uses_existing_interface_and_applies_selection(tmp_pat
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("cache", ["available", "catalog_failed", "missing", "empty", "unsupported"])
+def test_configure_physical_devices_uses_cached_selection(tmp_path, cache):
+    async def run():
+        entry_data = interface_data()
+        entry = make_entry(interface=entry_data)
+        hass = await make_hass(tmp_path, [])
+        hass.config_entries = ConfigEntries(hass, {})
+        await hass.config_entries.async_initialize()
+        with patch.object(hass.config_entries, "async_setup", new_callable=AsyncMock):
+            await hass.config_entries.async_add(entry)
+        old_id = module_identifier("clu1", "TF-BUS", "100")
+        new_id = module_identifier("clu1", "TF-BUS", "101")
+        old_module = {
+            "clu_id": "clu1", "clu_serial": "221000001", "bus": "TF-BUS", "serial": "100",
+            "enabled": True, "present": True,
+            "objects": [{"id": "DOU100", "name": None, "class": 4, "channel": 0}],
+        }
+        saved = {} if cache == "empty" else {old_id: old_module}
+        subentry = ConfigSubentry(
+            data=MappingProxyType({CONF_PHYSICAL_MODULES: saved}),
+            subentry_type=PHYSICAL, unique_id=PHYSICAL, title="Physical devices",
+        )
+        hass.config_entries.async_add_subentry(entry, subentry)
+        flow = GrentonPhysicalDevicesFlow()
+        flow.hass = hass
+        flow.context = {"source": "reconfigure", "subentry_id": subentry.subentry_id}
+        flow.handler = (entry.entry_id, PHYSICAL)
+        flow.flow_id = "physical-flow"
+        inventory = PhysicalDiscovery()
+        if cache in {"available", "catalog_failed", "unsupported"}:
+            inventory.modules[new_id] = {
+                **old_module, "serial": "101", "enabled": False,
+                "objects": [{"id": "DOU101", "name": None, "class": 4, "channel": 0}],
+            }
+            inventory.variables = {"clu1": {"sn": "221000001", "variables": {"Enabled": "boolean"}}}
+        if cache == "catalog_failed":
+            inventory.warning = "physical_catalog_unavailable"
+        if cache == "unsupported":
+            inventory.unsupported_modules = {old_id}
+
+        with (
+            patch("custom_components.homeassistant_grenton.physical_flow.cached_device_discovery", return_value=inventory) as cached,
+            patch("custom_components.homeassistant_grenton.physical_flow.async_refresh_device_inventory", new_callable=AsyncMock) as refresh,
+            patch.object(hass.config_entries, "async_schedule_reload"),
+        ):
+            form = await flow.async_step_configure_devices({"next_step_id": "configure_devices"})
+            assert subentry.data[CONF_PHYSICAL_MODULES] == saved
+            if cache == "empty":
+                assert form["type"] == FlowResultType.ABORT
+                assert form["reason"] == "physical_no_cached_devices"
+            else:
+                assert form["type"] == FlowResultType.FORM
+                assert form["step_id"] == "select_devices"
+                expected_error = {"base": "physical_cached_catalog_unavailable"} if cache == "catalog_failed" else None
+                assert form["errors"] == expected_error
+                assert form["data_schema"]({}) == {
+                    CONF_PHYSICAL_MODULES: [] if cache == "unsupported" else [old_id],
+                    CONF_REMOVE_DESELECTED: True,
+                }
+                selector = form["data_schema"].schema[CONF_PHYSICAL_MODULES]
+                expected_ids = {old_id, *inventory.modules}
+                selectable_ids = expected_ids - inventory.unsupported_modules
+                assert {option["value"] for option in selector.config["options"]} == selectable_ids
+                data = form["data_schema"]({CONF_PHYSICAL_MODULES: sorted(selectable_ids)})
+                result = await flow.async_step_select_devices(data)
+                assert result["reason"] == "reconfigure_successful"
+                assert set(subentry.data[CONF_PHYSICAL_MODULES]) == expected_ids
+                assert CONF_CLU_VARIABLE_INVENTORY not in entry.data
+            cached.assert_called_once_with(entry)
+            refresh.assert_not_awaited()
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("discovery", "reason"), [
+    (PhysicalDiscovery(in_progress=True), "physical_discovery_in_progress"),
+    (PhysicalDiscovery(complete_buses={"clu1": frozenset({"TF-BUS"})}), "physical_no_devices_found"),
+    (PhysicalDiscovery(warning="physical_controller_unavailable"), "physical_discovery_failed"),
+    (PhysicalDiscovery(warning="physical_catalog_unavailable"), "physical_discovery_skipped"),
+])
+def test_configure_physical_devices_reports_empty_cache_state(tmp_path, discovery, reason):
+    async def run():
+        entry = make_entry(interface=interface_data())
+        hass = await make_hass(tmp_path, [entry])
+        hass.config_entries.async_get_known_entry = hass.config_entries.async_get_entry
+        flow = GrentonPhysicalDevicesFlow()
+        flow.hass = hass
+        flow.context = {"source": "user"}
+        flow.handler = (entry.entry_id, PHYSICAL)
+        with (
+            patch("custom_components.homeassistant_grenton.physical_flow.cached_device_discovery", return_value=discovery),
+            patch("custom_components.homeassistant_grenton.physical_flow.async_refresh_device_inventory", new_callable=AsyncMock) as refresh,
+        ):
+            result = await flow.async_step_configure_devices()
+            assert result["type"] == FlowResultType.ABORT
+            assert result["reason"] == reason
+            refresh.assert_not_awaited()
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
+def test_physical_selection_keeps_devices_saved_by_another_flow(tmp_path):
+    async def run():
+        entry = make_entry(interface=interface_data())
+        hass = await make_hass(tmp_path, [])
+        hass.config_entries = ConfigEntries(hass, {})
+        await hass.config_entries.async_initialize()
+        with patch.object(hass.config_entries, "async_setup", new_callable=AsyncMock):
+            await hass.config_entries.async_add(entry)
+        old_id = module_identifier("clu1", "TF-BUS", "100")
+        new_id = module_identifier("clu1", "TF-BUS", "101")
+        module = {
+            "clu_id": "clu1", "bus": "TF-BUS", "serial": "100", "enabled": True,
+            "objects": [{"id": "DOU100", "name": None, "class": 4, "channel": 0}],
+        }
+        saved = {old_id: module}
+        subentry = ConfigSubentry(
+            data=MappingProxyType({CONF_PHYSICAL_MODULES: saved}),
+            subentry_type=PHYSICAL, unique_id=PHYSICAL, title="Physical devices",
+        )
+        hass.config_entries.async_add_subentry(entry, subentry)
+        flow = GrentonPhysicalDevicesFlow()
+        flow.hass = hass
+        flow.context = {"source": "reconfigure", "subentry_id": subentry.subentry_id}
+        flow.handler = (entry.entry_id, PHYSICAL)
+
+        with (
+            patch("custom_components.homeassistant_grenton.physical_flow.cached_device_discovery", return_value=PhysicalDiscovery()),
+            patch.object(hass.config_entries, "async_schedule_reload") as reload,
+        ):
+            form = await flow.async_step_configure_devices()
+            inputs = form["data_schema"]({})
+            assert inputs == {CONF_PHYSICAL_MODULES: [old_id], CONF_REMOVE_DESELECTED: True}
+            updated = {**saved, new_id: {**module, "serial": "101"}}
+            hass.config_entries.async_update_subentry(entry, subentry, data={CONF_PHYSICAL_MODULES: updated})
+            result = await flow.async_step_select_devices(inputs)
+            assert result["reason"] == "physical_selection_changed"
+            assert subentry.data[CONF_PHYSICAL_MODULES] == updated
+            reload.assert_not_called()
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("outcome", "reason"), [
+    ("empty", "physical_no_devices_found"),
+    ("catalog", "physical_discovery_skipped"),
+    ("cancelled", "physical_discovery_failed"),
+    ("failed", "physical_discovery_failed"),
+    ("metadata", "physical_discovery_information_saved"),
+])
+def test_manual_physical_discovery_without_selectable_devices(tmp_path, outcome, reason):
+    async def run():
+        entry = make_entry(interface=interface_data())
+        hass = await make_hass(tmp_path, [])
+        hass.config_entries = ConfigEntries(hass, {})
+        await hass.config_entries.async_initialize()
+        with patch.object(hass.config_entries, "async_setup", new_callable=AsyncMock):
+            await hass.config_entries.async_add(entry)
+        flow = GrentonPhysicalDevicesFlow()
+        flow.hass = hass
+        flow.context = {"source": "user"}
+        flow.handler = (entry.entry_id, PHYSICAL)
+        variables = {"clu1": {"sn": "221000001", "variables": {"Enabled": "boolean"}}} if outcome == "metadata" else {}
+        discovery = PhysicalDiscovery(
+            variables=variables,
+            warning="physical_catalog_unavailable" if outcome in {"catalog", "metadata"} else None,
+        )
+        failure = {"cancelled": asyncio.CancelledError, "failed": OSError}.get(outcome)
+        with (
+            patch("custom_components.homeassistant_grenton.physical_flow.async_refresh_device_inventory",
+                  AsyncMock(return_value=discovery, side_effect=failure)),
+            patch.object(hass.config_entries, "async_schedule_reload") as reload,
+        ):
+            progress = await flow.async_step_discover_devices()
+            if failure is not None:
+                with pytest.raises(failure):
+                    await progress["progress_task"]
+            else:
+                await progress["progress_task"]
+            assert (await flow.async_step_discover_devices())["type"] == FlowResultType.SHOW_PROGRESS_DONE
+            result = await flow.async_step_select_devices()
+            if outcome == "metadata":
+                assert result["step_id"] == "discovery_summary"
+                assert result["data_schema"]({}) == {}
+                assert CONF_CLU_VARIABLE_INVENTORY not in entry.data
+                result = await flow.async_step_discovery_summary({})
+                assert entry.data[CONF_CLU_VARIABLE_INVENTORY] == variables
+                reload.assert_called_once_with(entry.entry_id)
+            else:
+                reload.assert_not_called()
+            assert result["type"] == FlowResultType.ABORT
+            assert result["reason"] == reason
+            assert not entry.subentries
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("exact", [False, True])
 def test_analog_din_api_1_accepts_the_shared_descriptor_for_revision_2(tmp_path, exact):
     descriptor = """<module name="ANALOG_DIN" typeId="19">
@@ -634,7 +845,7 @@ def test_analog_din_api_1_accepts_the_shared_descriptor_for_revision_2(tmp_path,
         "firmware_type": 2, "firmware_api": 1, "firmware": "1.2.13",
     }
 
-    profiles = catalog_objects(tmp_path, [module, {**module, "hardware_revision": 3}])
+    profiles = module_catalog(tmp_path, [module, {**module, "hardware_revision": 3}]).objects
 
     assert set(profiles) == {(25, 2, 2, 1), (25, 3, 2, 1)}
     for profile in profiles.values():
@@ -670,10 +881,12 @@ def test_newer_tfbus_revision_is_selectable_with_the_latest_compatible_descripto
 BTN1234 = OBJECT:new(7, mm_261000001, 7, "BTN1234")
 '''
 
-    assert not catalog_objects(tmp_path, [
+    assert not module_catalog(tmp_path, [
         {**device, "hardware_revision": 2}, {**device, "firmware_type": 3}, {**device, "firmware_api": 3},
-    ])
-    modules, unsupported = _bind_modules(clu, [device], source, tmp_path)
+    ]).objects
+    inventory = ModuleInventory(frozenset({"TF-BUS"}), [device], frozenset({int(device["serial"])}))
+    project = analyze_project_inventory(read_project(source), inventory, tmp_path)
+    modules, unsupported = _bind_modules(clu, project)
     identifier = module_identifier(clu.id, "TF-BUS", device["serial"])
     assert not unsupported
     selection = PhysicalDeviceSelection(PhysicalDiscovery(modules=modules))
@@ -697,9 +910,11 @@ def test_zwave_generic_api_requires_the_same_catalog_product(tmp_path):
 </module>''')
     signature = (0x008600030084, 2, 0, 7)
     metadata = dict(zip(("hardware_type", "hardware_revision", "firmware_type", "firmware_api"), signature))
-    profiles = catalog_objects(tmp_path, [{"bus": "Z-WAVE", **metadata}])
+    profiles = module_catalog(tmp_path, [{"bus": "Z-WAVE", **metadata}]).objects
     assert native_object(profiles[signature], {"class": 52, "channel": 1}).model == "ZWAVE_TEST"
-    assert not catalog_objects(tmp_path, [{"bus": "Z-WAVE", **metadata, "hardware_type": 0x008600030085}])
+    assert not module_catalog(tmp_path, [{
+        "bus": "Z-WAVE", **metadata, "hardware_type": 0x008600030085,
+    }]).objects
 
 
 def test_catalog_update_checks_without_installing_then_applies_on_request(tmp_path):

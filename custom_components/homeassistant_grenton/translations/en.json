@@ -249,7 +249,6 @@
           "title": "Starting position",
           "description": "The shutter should now be fully closed. If it is not, choose Close shutter.",
           "menu_options": {
-            "shutter_position_up": "Open shutter",
             "shutter_position_down": "Close shutter",
             "shutter_edge_ready": "Continue",
             "shutter_cancel": "Cancel"
@@ -260,7 +259,6 @@
           "description": "The shutter should now be fully open. If it is not, choose Open shutter.",
           "menu_options": {
             "shutter_position_up": "Open shutter",
-            "shutter_position_down": "Close shutter",
             "shutter_edge_ready": "Continue",
             "shutter_cancel": "Cancel"
           }
@@ -269,9 +267,7 @@
           "title": "Starting position",
           "description": "The shutter must be fully closed before starting the measurement.",
           "menu_options": {
-            "shutter_position_up": "Open shutter",
             "shutter_position_down": "Close shutter",
-            "shutter_edge_ready": "Continue",
             "shutter_cancel": "Cancel"
           }
         },
@@ -280,8 +276,6 @@
           "description": "The shutter must be fully open before starting the measurement.",
           "menu_options": {
             "shutter_position_up": "Open shutter",
-            "shutter_position_down": "Close shutter",
-            "shutter_edge_ready": "Continue",
             "shutter_cancel": "Cancel"
           }
         },
@@ -395,22 +389,27 @@
         "manage": {
           "title": "Physical devices",
           "menu_options": {
-            "discover_devices": "Run devices discovery",
+            "configure_devices": "Configure devices",
+            "discover_devices": "Run device discovery",
             "clu_read_settings": "Configure CLU"
           }
         },
         "discover_devices": {
           "title": "Discover physical devices"
         },
+        "discovery_summary": {
+          "title": "Device discovery results",
+          "description": "There are no devices to select. Submit to save the controller and variable information found during discovery."
+        },
         "select_devices": {
           "title": "Select physical devices",
-          "description": "Check the TF-BUS and Z-WAVE modules you want Home Assistant to use.",
+          "description": "Select the devices you want Home Assistant to use.",
           "data": {
             "modules": "Physical devices",
             "remove_deselected": "Remove deselected devices"
           },
           "data_description": {
-            "remove_deselected": "Remove unchecked modules and their entities from Home Assistant."
+            "remove_deselected": "Saving removes all unchecked devices shown here and their entities, including devices that were already unchecked. Turn this off to keep them disabled."
           }
         },
         "clu_read_settings": {
@@ -474,14 +473,21 @@
         "discover_devices": "Discovering devices connected to your CLUs."
       },
       "error": {
-        "physical_catalog_unavailable": "Could not download the interface catalog. You can continue with widgets and controllers and try physical device discovery later.",
-        "physical_controller_unavailable": "Some CLU inventories or project files could not be read. You can continue with the devices shown.",
+        "physical_catalog_unavailable": "Home Assistant could not load the interface catalog. Run device discovery again to look for modules.",
+        "physical_cached_catalog_unavailable": "Home Assistant could not load the interface catalog. You can configure saved or previously discovered devices.",
+        "physical_controller_unavailable": "Home Assistant could not read some CLUs. Check their connection and run device discovery again to refresh the list.",
         "physical_invalid_selection": "Select devices from the list.",
         "invalid_configuration": "Select valid options and enter valid values.",
         "cannot_apply_configuration": "Could not save settings. Check the connection and entered values."
       },
       "abort": {
-        "physical_discovery_skipped": "Physical device discovery was skipped. Your saved selection is unchanged.",
+        "physical_discovery_skipped": "Home Assistant could not load the interface catalog. Run device discovery again.",
+        "physical_discovery_failed": "Device discovery could not finish. Check your CLU connections and run device discovery again.",
+        "physical_discovery_in_progress": "Device discovery is still running. Reopen Configure devices once it finishes.",
+        "physical_no_devices_found": "Home Assistant found no supported physical devices. Check the CLU project before running device discovery again.",
+        "physical_discovery_information_saved": "Controller and variable information saved.",
+        "physical_selection_changed": "The saved device list changed while this form was open. Reopen device configuration to review it.",
+        "physical_no_cached_devices": "Run device discovery to build the device list.",
         "no_clu_variables": "No variables were discovered on this CLU."
       }
     }
@@ -514,7 +520,7 @@
       },
       "physical_devices": {
         "title": "Select physical devices",
-        "description": "Choose the TF-BUS and Z-WAVE modules to add. You can rediscover devices from the Physical devices menu.",
+        "description": "Choose the devices to add. You can manage them later under **Physical devices**.",
         "data": {
           "modules": "Physical devices"
         }
@@ -530,7 +536,6 @@
       "physical_invalid_selection": "Select devices from the list."
     },
     "abort": {
-      "reconfigure_successful": "Interface refreshed successfully.",
       "wrong_interface": "The fetched interface belongs to a different installation than the one being reconfigured."
     }
   },
@@ -540,7 +545,8 @@
         "title": "Grenton settings",
         "menu_options": {
           "firmware_checks": "Firmware checks",
-          "check_updates_now": "Check for updates now"
+          "check_updates_now": "Check for updates now",
+          "rclu": "RCLU (experimental)"
         }
       },
       "check_updates_summary": {
@@ -562,18 +568,137 @@
           "inventory_day": "Inventory refresh day",
           "inventory_time": "Inventory refresh time"
         }
+      },
+      "rclu": {
+        "title": "RCLU for CLU Z-Wave",
+        "menu_options": {
+          "rclu_general": "Listener and controllers",
+          "rclu_events": "Event subscriptions",
+          "rclu_entities": "Exposed entities",
+          "rclu_scripts": "Exposed scripts"
+        },
+        "description": "All allowed controllers share the exposed values and scripts. To change settings marked YAML, edit `configuration.yaml`."
+      },
+      "rclu_general": {
+        "title": "Listener and controllers",
+        "description": "**Listener ports**\n\n{ports}{locked}",
+        "data": {
+          "enabled": "Enable RCLU",
+          "auto_start": "Start listener automatically",
+          "listen_ip": "Home Assistant IPv4 address",
+          "controllers": "Allowed Z-Wave controllers"
+        },
+        "data_description": {
+          "listen_ip": "Use the address on your local network. If RCLU is enabled, changing the address reloads Grenton.",
+          "controllers": "If RCLU is enabled, changing this list reloads Grenton."
+        },
+        "submit": "Save"
+      },
+      "rclu_entities": {
+        "title": "Exposed entities",
+        "data": {
+          "share": "Entity action"
+        },
+        "submit": "Continue"
+      },
+      "rclu_scripts": {
+        "title": "Exposed scripts",
+        "data": {
+          "share": "Script action"
+        },
+        "submit": "Continue"
+      },
+      "rclu_target": {
+        "title": "Choose what to expose",
+        "description": "Search by name or entity ID.",
+        "data": {
+          "entity_id": "Home Assistant entity",
+          "script": "Home Assistant script"
+        }
+      },
+      "rclu_fields": {
+        "title": "Select values",
+        "description": "**{target}** · Main state → `{preview}`\n\nOnly numeric and boolean values are readable. The CLU receives `nil` for unavailable or unsupported states. The list shows currently readable attributes.",
+        "data": {
+          "main_state": "Main state",
+          "attributes": "Attributes"
+        }
+      },
+      "rclu_aliases": {
+        "title": "Name the exposed values",
+        "description": "Each value needs a unique Lua alias. Use up to 32 ASCII letters, digits or underscores and start with a letter or underscore.\n\n**Suggested reads**\n\n{preview}",
+        "data": {
+          "main_state": "Main state alias"
+        }
+      },
+      "rclu_script": {
+        "title": "Expose a script",
+        "description": "**{target}** · `HA.Action(\"{alias}\")`\n\nSelect or enter up to eight argument names in call order. Leave the response key empty to queue the script. A named response must return a number or boolean within 200 ms.",
+        "data": {
+          "alias": "Alias",
+          "arguments": "Arguments in order",
+          "response_key": "Response key"
+        }
+      },
+      "rclu_events": {
+        "title": "Event subscriptions",
+        "description": "Choose a controller to edit its subscriptions.{locked}",
+        "data": {
+          "controller": "Z-Wave controller"
+        }
+      },
+      "rclu_objects": {
+        "title": "Event subscriptions",
+        "description": "### {controller}",
+        "data": {
+          "subscriptions": "Subscribed devices"
+        },
+        "submit": "Save subscriptions"
       }
     },
     "progress": {
-      "check_updates_now": "Checking the interface catalog and device firmware…"
+      "check_updates_now": "Checking the interface catalog and device firmware…",
+      "rclu_discover": "Loading device inventory…"
     },
     "abort": {
       "no_firmware_checks": "Firmware checks are unavailable for the configured controllers.",
       "update_check_unavailable": "Load the Grenton integration to check for updates.",
-      "update_check_failed": "Could not check for updates."
+      "update_check_failed": "Could not check for updates.",
+      "rclu_no_controller": "No Z-Wave controller was found.",
+      "rclu_no_event_controller": "Allow a Z-Wave controller in Listener and controllers first.",
+      "rclu_changed": "Settings changed while you were editing. Open the options again.",
+      "rclu_other_entry": "Check for another active RCLU listener or duplicate controller names across Grenton entries.",
+      "rclu_unavailable": "Reload the integration and check the selected entity.",
+      "rclu_discovery": "Could not load the device inventory. Check the controller connection and the installed interface catalog.",
+      "rclu_event_policy_yaml": "YAML manages the event policy for every allowed Z-Wave controller."
+    },
+    "error": {
+      "rclu_locked": "This setting is managed by YAML.",
+      "rclu_settings": "Enter a valid LAN IPv4 address and select at least one controller to enable RCLU.",
+      "rclu_clear_first": "Remove this controller’s event subscriptions and wait for confirmation before revoking access.",
+      "rclu_select": "Select at least one available option.",
+      "rclu_alias": "Check for duplicate or reserved aliases and invalid names. Use up to 32 ASCII letters, digits and underscores. Do not start with a digit. Use up to eight distinct arguments.",
+      "rclu_missing": "Select an existing entity of the requested type.",
+      "rclu_choose_controller": "Choose a Z-Wave controller.",
+      "rclu_inventory_unavailable": "Device inventory is unavailable. Reopen this screen or go to Discover and configure devices → Run device discovery.",
+      "rclu_binding": "Check the catalog bindings and reduce the number or length of the attributes to fit one message."
     }
   },
   "services": {
+    "rclu_listener": {
+      "name": "Manage RCLU listener",
+      "description": "Control the RCLU listener. Requires administrator access.",
+      "fields": {
+        "command": {
+          "name": "Command",
+          "description": "Start or stop the listener, clear recent activity or log the current status."
+        },
+        "duration_minutes": {
+          "name": "Run time in minutes",
+          "description": "Applies to start only. Zero keeps the listener running until stopped or reloaded."
+        }
+      }
+    },
     "set_thermostat_schedule": {
       "name": "Set thermostat schedule",
       "description": "Replace the complete weekly thermostat schedule using its configured temperature limits. Preserves power, mode, heating/cooling direction and schedule metadata.",
@@ -668,6 +793,12 @@
           "locked": "locked",
           "unknown": "unknown"
         }
+      },
+      "rclu_status": {
+        "name": "Listener status"
+      },
+      "rclu_library_version": {
+        "name": "RCLU library version"
       },
       "clu_controller": {
         "name": "Controller"
@@ -813,7 +944,21 @@
         "name": "Maximum temperature"
       }
     },
+    "button": {
+      "rclu_start": {
+        "name": "Start listener"
+      },
+      "rclu_stop": {
+        "name": "Stop listener"
+      }
+    },
     "binary_sensor": {
+      "rclu_running": {
+        "name": "Listener"
+      },
+      "rclu_library_installed": {
+        "name": "RCLU library installed"
+      },
       "clu_connection": {
         "name": "Connection"
       },
@@ -823,7 +968,12 @@
     },
     "switch": {
       "clu_telnet_logging": {
-        "name": "Debug log capture"
+        "name": "Debug log capture",
+        "state_attributes": {
+          "reconnecting": {
+            "name": "Reconnecting"
+          }
+        }
       },
       "clu_debug_logging": {
         "name": "Debug mode"
@@ -839,6 +989,35 @@
     }
   },
   "selector": {
+    "flow_actions": {
+      "cancel": "Cancel"
+    },
+    "rclu_editor": {
+      "empty": "No device subscriptions yet.",
+      "add_devices": "Add devices",
+      "configure_events": "Configure events",
+      "add_events": "Add events",
+      "remove_device": "Remove device subscriptions",
+      "remove_event": "Remove event",
+      "yaml_locked": "Managed in YAML",
+      "device_type": "Device type",
+      "all_types": "All types",
+      "search_devices": "Search by name or ID",
+      "uncheck_device": "Uncheck a device to clear subscriptions added here.",
+      "no_matching_devices": "No matching devices.",
+      "no_available_devices": "No devices with editable events.",
+      "attributes": "Attributes (optional)",
+      "cancel": "Cancel",
+      "apply": "Apply",
+      "add_entity": "Add entity",
+      "add_script": "Add script",
+      "edit_share": "Edit alias",
+      "remove_share": "Remove alias",
+      "remove_share_confirm": "Select Continue to remove this alias.",
+      "continue_share": "Select Continue to choose what to expose.",
+      "empty_entities": "No exposed entities.",
+      "empty_scripts": "No exposed scripts."
+    },
     "firmware_catalog_interval": {
       "options": {
         "off": "Off",
@@ -1277,7 +1456,6 @@
       "elapsed": "Elapsed time",
       "cancel": "Cancel",
       "slat_elapsed": "Slat movement",
-      "travel_elapsed": "Shutter travel",
       "travel_elapsed_up": "Shutter travel up",
       "travel_elapsed_down": "Shutter travel down"
     },

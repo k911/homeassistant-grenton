@@ -10,7 +10,7 @@ from ..domain.api.clu_files import download_file
 from ..domain.api.interface_catalog import MAX_INTERFACE_FILE_BYTES
 from ..domain.clu import GrentonClu
 from ..domain.encryption import GrentonEncryption
-from ..domain.native_discovery import project_variables
+from ..domain.native_discovery import ProjectDeclarations, project_variables
 from ..dto.clu import GrentonCluDto
 from ..dto.encryption import GrentonEncryptionDto
 
@@ -34,9 +34,12 @@ async def async_read_clu_project(clu: GrentonClu, encryption: GrentonEncryption)
         return None
 
 
-def read_variable_inventory(clu: GrentonClu, source: bytes) -> CluVariableInventory | None:
+def read_variable_inventory(
+    clu: GrentonClu, source: bytes | ProjectDeclarations,
+) -> CluVariableInventory | None:
     try:
-        return {"sn": clu.serial_number, "variables": project_variables(source)}
+        variables = source.variables() if isinstance(source, ProjectDeclarations) else project_variables(source)
+        return {"sn": clu.serial_number, "variables": variables}
     except ValueError as error:
         _LOGGER.debug("Could not read variable declarations on CLU %s (%s)", clu.id, error)
         return None

@@ -158,7 +158,7 @@ def test_unchecked_tilt_support_uses_single_click_and_has_no_tilt_testing(tmp_pa
                 assert result['step_id'] == 'shutter_review'
                 assert result['description_placeholders']['configured_up_ms'] == '22000'
                 assert result['description_placeholders']['configured_down_ms'] == '21500'
-                assert set(ui_fields(result)) == {'total_ms'}
+                assert set(ui_fields(result)) == {'total_ms', 'grenton_cancel'}
                 result = await flow.async_step_shutter_review({'total_ms': 27321})
                 assert_widget_settings_saved(result)
                 before = list(commands)
@@ -378,7 +378,7 @@ def test_calibration_save_requires_attribute_10_readback_and_can_retry_without_a
                 await session.mark_tilt_started()
                 clock[0] = 127
                 result = await flow.async_step_shutter_stop_measurement()
-                assert set(ui_fields(result)) == {'timings'}
+                assert set(ui_fields(result)) == {'timings', 'grenton_cancel'}
                 submitted = result['data_schema']({})
                 original = coord.execute_action.side_effect
                 async def ignore_timeout_write(action, **kwargs):
@@ -423,7 +423,8 @@ def test_direction_dialog_configures_tilt_support_and_timeout_without_moving(tmp
             fields = list(ui_fields(result).values())
             add_visible_conditions_to_serialized_schema(result['data_schema'], fields)
             by_name = {field['name']: field for field in fields}
-            assert set(by_name) == {'direction', 'limit_up_ms', 'limit_down_ms', 'tilt_enabled', 'lamel_move_timeout'}
+            assert set(by_name) == {'direction', 'limit_up_ms', 'limit_down_ms', 'tilt_enabled',
+                                    'lamel_move_timeout', 'grenton_cancel'}
             assert by_name['lamel_move_timeout']['visible'] == {'field': 'tilt_enabled', 'value': True}
             for selected, expected_time in (('up', 22000), ('down', 21500)):
                 assert by_name[f'limit_{selected}_ms']['visible'] == {'field': 'direction', 'value': selected}

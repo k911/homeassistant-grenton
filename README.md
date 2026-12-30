@@ -4,7 +4,7 @@
 
 [![GitHub release](https://img.shields.io/github/v/release/k911/homeassistant-grenton?style=for-the-badge)](https://github.com/k911/homeassistant-grenton/releases)
 
-Control Grenton lights, switches, shutters and thermostats in Home Assistant. Import widgets from a Grenton Object Manager mobile interface and choose which supported TF-BUS and Z-WAVE modules to add from your CLUs.
+Control Grenton lights, switches, shutters and thermostats in Home Assistant. Import widgets from a Grenton Object Manager mobile interface and choose which supported TF-BUS, Z-Wave and One Wire devices to add from your CLUs.
 
 ![Home Assistant dashboard with Grenton lights, multisensor readings and a door contact](assets/dashboard.png)
 
@@ -37,7 +37,7 @@ After an update, restart Home Assistant and refresh the browser to load the upda
 
 1. If setup did not open after installation, go to **Settings → Devices & services → Add integration** and search for **Grenton**.
 2. Enter the Object Manager IP address, port (default **9998**), and mobile-interface PIN.
-3. If setup finds supported TF-BUS or Z-WAVE modules, choose which ones to add on **Select physical devices**.
+3. If setup finds supported physical devices, choose which ones to add on **Select physical devices**.
 
 Expand the Grenton entry under **Settings → Devices & services** to see two groups.
 
@@ -48,11 +48,11 @@ If you change widgets or their bindings in Object Manager, use **⋮ → Reconfi
 
 ## Discover physical devices
 
-From the Grenton integration page, choose **Discover and configure devices → Run devices discovery**. The checklist shows modules with at least one supported native entity, including modules whose entities are all disabled. Select the modules you want Home Assistant to use.
+From the Grenton integration page, choose **Discover and configure devices → Configure devices** to open the cached device list. Choose **Run device discovery** to refresh it. The checklist shows devices with at least one supported native entity, including those whose entities are all disabled.
 
-Uncheck a module to disable it. Turn on **Remove deselected devices** before saving to remove unchecked modules and their entities from Home Assistant.
+**Remove deselected devices** is on by default. Saving removes every unchecked device shown in the list and its entities from Home Assistant, including devices that were already unchecked. Turn the option off before saving to keep unchecked devices disabled.
 
-Discovery reads `CONFIG.JSON` and `OM.LUA` using the saved CLU connection and can run without the Object Manager PIN. Grenton keeps the saved selection for an unreachable CLU. When the interface catalog cannot be downloaded and no cached copy exists, setup shows a warning and continues with widgets and controllers.
+Grenton reads `CONFIG.JSON` and `OM.LUA` in the background when the integration starts and after a detected CLU restart. Physical discovery and RCLU share this inventory. Supported One Wire sensors declared only in the CLU project expose read-only attributes. Grenton keeps the saved selection for an unreachable CLU. When the interface catalog cannot be downloaded and no cached copy exists, setup shows a warning and continues with widgets and controllers.
 
 Module names include the catalog model when available, as in `TF-BUS IO_MODULE_DIN_8 330010841`. A matched module exposes readable attributes as sensors and verified writable attributes as switches, numbers or selects. Optional attributes start disabled. For newer TF-BUS hardware revisions, discovery can use the newest matching descriptor for the same hardware type, firmware type and firmware API.
 
@@ -135,7 +135,7 @@ Choose **Discover and configure devices → Configure CLU** and select a control
 - **Connection and polling** changes its polling interval, which defaults to 60 seconds. Temperatures and Gate HTTP values use polling. Other supported values use realtime updates where possible. Shorter polling intervals increase network traffic.
 - **Edit variables** changes the display name, type and read mode of a discovered variable. Booleans appear as switches. Other types appear as sensors. Enable new variables from Home Assistant's entity settings when you need them.
 
-The integration reads variable declarations from each CLU's Object Manager project. Use **Run devices discovery** after changing the project to refresh the list.
+The integration reads variable declarations from each CLU's Object Manager project. Use **Run device discovery** after changing the project to refresh the list.
 
 Leave **Initial subscription ID** at its default unless troubleshooting a subscription conflict. Each controller has its own polling and subscription settings.
 
@@ -160,19 +160,25 @@ For troubleshooting, supported controllers provide these optional switches:
 | **Debug mode** | Enables native DEBUG logging; turning it off disables native logging. |
 | **Debug log capture** | Enables DEBUG logging and streams CLU output into Home Assistant's full logs. |
 
-Only one Telnet client can listen to a CLU at a time. Close Object Manager's or the CLI's log listener before enabling **Debug log capture**. Capture starts off after every Home Assistant restart or integration reload. Turning it off closes the stream but leaves native DEBUG enabled; turn off **Debug mode** separately when finished.
+Only one Telnet client can listen to a CLU at a time. Close Object Manager's or the CLI's log listener before enabling **Debug log capture**. When an active stream disconnects, including during a CLU restart, capture shows **Reconnecting** and retries for up to 60 seconds. Turning capture off cancels retries and closes the stream. Use **Debug mode** to turn off native logging.
+
+If you enabled **Debug mode** on its own, Home Assistant restores it after detecting a CLU restart. Capture and automatic recovery apply for the current integration session.
 
 Home Assistant logs an uptime-based warning when it detects a restart. The **Last restart** sensor includes the detection time and observed uptime.
+
+## RCLU (experimental)
+
+For CLU Z-Wave, open **Grenton → Configure → RCLU (experimental)** to select controllers, subscribe to physical object events, and expose Home Assistant states, attributes and scripts. Settings defined in YAML appear as read-only. Install the companion Lua library once on each controller. See the [RCLU setup guide](docs/rclu.md).
 
 ## Troubleshooting
 
 - **Cannot connect:** check Object Manager's address, port and PIN, and connectivity from Home Assistant to the Grenton network.
 - **Missing widget**. Check that the widget appears in the mobile interface, then run **Reconfigure**. A legacy `ROLLER_SHUTTER` widget has different support from `ROLLER_SHUTTER_V3`.
-- **Missing physical module**. Run **Discover and configure devices → Run devices discovery**. Check for an interface catalog update if a reachable module is absent from the list.
+- **Missing physical module**. Run **Discover and configure devices → Run device discovery**. Check for an interface catalog update if a reachable module is absent from the list.
 - **Old dialogs or missing settings after an update:** confirm the installed integration version, fully restart Home Assistant, then refresh the browser.
 - **States update slowly:** inspect the CLU's Connection diagnostics and polling interval. Temperature and HTTP Gate values use polling. Repeated failed reads can make entities unavailable.
 - **Settings fail to save:** complete the dialog and check **Settings → System → Logs**. Device writes are checked by reading back the result; a failed multi-setting save can leave partial changes, so reopen configuration to inspect current values.
-- **Telnet capture fails:** close other log clients, then enable the capture switch again. Disconnected streams do not reconnect automatically.
+- **Telnet capture fails or recovery times out:** close other log clients, then enable the capture switch again.
 
 ## Security and privacy
 

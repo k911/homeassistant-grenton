@@ -17,6 +17,7 @@ from custom_components.homeassistant_grenton.entities.clu.clu_diagnostics import
     CluTelnetLoggingSwitch,
 )
 from custom_components.homeassistant_grenton.entities.clu.clu_state import (
+    GrentonCluDebugLogging,
     clu_entities,
 )
 from custom_components.homeassistant_grenton.integration_config import RuntimeData
@@ -28,6 +29,7 @@ from custom_components.homeassistant_grenton.telnet_logging import (
 )
 
 TRANSPORT = "custom_components.homeassistant_grenton.domain.api.telnet"
+CAPTURE = "custom_components.homeassistant_grenton.telnet_logging"
 
 
 async def fixture(tmp_path, prefixes=("221",)):
@@ -211,47 +213,156 @@ def test_unconfirmed_debug_does_not_open_telnet(tmp_path, result):
 
 
 @pytest.mark.parametrize("reset", [False, True])
-def test_disconnected_stream_switches_off_and_can_be_started_manually(
-    tmp_path,
-    caplog,
-    reset,
-):
+def test_disconnected_stream_reapplies_debug_and_resumes_capture(tmp_path, caplog, reset):
     async def run():
-        hass, _entry, clus, coord, switches = await fixture(tmp_path)
+        hass, entry, clus, coord, switches = await fixture(tmp_path)
+        switch = switches[0]
+        api = coord._apis[clus[0].id]
         first, writer = connection()
+        rejected, rejected_writer = connection()
         second, next_writer = connection()
         first.feed_data(b"\xff\xfd\x00")
-        second.feed_data(b"\xff\xfd\x00")
+        rejected.feed_eof()
+        reconnecting = asyncio.Event()
+        reader = second.read
+
+        async def read(size):
+            reconnecting.set()
+            return await reader(size)
+
+        second.read = read
+        connect = AsyncMock(
+            side_effect=[(first, writer), (rejected, rejected_writer), (second, next_writer)]
+        )
+        api.execute_action.side_effect = [True, False, True, True]
+        platforms = await register_platforms(hass, entry)
         try:
-            with patch(
-                f"{TRANSPORT}.asyncio.open_connection",
-                AsyncMock(side_effect=[(first, writer), (second, next_writer)]),
-            ) as connect:
-                await switches[0].async_turn_on()
-                task = coord.telnet_logs._tasks[clus[0].id]
+            with (
+                patch(f"{TRANSPORT}.asyncio.open_connection", connect),
+                patch(f"{CAPTURE}.DEBUG_RETRY_INTERVAL", 0),
+            ):
+                await switch.async_turn_on()
                 if reset:
                     first.set_exception(ConnectionResetError("restarted"))
                 else:
                     first.feed_eof()
-                await task
-                assert not switches[0].is_on
-                connect.assert_awaited_once()
-                assert (
-                    len(
-                        [
-                            r
-                            for r in caplog.records
-                            if "Telnet logging stopped" in r.message
-                        ]
+                await asyncio.wait_for(reconnecting.wait(), 1)
+                state = hass.states.get(switch.entity_id)
+                assert state.state == "on"
+                assert state.attributes["reconnecting"]
+                await switch.async_turn_on()
+                assert connect.await_count == 3
+                assert api.execute_action.await_count == 4
+                for call in api.execute_action.await_args_list:
+                    assert GrentonCluApiActionRequest.from_action(call.args[0]).payload.endswith(
+                        ":set(31,4)"
                     )
-                    == 1
-                )
-                await switches[0].async_turn_on()
-                assert switches[0].is_on and connect.await_count == 2
+
+                second.feed_data(b"\xff\xfd\x00[WARNING] after restart\r\n")
+                await settle()
+                assert switch.is_on
+                assert not hass.states.get(switch.entity_id).attributes["reconnecting"]
+                assert "after restart" in caplog.text
                 await coord.async_shutdown()
-                assert not switches[0].is_on
+                assert not switch.is_on
+                writer.close.assert_called_once()
+                rejected_writer.close.assert_called_once()
+                next_writer.close.assert_called_once()
+        finally:
+            for platform in platforms:
+                await platform.async_reset()
+            await coord.async_shutdown()
+            await hass.async_stop()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("finish", ["timeout", "turn_off", "shutdown"])
+def test_recovery_closes_pending_telnet_and_turns_capture_off(tmp_path, caplog, finish):
+    async def run():
+        hass, _entry, clus, coord, switches = await fixture(tmp_path)
+        clu, switch = clus[0], switches[0]
+        first, writer = connection()
+        second, next_writer = connection()
+        first.feed_data(b"\xff\xfd\x00")
+        in_handshake = asyncio.Event()
+        read = second.read
+
+        async def blocked_read(size):
+            in_handshake.set()
+            return await read(size)
+
+        second.read = blocked_read
+        connect = AsyncMock(side_effect=[(first, writer), (second, next_writer)])
+        try:
+            with (
+                patch(f"{TRANSPORT}.asyncio.open_connection", connect),
+                patch(f"{CAPTURE}.DEBUG_RECOVERY_TIMEOUT", 0.1 if finish == "timeout" else 60),
+                patch(f"{CAPTURE}.DEBUG_RETRY_INTERVAL", 0),
+            ):
+                await switch.async_turn_on()
+                task = coord.telnet_logs._tasks[clu.id]
+                first.feed_eof()
+                await asyncio.wait_for(in_handshake.wait(), 1)
+                assert switch.is_on
+                assert switch.extra_state_attributes["reconnecting"]
+
+                if finish == "turn_off":
+                    await switch.async_turn_off()
+                elif finish == "shutdown":
+                    await coord.async_shutdown()
+                else:
+                    await asyncio.wait_for(task, 1)
+                    assert "Telnet logging did not reconnect" in caplog.text
+                assert not switch.is_on
+                assert not switch.extra_state_attributes["reconnecting"]
+                assert not coord.telnet_logs._tasks
+                assert connect.await_count == 2
                 writer.close.assert_called_once()
                 next_writer.close.assert_called_once()
+        finally:
+            await coord.async_shutdown()
+            await hass.async_stop()
+
+    asyncio.run(run())
+
+
+def test_reconnect_respects_explicit_debug_mode_off(tmp_path):
+    async def run():
+        hass, entry, clus, coord, switches = await fixture(tmp_path)
+        switch = switches[0]
+        debug = next(
+            entity for entity in entry.runtime_data.clu_entities
+            if isinstance(entity, GrentonCluDebugLogging)
+        )
+        api = coord._apis[clus[0].id]
+        first, writer = connection()
+        second, next_writer = connection()
+        first.feed_data(b"\xff\xfd\x00")
+        reconnecting = asyncio.Event()
+
+        async def open_connection(*args):
+            if first.at_eof():
+                reconnecting.set()
+                return second, next_writer
+            return first, writer
+
+        try:
+            with (
+                patch(f"{TRANSPORT}.asyncio.open_connection", AsyncMock(side_effect=open_connection)),
+                patch(f"{CAPTURE}.DEBUG_RETRY_INTERVAL", 0),
+            ):
+                await switch.async_turn_on()
+                api.poll_component_states.return_value = [0]
+                await debug.async_turn_off()
+                first.feed_eof()
+                await asyncio.wait_for(reconnecting.wait(), 1)
+                second.feed_data(b"\xff\xfd\x00")
+                await settle()
+                assert not debug.is_on
+                assert switch.is_on
+                assert not switch.extra_state_attributes["reconnecting"]
+                assert api.execute_action.await_count == 2
         finally:
             await coord.async_shutdown()
             await hass.async_stop()

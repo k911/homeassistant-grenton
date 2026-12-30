@@ -31,9 +31,6 @@ from custom_components.homeassistant_grenton.domain.api.clu_messages.action impo
 )
 from custom_components.homeassistant_grenton.domain.clu import GrentonClu
 from custom_components.homeassistant_grenton.entities.clu.clu import GrentonCluEntity
-from custom_components.homeassistant_grenton.domain.scene_arguments import (
-    arguments_to_ui,
-)
 from custom_components.homeassistant_grenton.integration_config import RuntimeData
 from custom_components.homeassistant_grenton.sensor import (
     async_setup_entry as setup_sensors,
@@ -61,6 +58,7 @@ def make_coordinator(entry, clus):
     return SimpleNamespace(
         config_entry=entry,
         clus=clus,
+        _apis={},
         last_update_success=True,
         async_add_listener=Mock(return_value=Mock()),
         async_setup=AsyncMock(),
@@ -146,16 +144,14 @@ def test_discovered_clu_devices_and_real_entity_device_target_routing(tmp_path):
             "run_script",
             {
                 "script": "Evening",
-                "arguments": arguments_to_ui(
-                    [
-                        {"type": "string", "value": 'room "A"'},
-                        {"type": "number", "value": 0},
-                        {"type": "float", "value": 0.75},
-                        {"type": "boolean", "value": False},
-                        {"type": "nil", "value": None},
-                        {"type": "lua", "value": "other.value"},
-                    ]
-                ),
+                "arguments": [
+                    {"argument": {"active_choice": "string", "string": 'room "A"'}},
+                    {"argument": {"active_choice": "number", "number": 0}},
+                    {"argument": {"active_choice": "float", "float": 0.75}},
+                    {"argument": {"active_choice": "boolean", "boolean": False}},
+                    {"argument": {"active_choice": "nil", "nil": "nil"}},
+                    {"argument": {"active_choice": "lua", "lua": "other.value"}},
+                ],
             },
             target={"entity_id": entity.entity_id},
             blocking=True,
@@ -368,7 +364,7 @@ def test_invalid_script_calls_are_rejected(data):
 def test_script_action_editor_and_translations(language):
     component = Path(__file__).parents[1] / "custom_components/homeassistant_grenton"
     services = yaml.safe_load((component / "services.yaml").read_text())
-    assert set(services) == {"run_script", "run_scene", "set_thermostat_schedule"}
+    assert set(services) == {"run_script", "run_scene", "set_thermostat_schedule", "rclu_listener"}
     metadata = services["run_script"]
     selector.TargetSelector(metadata["target"])
     arguments_selector = selector.selector(metadata["fields"]["arguments"]["selector"])
@@ -382,7 +378,7 @@ def test_script_action_editor_and_translations(language):
         {"type": "float", "value": 0.75}
     ]
     translations = json.loads((component / f"translations/{language}.json").read_text())
-    assert set(translations["services"]) == {"run_script", "run_scene", "set_thermostat_schedule"}
+    assert set(translations["services"]) == {"run_script", "run_scene", "set_thermostat_schedule", "rclu_listener"}
     assert set(translations["services"]["run_script"]["fields"]) == {
         "script",
         "arguments",

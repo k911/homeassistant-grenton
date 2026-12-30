@@ -63,8 +63,8 @@ async def open_settings(tmp_path, options=None, runtime=None, *, zwave=False, cl
     entry = make_entry(
         interface={
             "clus": [
-                {"id": "clu1", "name": "Main", "serialNumber": "221000921" if zwave else "unknown"},
-                {"id": "clu2", "name": "Gate", "serialNumber": "521000922"},
+                {"id": "clu1", "name": "Main", "serialNumber": "221000001" if zwave else "unknown"},
+                {"id": "clu2", "name": "Gate", "serialNumber": "521000002"},
             ]
         }
     )

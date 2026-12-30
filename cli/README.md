@@ -451,8 +451,8 @@ grenton fetch-values --clu CLU_Z_WAVE_1 \
   --attribute CLU1.2 --attribute CLU1.31 --output json
 
 grenton fetch-values --clu CLU_GATE_HTTP_1 \
-  --attribute CLU521000922.0 --attribute CLU521000922.23 \
-  --attribute CLU521000922.26 --output json
+  --attribute CLU521000002.0 --attribute CLU521000002.23 \
+  --attribute CLU521000002.26 --output json
 ```
 
 Repeat `--attribute OBJECT.INDEX` or `--variable NAME` as needed. For a safe

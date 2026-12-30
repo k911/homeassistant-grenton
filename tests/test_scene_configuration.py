@@ -207,7 +207,7 @@ def test_all_settings_and_dynamic_typed_argument_controls_share_one_dialog(
             result = await flow.async_step_entity_list({"entity": entity.entity_id})
             assert result["step_id"] == "configure_scene_action"
             fields = ui_fields(result)
-            assert set(fields) == {"action"}
+            assert set(fields) == {"action", "grenton_cancel"}
             assert fields["action"]["selector"]["grenton_scene"]["clus"] == [
                 {"value": "clu1", "label": "Main CLU (clu1)"},
                 {"value": "clu2", "label": "Other CLU (clu2)"},
@@ -695,7 +695,7 @@ def test_scene_editor_controls_have_translations(coordinator, language):
         )
     assert set(
         translations["config_subentries"][WIDGETS]["step"]["configure_scene_action"]["data"]
-    ) == set(fields)
+    ) == set(fields) - {"grenton_cancel"}
     assert set(translations["selector"]["scene_call_types"]["options"]) == {
         "SCRIPT",
         "METHOD",

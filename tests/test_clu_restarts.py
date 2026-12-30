@@ -14,6 +14,7 @@ from custom_components.homeassistant_grenton.entities.clu.clu_diagnostics import
     connection_diagnostics,
 )
 from custom_components.homeassistant_grenton.entities.clu.clu_state import (
+    GrentonCluDebugLogging,
     GrentonCluUptime,
 )
 from custom_components.homeassistant_grenton.restarts import CluRestartMonitor
@@ -154,6 +155,45 @@ def test_legacy_capture_setting_only_records_restart_evidence(tmp_path, caplog):
         }
         await coord.async_shutdown()
         await hass.async_stop()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("debug_enabled", [True, False])
+def test_restart_restores_standalone_debug_only_when_requested(tmp_path, debug_enabled):
+    async def run():
+        hass, _entry, clu, coord = await fixture(tmp_path)
+        switch = GrentonCluDebugLogging(coord, clu)
+        api = coord._apis[clu.id]
+        api.execute_action = AsyncMock(return_value=True)
+        api.poll_component_states = AsyncMock(return_value=[4])
+        uptime = GrentonCluStateAttributeKey(clu.id, "0")
+        try:
+            await switch.async_turn_on()
+            await coord._process_report(clu.id, [uptime], [5])
+            assert not coord._debug_restore_tasks
+            await coord._process_report(clu.id, [uptime], [500])
+            if not debug_enabled:
+                api.poll_component_states.return_value = [0]
+                await switch.async_turn_off()
+            api.execute_action.reset_mock()
+            api.execute_action.side_effect = [False, True]
+
+            with patch("custom_components.homeassistant_grenton.coordinator.DEBUG_RETRY_INTERVAL", 0):
+                await coord._process_report(clu.id, [uptime], [10])
+                await coord._process_report(clu.id, [uptime], [11])
+                if debug_enabled:
+                    await asyncio.wait_for(coord._debug_restore_tasks[clu.id], 1)
+                    assert api.execute_action.await_count == 2
+                    assert switch.is_on
+                else:
+                    api.execute_action.assert_not_awaited()
+                    assert not switch.is_on
+                assert not coord._debug_restore_tasks
+                assert not coord.telnet_logs.is_on(clu.id)
+        finally:
+            await coord.async_shutdown()
+            await hass.async_stop()
 
     asyncio.run(run())
 

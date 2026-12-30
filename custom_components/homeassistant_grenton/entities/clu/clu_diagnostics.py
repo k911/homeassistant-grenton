@@ -112,6 +112,10 @@ class CluTelnetLoggingSwitch(CluConnectionDiagnostic, SwitchEntity):
     def is_on(self) -> bool:
         return self.coordinator.telnet_logs.is_on(self.clu.id)
 
+    @property
+    def extra_state_attributes(self) -> dict[str, bool]:
+        return {"reconnecting": self.coordinator.telnet_logs.is_reconnecting(self.clu.id)}
+
     async def async_turn_on(self, **kwargs) -> None:
         await self.coordinator.telnet_logs.async_start(self.clu.id)
 

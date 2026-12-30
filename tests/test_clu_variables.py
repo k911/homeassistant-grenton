@@ -95,7 +95,7 @@ async def open_clu_variables(manager, entry, *, source=SOURCE_RECONFIGURE):
     """Manage variables through the Devices menu's Configure CLU action."""
     form = await open_subentry(manager, entry, PHYSICAL, source=source)
     assert form["step_id"] == "manage"
-    assert form["menu_options"] == ["discover_devices", "clu_read_settings"]
+    assert form["menu_options"] == ["configure_devices", "discover_devices", "clu_read_settings"]
     form = await manager.async_configure(
         form["flow_id"], {"next_step_id": "clu_read_settings"}
     )
@@ -197,7 +197,7 @@ def test_native_clu_edit_discovered_variables_and_preserve_existing_options(tmp_
         manager = configure_subentry_manager(hass, entry)
         initial = await open_clu_variables(manager, entry)
         assert initial["step_id"] == "clu_variables"
-        assert set(fields(initial)) == {"variable_id"}
+        assert set(fields(initial)) == {"variable_id", "grenton_cancel"}
         options = fields(initial)["variable_id"]["selector"]["select"]["options"]
         assert {item["value"] for item in options} == {
             "saved_id", "project_OfficeTemperature", "project_Status", "project_Counter", "project_Payload",
@@ -330,7 +330,7 @@ def test_variable_read_policy_on_load_and_stale_polled_values(
         set_options(entry, {"clu_variables": {"clu1": {"value": config}}})
         hass = await make_hass(tmp_path, [entry])
         clu = make_clu("clu1")
-        clu.serial_number = "521000921" if http_gate else "221000921"
+        clu.serial_number = "521000001" if http_gate else "221000001"
         coord = coordinator(hass, entry, [clu])
         entity = custom_variable_entities(coord, clu)[0]
         key = coord._state_key(entity.state_object)

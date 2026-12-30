@@ -6,6 +6,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
+from typing import Literal
 
 from homeassistant.exceptions import HomeAssistantError
 
@@ -17,6 +18,8 @@ _LOGGER = logging.getLogger(__name__)
 LOG_LOGGER_NAME = f"{__package__}.clu_logs"
 _CLU_LOGGER = logging.getLogger(LOG_LOGGER_NAME)
 MAX_LINE_LENGTH = 4096
+DEBUG_RECOVERY_TIMEOUT = 60
+DEBUG_RETRY_INTERVAL = 2
 _SEVERITY = re.compile(
     r"^(?:(?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\s+)?"
     r"\[(DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL)\](?:\s|$)"
@@ -65,24 +68,27 @@ class CluLogLines:
 
 
 class CluTelnetLogging:
-    """A switch is on only for a negotiated session; failures never retry forever."""
+    """Keep capture enabled through brief interruptions of an established stream."""
 
     def __init__(
         self,
         clus: list[GrentonClu],
-        enable_debug: Callable[[str], Awaitable[None]],
+        prepare_capture: Callable[[str, bool], Awaitable[None]],
         notify: Callable[[str], None],
     ) -> None:
         self.clus = {clu.id: clu for clu in clus}
-        self.enable_debug = enable_debug
+        self.prepare_capture = prepare_capture
         self.notify = notify
         self._locks = {clu.id: asyncio.Lock() for clu in clus}
         self._tasks: dict[str, asyncio.Task] = {}
-        self._active: set[str] = set()
+        self._status: dict[str, Literal["connected", "reconnecting"]] = {}
         self._stopping = False
 
     def is_on(self, clu_id: str) -> bool:
-        return clu_id in self._active
+        return clu_id in self._status
+
+    def is_reconnecting(self, clu_id: str) -> bool:
+        return self._status.get(clu_id) == "reconnecting"
 
     async def async_start(self, clu_id: str) -> None:
         async with self._locks[clu_id]:
@@ -137,43 +143,80 @@ class CluTelnetLogging:
                 raise HomeAssistantError(message) from error
 
     async def _listen(self, clu: GrentonClu, ready: asyncio.Future) -> None:
+        loop = asyncio.get_running_loop()
+        deadline: float | None = None
+        timeout: asyncio.Timeout
+
+        def accepted() -> None:
+            nonlocal deadline
+            timeout.reschedule(None)
+            if deadline is not None:
+                _LOGGER.info("[%s] Telnet logging resumed", clu.name)
+            deadline = None
+            self._status[clu.id] = "connected"
+            if not ready.done():
+                ready.set_result(None)
+            self.notify(clu.id)
+
+        try:
+            while True:
+                timeout = asyncio.timeout_at(deadline)
+                try:
+                    async with timeout:
+                        if deadline is not None:
+                            await asyncio.sleep(DEBUG_RETRY_INTERVAL)
+                        await self.prepare_capture(clu.id, deadline is not None)
+                        await self._stream(clu, accepted)
+                        raise ConnectionError("CLU closed the Telnet stream")
+                except (OSError, HomeAssistantError) as error:
+                    if not ready.done():
+                        raise
+                    if timeout.expired():
+                        _LOGGER.warning(
+                            "[%s] Telnet logging did not reconnect within %s seconds. "
+                            "Check for another Telnet listener and enable capture again.",
+                            clu.name,
+                            DEBUG_RECOVERY_TIMEOUT,
+                        )
+                        return
+                    if deadline is None:
+                        deadline = loop.time() + DEBUG_RECOVERY_TIMEOUT
+                        self._status[clu.id] = "reconnecting"
+                        _LOGGER.warning(
+                            "[%s] Telnet logging disconnected: %s. Retrying for up to %s seconds.",
+                            clu.name,
+                            error,
+                            DEBUG_RECOVERY_TIMEOUT,
+                        )
+                        self.notify(clu.id)
+        except Exception as error:  # noqa: BLE001 - contain background failures
+            if not ready.done():
+                ready.set_exception(error)
+            else:
+                _LOGGER.exception("[%s] Telnet logging stopped", clu.name)
+        finally:
+            self._status.pop(clu.id, None)
+            if not ready.done():
+                ready.cancel()
+            self.notify(clu.id)
+
+    async def _stream(self, clu: GrentonClu, accepted: Callable[[], None]) -> None:
         lines = CluLogLines(clu)
         owner = object()
         connected = False
 
-        def accepted() -> None:
+        def on_connected() -> None:
             nonlocal connected
             connected = True
             _enable_logger(owner)
-            self._active.add(clu.id)
-            ready.set_result(None)
-            self.notify(clu.id)
+            accepted()
 
         try:
-            # Match the CLI: native verbosity must be enabled before connecting.
-            await self.enable_debug(clu.id)
-            await stream_logs(clu.ip, emit=lines.feed, on_connected=accepted)
-            raise ConnectionError("CLU closed the Telnet stream")
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:  # noqa: BLE001 - surface startup errors and contain background failures
-            if not ready.done():
-                ready.set_exception(error)
-            elif not self._stopping:
-                _LOGGER.warning(
-                    "[%s] Telnet logging stopped: %s. The switch is now off; "
-                    "enable it again to reconnect.",
-                    clu.name,
-                    error,
-                )
+            await stream_logs(clu.ip, emit=lines.feed, on_connected=on_connected)
         finally:
             lines.flush()
             if connected:
                 _release_logger(owner)
-            self._active.discard(clu.id)
-            if not ready.done():
-                ready.cancel()
-            self.notify(clu.id)
 
     async def async_stop(self, clu_id: str) -> None:
         if task := self._tasks.get(clu_id):

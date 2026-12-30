@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Literal, TypedDict
 
+from .const import DOMAIN
 from .domain.device_types import attribute_index
 from .state import GrentonCluStateAttributeKey
 
 _LOGGER = logging.getLogger(__name__)
 FETCH_ALLOWANCE = 5
+
+
+def clu_restart_signal(entry_id: str) -> str:
+    return f"{DOMAIN}_clu_restart_{entry_id}"
 
 
 @dataclass
@@ -53,9 +59,12 @@ def _uptime(value) -> int | None:
 class CluRestartMonitor:
     """Keep uptime baselines and restart observations in memory."""
 
-    def __init__(self, clus, intervals):
+    def __init__(
+        self, clus, intervals, on_restart: Callable[[str], None] | None = None
+    ):
         self.clus = {clu.id: clu for clu in clus}
         self.intervals = intervals
+        self._on_restart = on_restart
         self.records = {clu.id: RestartRecord() for clu in clus}
         self.last_uptime: dict[str, int] = {}
         self._last_observed: dict[str, tuple[float, datetime]] = {}
@@ -131,3 +140,5 @@ class CluRestartMonitor:
             seconds,
             boot.isoformat(),
         )
+        if previous is not None and self._on_restart is not None:
+            self._on_restart(clu_id)

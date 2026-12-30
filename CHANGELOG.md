@@ -1,5 +1,27 @@
 # Release notes
 
+## 0.6.0
+
+Requires Home Assistant **2026.11.0 or newer**. Restart Home Assistant and refresh your browser after updating.
+
+### RCLU (experimental)
+
+- Set up RCLU for CLU Z-Wave under **Grenton → Configure → RCLU (experimental)**. See the listener ports, search for devices to subscribe to their events, preview exposed entity values, and choose which scripts controllers may run. Edit YAML-managed settings under `grenton.rclu` in `configuration.yaml`.
+- Allowed controllers can send device events, read exposed Home Assistant states and attributes, and run exposed scripts that can return a number or a boolean. The `HA_RCLU` device shows listener status and start and stop controls. Administrators can also use `grenton.rclu_listener`.
+- Grenton reports the **HAIntegrationLib** version and installation status on each controller. It syncs event subscriptions at listener startup and after controller restarts. Install the companion Lua library by following the [RCLU setup guide](docs/rclu.md).
+
+### Physical device discovery
+
+- Open **Configure devices** to use the cached device list, or choose **Run device discovery** to refresh it. Grenton builds the inventory in the background at startup and after a detected CLU restart. Both device discovery and RCLU use this list, which includes supported One Wire sensors declared in the controller project.
+- **Remove deselected devices** is now on by default. Saving removes unchecked devices shown in the list and their entities from Home Assistant, including devices that were already unchecked. Turn the option off before saving to keep those devices disabled.
+
+### Diagnostics and Telnet logging
+
+- Keep **Debug log capture** active across disconnects and CLU restarts: the switch remains on, reports `reconnecting`, and retries for up to 60 seconds while confirming native DEBUG before opening Telnet. Turning capture off cancels retries and closes the stream.
+- Restore **Debug mode** after a detected CLU restart when it was enabled through Home Assistant during the current integration session.
+
+[Full changelog](https://github.com/k911/homeassistant-grenton/compare/0.5.1...0.6.0)
+
 ## 0.5.1
 
 Requires Home Assistant **2026.11.0 or newer**. Restart Home Assistant after updating.

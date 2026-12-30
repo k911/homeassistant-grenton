@@ -23,7 +23,7 @@ SOURCE = b'''mm_330010841 = OBJECT:new(2, 0x13ab90d9, 0x1e, "13ab90d9") -- 33001
  DOU7000 = OBJECT:new(4, mm_330010842, 4, "DOU7000")
 '''
 INVENTORY = {
-    "sn": 221003443,
+    "sn": 221000001,
     "tfbusDevices": [{
         "sn": 330010841, "hwType": 30, "hwVer": 1,
         "fwType": 2, "fwApiVer": 2, "fwVer": "2.0.2", "status": "OK",
@@ -105,7 +105,7 @@ def test_discover_command_joins_the_two_clu_files_and_native_interface(
     (tmp_path / "module_wrong_revision.xml").write_text(CATALOG.replace("hwVer=0x1", "hwVer=0x2"))
     config = tmp_path / "grenton_cli.config.yaml"
     config.touch()
-    clu = SimpleNamespace(serial_number="221003443", name="CLU_Z_WAVE_1")
+    clu = SimpleNamespace(serial_number="221000001", name="CLU_Z_WAVE_1")
     encryption = object()
     args = create_parser().parse_args([
         "discover", "device", selector, target, "--config", str(config),
@@ -168,7 +168,7 @@ def test_discover_command_joins_the_two_clu_files_and_native_interface(
 
 
 def test_serial_lookup_without_objects_only_reads_inventory():
-    clu = SimpleNamespace(serial_number="221003443", name="CLU_Z_WAVE_1")
+    clu = SimpleNamespace(serial_number="221000001", name="CLU_Z_WAVE_1")
     encryption = object()
     with patch(
         "grenton_cli.object_discovery.download_file", AsyncMock(return_value=json.dumps(INVENTORY).encode())
@@ -186,7 +186,7 @@ def test_serial_lookup_without_objects_only_reads_inventory():
 def test_discovery_names_hardware_without_a_compatible_object_interface(tmp_path, selection):
     (tmp_path / "module_revision_1.xml").write_text(CATALOG)
     inventory = {**INVENTORY, "tfbusDevices": [{**INVENTORY["tfbusDevices"][0], "fwApiVer": 3}]}
-    clu = SimpleNamespace(serial_number="221003443", name="Custom CLU")
+    clu = SimpleNamespace(serial_number="221000001", name="Custom CLU")
     args = create_parser().parse_args([
         "discover", *selection, "--catalog", str(tmp_path), "--all-objects",
     ])
@@ -205,7 +205,7 @@ def test_bulk_discovery_reads_each_file_once_and_groups_objects(tmp_path, capsys
     (tmp_path / "module_exact.xml").write_text(CATALOG)
     config = tmp_path / "grenton_cli.config.yaml"
     config.touch()
-    clu = SimpleNamespace(serial_number="221003443", name="Custom CLU")
+    clu = SimpleNamespace(serial_number="221000001", name="Custom CLU")
     encryption = object()
     args = create_parser().parse_args([
         "discover", "devices", "--clu", clu.name, "--config", str(config),
@@ -245,7 +245,7 @@ def test_bulk_discovery_reads_each_file_once_and_groups_objects(tmp_path, capsys
 def test_variable_discovery_reads_only_generated_type_declarations(tmp_path, capsys, output):
     config = tmp_path / "grenton_cli.config.yaml"
     config.touch()
-    clu = SimpleNamespace(serial_number="221003443", name="Custom CLU")
+    clu = SimpleNamespace(serial_number="221000001", name="Custom CLU")
     encryption = object()
     args = create_parser().parse_args([
         "discover", "variables", "--clu", clu.name, "--config", str(config), "--output", output,
@@ -282,7 +282,7 @@ RuntimeValue = 7
 
 
 def test_variable_discovery_accepts_an_empty_registry():
-    clu = SimpleNamespace(serial_number="221003443", name="CLU_Z_WAVE_1")
+    clu = SimpleNamespace(serial_number="221000001", name="CLU_Z_WAVE_1")
     with patch("grenton_cli.object_discovery.download_file", AsyncMock(return_value=b"_type = {}\r\n")):
         result = asyncio.run(discover_variables(clu, object(), timeout=3))
     assert result["variables"] == []
@@ -295,7 +295,7 @@ def test_discover_clu_uses_the_inventory_profile_without_polling_attributes(
 ):
     config = tmp_path / "grenton_cli.config.yaml"
     config.touch()
-    clu = GrentonClu("CLU828599", "221003443", "Custom CLU", "192.0.2.1", 1234)
+    clu = GrentonClu("CLU221000001", "221000001", "Custom CLU", "192.0.2.1", 1234)
     encryption = object()
     inventory = {
         **INVENTORY, "hwType": 19, "hwVer": 1, "fwType": 3, "fwApiVer": 515,
@@ -349,7 +349,7 @@ end
         assert ("Attributes (" in stdout) is (catalog_revision is not None)
         return
     result = json.loads(stdout)
-    assert result["clu"]["object"] == "CLU828599"
+    assert result["clu"]["object"] == "CLU221000001"
     assert result["clu"]["firmware_api"] == 515
     assert result["clu"]["mac"] == "02:00:00:00:00:01"
     assert result["scripts"] == [
@@ -373,7 +373,7 @@ end
 
 
 def test_discover_clu_reports_unavailable_source_alongside_attributes():
-    clu = GrentonClu("CLU828599", "221003443", "CLU_Z_WAVE_1", "192.0.2.1", 1234)
+    clu = GrentonClu("CLU221000001", "221000001", "CLU_Z_WAVE_1", "192.0.2.1", 1234)
     with patch("grenton_cli.object_discovery.download_file", AsyncMock(side_effect=[
         json.dumps(INVENTORY).encode(), OSError("Transfer timed out"),
     ])):
@@ -391,7 +391,7 @@ def test_virtual_object_discovery_uses_the_version_advertised_by_the_clu(
 ):
     config = tmp_path / "grenton_cli.config.yaml"
     config.touch()
-    clu = GrentonClu("CLU828599", "221003443", "Custom CLU", "192.0.2.1", 1234)
+    clu = GrentonClu("CLU221000001", "221000001", "Custom CLU", "192.0.2.1", 1234)
     encryption = object()
     argv = ["discover", "virtual-objects", "--clu", clu.name, "--config", str(config), "--output", "json"]
     source = b'''THE1234 = OBJECT:new(18, "THE1234")
@@ -459,7 +459,7 @@ def test_lookup_accepts_project_name_and_rejects_conflicting_declarations():
     ({**INVENTORY, "tfbusDevices": [{"sn": 330010841, "hwType": 99}]}, "Hardware type"),
 ])
 def test_discover_rejects_mismatched_inventory(inventory, error):
-    clu = SimpleNamespace(serial_number="221003443", name="CLU_Z_WAVE_1")
+    clu = SimpleNamespace(serial_number="221000001", name="CLU_Z_WAVE_1")
     with (
         patch("grenton_cli.object_discovery.download_file", AsyncMock(side_effect=[SOURCE, json.dumps(inventory).encode()])),
         pytest.raises(ValueError, match=error),
