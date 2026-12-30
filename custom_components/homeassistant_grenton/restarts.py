@@ -9,11 +9,16 @@ from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Literal, TypedDict
 
+from .const import DOMAIN
 from .domain.device_types import attribute_index
 from .state import GrentonCluStateAttributeKey
 
 _LOGGER = logging.getLogger(__name__)
 FETCH_ALLOWANCE = 5
+
+
+def clu_restart_signal(entry_id: str) -> str:
+    return f"{DOMAIN}_clu_restart_{entry_id}"
 
 
 @dataclass

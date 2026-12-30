@@ -30,8 +30,8 @@ from custom_components.homeassistant_grenton.rclu.listener import Endpoint
 from custom_components.homeassistant_grenton.rclu.protocol import dispatch
 
 HOST = "127.0.0.1"
-BENCH = {"name": "Bench", "id": "clu1", "serialNumber": "221000001"}
-GATE = {"name": "Gate", "id": "clu2", "serialNumber": "521000001"}
+BENCH = {"name": "Bench", "id": "clu1", "serialNumber": "221000001", "port": 1234}
+GATE = {"name": "Gate", "id": "clu2", "serialNumber": "521000001", "port": 1234}
 
 
 def test_ownership():
@@ -91,7 +91,9 @@ async def setup(tmp_path, yaml=None, ui=None, clus=None):
     api = SimpleNamespace(
         clu=GrentonClu("clu1", "221000001", "Bench", "192.0.2.1", 1234), encryption=None
     )
-    coordinator = SimpleNamespace(_apis={"clu1": api}, register_component_state=Mock())
+    coordinator = SimpleNamespace(
+        _apis={"clu1": api}, register_component_state=Mock(), last_update_success=False
+    )
     entry.runtime_data = RuntimeData(
         coordinator,
         [],
@@ -132,7 +134,10 @@ def test_listener_and_yaml_defaults(tmp_path):
         form, submit = await open_menu(hass, entry, "rclu_general")
         assert "listen_ip" not in form["data_schema"].schema
         assert HOST in form["description_placeholders"]["locked"]
-        assert "Gate" not in str(form["data_schema"].schema["controllers"].config)
+        assert form["description_placeholders"]["ports"] == "TCP `2001`"
+        assert form["data_schema"].schema["controllers"].config["options"] == [
+            {"value": "Bench", "label": "Bench · UDP 1234"}
+        ]
         with pytest.raises(vol.Invalid):
             form["data_schema"]({"controllers": ["Gate"]})
         assert (await submit({"enabled": True}))["errors"]["base"] == "rclu_settings"
@@ -146,6 +151,8 @@ def test_listener_and_yaml_defaults(tmp_path):
         assert listener.settings["listen_ip"] == HOST
         assert listener.settings["tcp_port"] == 2001
         assert Endpoint(listener).ports == {"192.0.2.1": 1234}
+        form, _ = await open_menu(hass, entry, "rclu_general")
+        assert form["description_placeholders"]["ports"] == "TCP `2001` · UDP `1234`"
         await entry._async_process_on_unload(hass)
         await hass.async_stop()
 
@@ -157,9 +164,11 @@ def test_ports_are_yaml_only(tmp_path):
         ports = {"tcp_port": 2345, "udp_port": 3456}
         hass, entry = await setup(tmp_path, yaml=ports)
         form, submit = await open_menu(hass, entry, "rclu_general")
-        for key, port in ports.items():
-            assert key not in form["data_schema"].schema
-            assert f"`{key}` · `{port}`" in form["description_placeholders"]["locked"]
+        assert ports.keys().isdisjoint(form["data_schema"].schema)
+        assert form["description_placeholders"] == {
+            "ports": "TCP `2345` · UDP `3456`",
+            "locked": "",
+        }
         result = await submit(
             {"enabled": True, "auto_start": False, "listen_ip": HOST, "controllers": ["Bench"]}
         )
@@ -170,6 +179,23 @@ def test_ports_are_yaml_only(tmp_path):
         assert listener.settings["tcp_port"] == 2345
         assert Endpoint(listener).ports == {"192.0.2.1": 3456}
         await entry._async_process_on_unload(hass)
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
+def test_listener_ports_combine_yaml_and_ui_controllers(tmp_path):
+    async def run():
+        loft = {"name": "Loft", "id": "clu3", "serialNumber": "221000003", "port": "4321"}
+        hass, entry = await setup(
+            tmp_path,
+            yaml={"subscriptions": {"Bench": None, "Gate": None}},
+            ui={"controllers": ["Loft"]},
+            clus=[BENCH, GATE, loft],
+        )
+        form, _ = await open_menu(hass, entry, "rclu_general")
+        assert form["description_placeholders"]["ports"] == "TCP `2001` · UDP `1234`, `4321`"
+        assert form["description_placeholders"]["locked"] == "\n\n**🔒 YAML**\n\n- `Bench`"
         await hass.async_stop()
 
     asyncio.run(run())
@@ -196,8 +222,18 @@ def test_entities_and_scripts(tmp_path):
         )
         hass.states.async_set("script.demo", "off")
         form, submit = await open_menu(hass, entry, "rclu_entities")
-        assert "sensor.fixed" in form["description_placeholders"]["locked"]
-        await submit({})
+        assert form["data_schema"].schema["share"].serialize()["selector"] == {
+            "grenton_rclu_shares": {
+                "kind": "entities",
+                "rows": [{"alias": "fixed", "target": "sensor.fixed", "locked": True}],
+            }
+        }
+        for action in ("edit", "remove"):
+            result = await submit({"share": {"action": action, "alias": "fixed"}})
+            assert result["step_id"] == "rclu_entities"
+            assert result["errors"]["base"] == "rclu_locked"
+        assert "rclu" not in entry.options
+        assert (await submit({"share": {"action": "add"}}))["step_id"] == "rclu_target"
         form = await submit({"entity_id": "light.desk"})
         assert form["data_schema"]({})["main_state"] is True
         assert form["description_placeholders"]["preview"] == "true"
@@ -218,11 +254,21 @@ def test_entities_and_scripts(tmp_path):
             )
         )[0] == "75"
         form, submit = await open_menu(hass, entry, "rclu_entities")
-        assert (await submit({"existing": "desk", "remove": True}))["type"] == "create_entry"
+        assert form["data_schema"].schema["share"].config["rows"] == [
+            {"alias": "desk", "target": "light.desk", "locked": False},
+            {"alias": "desk_brightness", "target": "light.desk · brightness", "locked": False},
+            {"alias": "fixed", "target": "sensor.fixed", "locked": True},
+        ]
+        assert (await submit({"share": {"action": "remove", "alias": "desk"}}))[
+            "type"
+        ] == "create_entry"
         assert list(entry.options["rclu"]["exposed_entities"]) == ["desk_brightness"]
         form, submit = await open_menu(hass, entry, "rclu_scripts")
-        assert "script.night" in form["description_placeholders"]["locked"]
-        form = await submit({})
+        assert form["data_schema"].schema["share"].config == {
+            "kind": "scripts",
+            "rows": [{"alias": "night", "target": "script.night()", "locked": True}],
+        }
+        form = await submit({"share": {"action": "add"}})
         assert form["data_schema"].schema["script"].config["domain"] == ["script"]
         form = await submit({"script": "script.demo"})
         assert form["step_id"] == "rclu_script"
@@ -235,6 +281,11 @@ def test_entities_and_scripts(tmp_path):
         assert entry.options["rclu"]["actions"] == {
             "run": {"script": "script.demo", "arguments": ["level", "room"], "response_key": "ok"}
         }
+        form, _ = await open_menu(hass, entry, "rclu_scripts")
+        assert form["data_schema"].schema["share"].config["rows"] == [
+            {"alias": "run", "target": "script.demo(level, room) → ok", "locked": False},
+            {"alias": "night", "target": "script.night()", "locked": True},
+        ]
         await hass.async_stop()
 
     asyncio.run(run())
@@ -247,29 +298,35 @@ def test_events_flow(tmp_path):
         (tmp_path / "module_bench.xml").write_text(
             XML.replace("</events>", '<event address="5" name="OnStart"/></events>')
         )
-        form, submit = await open_menu(hass, entry, "rclu_events")
-        assert "OnStop" in form["description_placeholders"]["overview"]
         with patch(
-            "custom_components.homeassistant_grenton.rclu.flow.load_project",
+            "custom_components.homeassistant_grenton.rclu.inventory.load_project",
             AsyncMock(return_value=(SOURCE, REPORT)),
-        ):
-            progress = await submit({"controller": "Bench"})
+        ) as load_project:
+            progress, submit = await open_menu(hass, entry, "rclu_events")
             assert progress["type"] == "progress"
             await hass.async_block_till_done(wait_background_tasks=True)
             form = await submit()
-        assert form["step_id"] == "rclu_objects"
-        form = await submit({"objects": ["Blind"]})
-        assert "OnStop" in form["description_placeholders"]["locked"]
-        assert form["data_schema"]({"events": ["OnStart"]})
-        with pytest.raises(vol.Invalid):
-            form["data_schema"]({"events": ["OnStop"]})
-        form = await submit({"events": ["OnStart"]})
-        assert form["step_id"] == "rclu_event_fields"
-        assert (await submit({"OnStart": ["Position"]}))["type"] == "create_entry"
-        assert entry.options["rclu"] == {"subscriptions": {"Bench": [{**ROW, "event": "OnStart"}]}}
-        form, submit = await open_menu(hass, entry, "rclu_events")
-        assert (await submit({"remove_events": ["Bench/0"]}))["type"] == "create_entry"
-        assert entry.options["rclu"] == {}
+            assert form["step_id"] == "rclu_objects"
+            assert form["description_placeholders"] == {"controller": "Bench"}
+            assert form["data_schema"]({}) == {"subscriptions": []}
+            devices = form["data_schema"].schema["subscriptions"].config["devices"]
+            assert devices[0]["type"] == "DOU"
+            assert devices[0]["locked"] == [{"event": "OnStop", "attributes": ["Position"]}]
+            assert (await submit({"subscriptions": [ROW]}))["errors"]["base"] == "rclu_binding"
+            assert "rclu" not in entry.options
+            extra = {**ROW, "event": "OnStart"}
+            assert (await submit({"subscriptions": [extra]}))["type"] == "create_entry"
+            assert entry.options["rclu"] == {"subscriptions": {"Bench": [extra]}}
+
+            form, submit = await open_menu(hass, entry, "rclu_events")
+            assert form["step_id"] == "rclu_objects"
+            assert form["data_schema"]({}) == {"subscriptions": [extra]}
+            load_project.assert_awaited_once()
+            assert (await submit({"subscriptions": []}))["type"] == "create_entry"
+            assert entry.options["rclu"] == {}
+            assert effective(hass.data[SETTINGS], entry.options["rclu"])["subscriptions"] == {
+                "Bench": [ROW]
+            }
         await hass.async_stop()
 
     asyncio.run(run())
@@ -304,7 +361,7 @@ def test_live_edit(tmp_path):
     asyncio.run(run())
 
 
-def test_object_search_and_bulk_edits(tmp_path):
+def test_device_search_and_multiple_subscriptions(tmp_path):
     from custom_components.homeassistant_grenton.rclu.subscriptions import EventObject
 
     async def run():
@@ -314,43 +371,67 @@ def test_object_search_and_bulk_edits(tmp_path):
         entry.runtime_data.physical_entities.extend([entity, entity])
         hass.states.async_set(entity.entity_id, "off", {"friendly_name": "Desk switch"})
         objects = {
-            "DIN1": EventObject("Input 1", {"OnClick": 6, "OnHold": 7}, {"Value": 0}),
-            "DIN2": EventObject("Input 2", {"OnClick": 6, "OnHold": 7}, {"Value": 0}),
-            "Blind": EventObject("Shade", {"OnStop": 4}, {"Position": 7}),
+            "DIN1": EventObject("Input 1", {"OnClick": 6, "OnHold": 7}, {"Value": 0}, "DIN"),
+            "DIN2": EventObject("Input 2", {"OnClick": 6, "OnHold": 7}, {"Value": 0}, "DIN"),
+            "Blind": EventObject("Shade", {"OnStop": 4}, {"Position": 7}, "DOU"),
         }
-        _, submit = await open_menu(hass, entry, "rclu_events")
         with (
             patch(
-                "custom_components.homeassistant_grenton.rclu.flow.load_project",
+                "custom_components.homeassistant_grenton.rclu.inventory.load_project",
                 AsyncMock(return_value=(SOURCE, REPORT)),
             ),
             patch(
-                "custom_components.homeassistant_grenton.rclu.flow.event_objects",
+                "custom_components.homeassistant_grenton.rclu.inventory.event_objects",
                 return_value=objects,
             ),
         ):
-            await submit({"controller": "Bench"})
+            _, submit = await open_menu(hass, entry, "rclu_events")
             await hass.async_block_till_done(wait_background_tasks=True)
             form = await submit()
-        items = form["data_schema"].schema["objects"].config["options"]
-        assert len(items) == 3
-        assert items[0]["label"].count(entity.entity_id) == 1
-        assert "Desk switch" in items[0]["label"]
-        assert (await submit({"objects": ["DIN1", "Blind"]}))["errors"][
-            "base"
-        ] == "rclu_incompatible"
-        await submit({"objects": ["DIN1", "DIN2"]})
-        await submit({"events": ["OnClick", "OnHold"]})
-        assert (await submit({"OnClick": ["Value"]}))["type"] == "create_entry"
-        assert entry.options["rclu"]["subscriptions"]["Bench"] == [
-            {"object": obj, "event": event, "attributes": ["Value"] if event == "OnClick" else []}
-            for obj in ["DIN1", "DIN2"]
-            for event in ["OnClick", "OnHold"]
-        ]
+        items = {
+            item["id"]: item for item in form["data_schema"].schema["subscriptions"].config["devices"]
+        }
+        assert items.keys() == objects.keys()
+        assert items["DIN1"]["label"] == "Input 1"
+        assert items["DIN1"]["search"].count(entity.entity_id) == 1
+        assert "Desk switch" in items["DIN1"]["search"]
+        assert items["DIN2"]["type"] == "DIN"
+        assert (await submit({}))["type"] == "create_entry"
+        assert entry.options["rclu"] == {"controllers": ["Bench"]}
+
         _, submit = await open_menu(hass, entry, "rclu_events")
-        assert (await submit({"remove_events": [f"Bench/{i}" for i in range(4)]}))[
-            "type"
-        ] == "create_entry"
+        rows = [
+            {"object": "DIN2", "event": "OnHold", "attributes": []},
+            ROW,
+        ]
+        assert (await submit({"subscriptions": rows}))["type"] == "create_entry"
+        assert entry.options["rclu"]["subscriptions"]["Bench"] == rows
+
+        _, submit = await open_menu(hass, entry, "rclu_events")
+        assert (await submit({"subscriptions": []}))["type"] == "create_entry"
+        assert entry.options["rclu"]["subscriptions"] == {"Bench": []}
+        await hass.async_stop()
+
+    asyncio.run(run())
+
+
+def test_saved_events_can_be_removed_when_inventory_is_unavailable(tmp_path):
+    async def run():
+        ui = {"controllers": ["Bench"], "subscriptions": {"Bench": [ROW]}}
+        hass, entry = await setup(tmp_path, ui=ui)
+        with patch(
+            "custom_components.homeassistant_grenton.rclu.inventory.load_project",
+            AsyncMock(side_effect=OSError("CLU unreachable")),
+        ):
+            _, submit = await open_menu(hass, entry, "rclu_events")
+            await hass.async_block_till_done(wait_background_tasks=True)
+            form = await submit()
+        assert form["errors"]["base"] == "rclu_inventory_unavailable"
+        assert form["data_schema"]({}) == {"subscriptions": [ROW]}
+        device, = form["data_schema"].schema["subscriptions"].config["devices"]
+        assert device["id"] == "Blind"
+        assert device["events"] == []
+        assert (await submit({"subscriptions": []}))["type"] == "create_entry"
         assert entry.options["rclu"]["subscriptions"] == {"Bench": []}
         await hass.async_stop()
 
@@ -379,8 +460,7 @@ def test_yaml_takeover_does_not_restore_stale_permissions(tmp_path):
         assert "enabled" not in form["data_schema"].schema
         assert "controllers" not in form["data_schema"].schema
         form, _ = await open_menu(hass, entry, "rclu_events")
-        assert "null" in form["description_placeholders"]["overview"]
-        assert not form["data_schema"].schema
+        assert form["reason"] == "rclu_event_policy_yaml"
         hass.data[SETTINGS] = {}
         await async_attach(hass, entry)
         assert not entry.runtime_data.rclu_listener
@@ -396,7 +476,16 @@ def test_default_entity_and_script_forms(tmp_path):
         hass.states.async_set("script.all", "off")
         hass.states.async_set("script.scene", "off")
         form, submit = await open_menu(hass, entry, "rclu_entities")
-        assert form["step_id"] == "rclu_target"
+        assert form["step_id"] == "rclu_entities"
+        assert form["data_schema"].schema["share"].config["rows"] == []
+        assert form["data_schema"]({}) == {}
+        with pytest.raises(vol.Invalid):
+            form["data_schema"]({"share": {"action": "add", "alias": "bench"}})
+        blank = await submit({})
+        assert blank["step_id"] == "rclu_entities"
+        assert blank["errors"]["base"] == "rclu_select"
+        assert "rclu" not in entry.options
+        assert (await submit({"share": {"action": "add"}}))["step_id"] == "rclu_target"
         form = await submit({"entity_id": "climate.bench"})
         assert form["description_placeholders"]["preview"] == "nil"
         form = await submit({"main_state": False, "attributes": ["temperature"]})
@@ -405,6 +494,9 @@ def test_default_entity_and_script_forms(tmp_path):
             "bench_temperature": {"entity_id": "climate.bench", "attribute": "temperature"}
         }
         form, submit = await open_menu(hass, entry, "rclu_scripts")
+        assert form["step_id"] == "rclu_scripts"
+        assert (await submit({}))["step_id"] == "rclu_scripts"
+        form = await submit({"share": {"action": "add"}})
         with pytest.raises(vol.Invalid):
             form["data_schema"]({"script": "climate.bench"})
         with pytest.raises(vol.Invalid):
@@ -458,11 +550,13 @@ def test_edit_alias_and_reject_stale_form(tmp_path):
         hass.states.async_set("light.desk", "off")
         _, first = await open_menu(hass, entry, "rclu_entities")
         _, second = await open_menu(hass, entry, "rclu_entities")
-        await first({"existing": "desk"})
+        await first({"share": {"action": "edit", "alias": "desk"}})
         await first({"entity_id": "light.desk"})
         await first({})
         assert (await first({"main_state": "renamed"}))["type"] == "create_entry"
-        assert (await second({"existing": "desk", "remove": True}))["reason"] == "rclu_changed"
+        assert (await second({"share": {"action": "remove", "alias": "desk"}}))[
+            "reason"
+        ] == "rclu_changed"
         assert entry.options["rclu"]["exposed_entities"] == {"renamed": {"entity_id": "light.desk"}}
         await hass.async_stop()
 

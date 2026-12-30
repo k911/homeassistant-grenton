@@ -266,14 +266,18 @@ def test_offline_catalog_still_discovers_variables_during_setup(tmp_path):
 
 def test_selection_preserves_incomplete_or_missing_modules():
     module = {
-        "clu_id": "clu1", "enabled": True, "present": True, "bus": "TF-BUS",
+        "clu_id": "clu1", "enabled": True, "present": True, "bus": "TF-BUS", "serial": "100",
         "objects": [{"id": "DOU6424", "class": 4, "channel": 0}],
     }
-    previous = {"module": module, "zwave": {**module, "bus": "Z-WAVE"}}
-    selected = {CONF_PHYSICAL_MODULES: list(previous)}
+    previous = {"module": module, "zwave": {**module, "bus": "Z-WAVE", "serial": "200"}}
+    expected_defaults = {CONF_PHYSICAL_MODULES: list(previous), CONF_REMOVE_DESELECTED: True}
     incomplete = PhysicalDeviceSelection(PhysicalDiscovery(warning="physical_controller_unavailable"), previous)
+    selected = incomplete.form(None, allow_removal=True)["data_schema"]({})
+    assert selected == expected_defaults
     assert incomplete.validate(selected) == previous
     absent = PhysicalDeviceSelection(PhysicalDiscovery(complete_buses={"clu1": frozenset({"TF-BUS"})}), previous)
+    selected = absent.form(None, allow_removal=True)["data_schema"]({})
+    assert selected == expected_defaults
     assert not absent.validate(selected)["module"]["present"]
     assert absent.validate(selected)["zwave"] == previous["zwave"]
 
@@ -584,14 +588,15 @@ def test_physical_subentry_uses_existing_interface_and_applies_selection(tmp_pat
             assert done["step_id"] == "select_devices"
             form = await flow.async_step_select_devices()
             assert form["data_schema"]({}) == {
-                CONF_PHYSICAL_MODULES: [kept_id, old_id], CONF_REMOVE_DESELECTED: False,
+                CONF_PHYSICAL_MODULES: [kept_id, old_id], CONF_REMOVE_DESELECTED: True,
             }
             selector = form["data_schema"].schema[CONF_PHYSICAL_MODULES].config
             assert selector["multiple"] and selector["mode"] == "list"
             assert {option["value"] for option in selector["options"]} == {old_id, kept_id, new_id}
-            result = await flow.async_step_select_devices({
-                CONF_PHYSICAL_MODULES: [kept_id, new_id], CONF_REMOVE_DESELECTED: remove_deselected,
-            })
+            selection = {CONF_PHYSICAL_MODULES: [kept_id, new_id]}
+            if not remove_deselected:
+                selection[CONF_REMOVE_DESELECTED] = False
+            result = await flow.async_step_select_devices(form["data_schema"](selection))
             assert result["reason"] == "reconfigure_successful"
             discover.assert_awaited_once_with(hass, entry_data, saved)
             reload.assert_called_once_with(entry.entry_id)

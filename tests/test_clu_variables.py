@@ -197,7 +197,7 @@ def test_native_clu_edit_discovered_variables_and_preserve_existing_options(tmp_
         manager = configure_subentry_manager(hass, entry)
         initial = await open_clu_variables(manager, entry)
         assert initial["step_id"] == "clu_variables"
-        assert set(fields(initial)) == {"variable_id"}
+        assert set(fields(initial)) == {"variable_id", "grenton_cancel"}
         options = fields(initial)["variable_id"]["selector"]["select"]["options"]
         assert {item["value"] for item in options} == {
             "saved_id", "project_OfficeTemperature", "project_Status", "project_Counter", "project_Payload",

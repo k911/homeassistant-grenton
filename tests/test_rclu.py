@@ -137,10 +137,11 @@ async def exercise(tmp_path, monkeypatch):
     hass = HomeAssistant(str(tmp_path))
     api = api_for()
     callbacks = []
-    runtime = SimpleNamespace(
+    runtime = RuntimeData(
         coordinator=SimpleNamespace(
             _apis={"test": api}, register_component_state=Mock()
         ),
+        devices=[],
         clu_entities=[],
     )
     entry = SimpleNamespace(
@@ -432,6 +433,7 @@ async def exercise(tmp_path, monkeypatch):
     assert not hass.services.has_service("grenton", SERVICE)
     callbacks.clear()
     cfg["auto_start"] = True
+    entry.runtime_data = RuntimeData(runtime.coordinator, [])
     await async_attach(hass, entry)
     assert opened[-1].endpoint
     for remove in reversed(callbacks):
@@ -450,8 +452,9 @@ async def multiple_controllers(tmp_path, monkeypatch):
     second.clu.id, second.clu.name = "test2", "gate"
     callbacks = []
     apis = {"first": first}
-    runtime = SimpleNamespace(
+    runtime = RuntimeData(
         coordinator=SimpleNamespace(_apis=apis, register_component_state=Mock()),
+        devices=[],
         clu_entities=[],
     )
     entry = SimpleNamespace(

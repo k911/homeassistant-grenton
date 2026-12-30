@@ -42,7 +42,7 @@ from .domain.state_object import (
     GrentonVariableValueObject,
 )
 from .read_policy import slow_read_interval, validate_slow_read_interval
-from .restarts import CluRestartMonitor
+from .restarts import CluRestartMonitor, clu_restart_signal
 from .state import (
     MISSING_STATE,
     GrentonCluState,
@@ -162,7 +162,7 @@ class GrentonCoordinator(DataUpdateCoordinator):
         self._debug_locks = {clu.id: asyncio.Lock() for clu in clus}
         self._debug_restore_tasks: dict[str, asyncio.Task[None]] = {}
         self.restarts = CluRestartMonitor(
-            clus, self._slow_read_intervals, self._schedule_debug_restore,
+            clus, self._slow_read_intervals, self._clu_restarted,
         )
         self.telnet_logs = CluTelnetLogging(
             clus, self.async_prepare_debug_capture, self._publish_clu_update,
@@ -612,6 +612,11 @@ class GrentonCoordinator(DataUpdateCoordinator):
         confirmed = await self.async_refresh_clu_state(clu.id, required_states=[state])
         value = self.get_value_for_component(state)
         return confirmed and not isinstance(value, bool) and value in (level, literal)
+
+    def _clu_restarted(self, clu_id: str) -> None:
+        if not self._stopping:
+            self._schedule_debug_restore(clu_id)
+            async_dispatcher_send(self.hass, clu_restart_signal(self.config_entry.entry_id), clu_id)
 
     def _schedule_debug_restore(self, clu_id: str) -> None:
         if (

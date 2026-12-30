@@ -55,6 +55,8 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: GrentonConfigEntr
         required_sources = firmware_checks.states.values() if firmware_checks else ()
         async_track_entity_reads(hass, config_entry, required_sources)
         await coordinator.async_setup()
+        if listener := runtime.rclu_listener:
+            listener.prefetch_inventory()
 
         cleanup.push_async_callback(
             hass.config_entries.async_unload_platforms, config_entry, PLATFORMS,

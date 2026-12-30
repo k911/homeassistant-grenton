@@ -6,6 +6,7 @@ import probatio as vol
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
+    ConfigFlowContext,
     ConfigFlowResult,
     ConfigSubentryFlow,
 )
@@ -30,6 +31,8 @@ from .domain.encryption import GrentonEncryption
 from .dto.mobile_interface import GrentonMobileInterfaceDto
 from .entity_groups import PHYSICAL, WIDGETS
 from .firmware.inventory import CONF_CLU_INVENTORY, collect_setup_inventory
+from .flow_cancel import GrentonFormCancel
+from .frontend import async_register_scene_editor
 from .mappers.device_mapper import DeviceMapper
 from .options_flow import GrentonOptionsFlow
 from .physical_flow import (
@@ -49,7 +52,9 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
     }
 )
 
-class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
+class GrentonConfigFlow(
+    GrentonFormCancel[ConfigFlowContext, ConfigFlowResult], ConfigFlow, domain=DOMAIN
+):
     VERSION = 1
 
     @classmethod
@@ -145,6 +150,8 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
                     None if discovery.modules or discovery.warning else {},
                 )
 
+        if user_input is None:
+            await async_register_scene_editor(self.hass, notify_clients=True)
         return self.async_show_form(
             step_id="user",
             data_schema=STEP_USER_DATA_SCHEMA,
@@ -209,6 +216,8 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
                     data=entry_data,
                 )
 
+        if user_input is None:
+            await async_register_scene_editor(self.hass, notify_clients=True)
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(

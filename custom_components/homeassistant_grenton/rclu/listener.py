@@ -6,7 +6,6 @@ import re
 from collections import OrderedDict, deque
 from datetime import timedelta
 from functools import partial
-from pathlib import Path
 from typing import Any
 
 from homeassistant.components.sensor import SensorEntity
@@ -20,6 +19,7 @@ from homeassistant.util import dt as dt_util
 from ..const import DOMAIN
 from ..domain.api.clu import GrentonCluApi
 from ..telnet_logging import LOG_LOGGER_NAME
+from .inventory import EventInventory
 from .protocol import FRAME_SIZE, decode, dispatch
 from .subscriptions import watch
 
@@ -117,11 +117,12 @@ class Listener:
         apis: dict[str, GrentonCluApi],
         settings: dict,
         entry_id: str,
+        inventory: EventInventory,
     ) -> None:
         self.hass = hass
         self.apis = apis
         self.settings = settings
-        self.catalog: Path | None = None
+        self.inventory = inventory
         self.status = ListenerStatus(entry_id, apis)
         self.signal = f"{DOMAIN}_rclu_running_{entry_id}"
         self.lock = asyncio.Lock()
@@ -129,6 +130,21 @@ class Listener:
         self.timer: asyncio.TimerHandle | None = None
         self.closed = False
         self.receipts = _Receipts(self)
+
+    def prefetch_inventory(self) -> None:
+        if not self.closed:
+            for api in self.apis.values():
+                self.inventory.prefetch(api)
+
+    def controller_restarted(self, clu_id: str) -> None:
+        if self.closed:
+            return
+        for host, api in self.apis.items():
+            if api.clu.id == clu_id:
+                self.inventory.prefetch(api)
+                if self.endpoint:
+                    self.endpoint.refresh_subscription(host)
+                return
 
     async def start(self, minutes: int = 0) -> None:
         async with self.lock:
@@ -316,7 +332,7 @@ class Endpoint:
                 listener.status.record(message)
 
         self.registrations[host] = listener.hass.async_create_background_task(
-            watch(listener.hass, api, rows, listener.catalog, wake, report),
+            watch(api, rows, listener.inventory, wake, report),
             f"Grenton RCLU events {host}",
         )
 

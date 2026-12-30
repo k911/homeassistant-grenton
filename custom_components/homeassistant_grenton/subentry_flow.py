@@ -4,15 +4,22 @@ from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
 import probatio as vol
-from homeassistant.config_entries import ConfigSubentryFlow, SubentryFlowResult
+from homeassistant.config_entries import (
+    ConfigSubentryFlow,
+    SubentryFlowContext,
+    SubentryFlowResult,
+)
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN
 from homeassistant.exceptions import HomeAssistantError
 
 from .entities.configurable import StepDefinition
+from .flow_cancel import GrentonFormCancel
 from .integration_config import GrentonConfigEntry
 
 
-class GrentonSettingsFlow(ConfigSubentryFlow):
+class GrentonSettingsFlow(
+    GrentonFormCancel[SubentryFlowContext, SubentryFlowResult, tuple[str, str]], ConfigSubentryFlow
+):
     """Edit the parent entry's saved settings through a subentry."""
 
     entity_config: dict[str, Any] | None = None

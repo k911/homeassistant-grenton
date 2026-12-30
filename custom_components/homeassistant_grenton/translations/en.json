@@ -572,33 +572,36 @@
           "rclu_entities": "Exposed entities",
           "rclu_scripts": "Exposed scripts"
         },
-        "description": "All allowed controllers share the exposed values and scripts. Settings marked 🔒 YAML can only be changed in configuration.yaml."
+        "description": "All allowed controllers share the exposed values and scripts. To change settings marked YAML, edit `configuration.yaml`."
       },
       "rclu_general": {
         "title": "Listener and controllers",
-        "description": "Select the Z-Wave controllers that may access HA and enter HA’s LAN address. Changing access or the address reloads the integration.\n\n**🔒 YAML**\n\n{locked}",
+        "description": "**Listener ports**\n\n{ports}{locked}",
         "data": {
           "enabled": "Enable RCLU",
           "auto_start": "Start listener automatically",
           "listen_ip": "Home Assistant IPv4 address",
           "controllers": "Allowed Z-Wave controllers"
-        }
+        },
+        "data_description": {
+          "listen_ip": "Use the address on your local network. If RCLU is enabled, changing the address reloads Grenton.",
+          "controllers": "If RCLU is enabled, changing this list reloads Grenton."
+        },
+        "submit": "Save"
       },
       "rclu_entities": {
         "title": "Exposed entities",
-        "description": "Continue without selecting an alias to add a new one. Select an existing alias to edit or remove it.\n\n**Managed here**\n\n{editable}\n\n**🔒 YAML**\n\n{locked}",
         "data": {
-          "existing": "Existing alias",
-          "remove": "Remove the selected alias"
-        }
+          "share": "Entity action"
+        },
+        "submit": "Continue"
       },
       "rclu_scripts": {
         "title": "Exposed scripts",
-        "description": "Continue without selecting an alias to add a new one. Select an existing alias to edit or remove it.\n\n**Managed here**\n\n{editable}\n\n**🔒 YAML**\n\n{locked}",
         "data": {
-          "existing": "Existing alias",
-          "remove": "Remove the selected alias"
-        }
+          "share": "Script action"
+        },
+        "submit": "Continue"
       },
       "rclu_target": {
         "title": "Choose what to expose",
@@ -634,45 +637,35 @@
       },
       "rclu_events": {
         "title": "Event subscriptions",
-        "description": "Select a controller to browse its objects, or select subscriptions to remove. Configure access under **Listener and controllers** first. YAML null and empty lists lock event management.\n\n{overview}",
+        "description": "Choose a controller to edit its subscriptions.{locked}",
         "data": {
-          "controller": "Browse controller",
-          "remove_events": "Remove subscriptions"
+          "controller": "Z-Wave controller"
         }
       },
       "rclu_objects": {
-        "title": "Choose objects",
-        "description": "**{controller}** · Search by object, device, entity or area. Select multiple compatible objects to configure them together.",
+        "title": "Event subscriptions",
+        "description": "### {controller}",
         "data": {
-          "objects": "Grenton objects"
-        }
-      },
-      "rclu_event_types": {
-        "title": "Choose events",
-        "description": "Select all events to keep on **{objects}**. To remove the last event, use the subscription list.\n\n**🔒 YAML**\n\n{locked}",
-        "data": {
-          "events": "Enabled events"
-        }
-      },
-      "rclu_event_fields": {
-        "title": "Event attributes",
-        "description": "**{objects}** · {events}\n\nSelect up to eight short attributes per event, or leave empty for the event alone. Saving applies the same selections to all objects shown."
+          "subscriptions": "Subscribed devices"
+        },
+        "submit": "Save subscriptions"
       }
     },
     "progress": {
       "check_updates_now": "Checking the interface catalog and device firmware…",
-      "rclu_discover": "Reading Z-Wave controller objects and events…"
+      "rclu_discover": "Loading device inventory…"
     },
     "abort": {
       "no_firmware_checks": "Firmware checks are unavailable for the configured controllers.",
       "update_check_unavailable": "Load the Grenton integration to check for updates.",
       "update_check_failed": "Could not check for updates.",
       "rclu_no_controller": "No Z-Wave controller was found.",
+      "rclu_no_event_controller": "Allow a Z-Wave controller in Listener and controllers first.",
       "rclu_changed": "Settings changed while you were editing. Open the options again.",
       "rclu_other_entry": "Check for another active RCLU listener or duplicate controller names across Grenton entries.",
       "rclu_unavailable": "Reload the integration and check the selected entity.",
-      "rclu_discovery": "No usable event objects found. Check the controller connection, project and installed interface catalog.",
-      "rclu_locked_events": "All events on this object are managed by YAML."
+      "rclu_discovery": "Could not load the device inventory. Check the controller connection and the installed interface catalog.",
+      "rclu_event_policy_yaml": "YAML manages the event policy for every allowed Z-Wave controller."
     },
     "error": {
       "rclu_locked": "This setting is managed by YAML.",
@@ -681,9 +674,8 @@
       "rclu_select": "Select at least one available option.",
       "rclu_alias": "Check for duplicate or reserved aliases and invalid names. Use up to 32 ASCII letters, digits and underscores. Do not start with a digit. Use up to eight distinct arguments.",
       "rclu_missing": "Select an existing entity of the requested type.",
-      "rclu_choose_controller": "Choose a controller or subscriptions to remove, one operation at a time.",
-      "rclu_incompatible": "Choose objects with matching events, fields and current subscriptions, or edit each separately.",
-      "rclu_duplicate_slot": "Two events share a slot. Select only one.",
+      "rclu_choose_controller": "Choose a Z-Wave controller.",
+      "rclu_inventory_unavailable": "Device inventory is unavailable. Reopen this screen to retry.",
       "rclu_binding": "Check the catalog bindings and reduce the number or length of the attributes to fit one message."
     }
   },
@@ -992,6 +984,35 @@
     }
   },
   "selector": {
+    "flow_actions": {
+      "cancel": "Cancel"
+    },
+    "rclu_editor": {
+      "empty": "No device subscriptions yet.",
+      "add_devices": "Add devices",
+      "configure_events": "Configure events",
+      "add_events": "Add events",
+      "remove_device": "Remove device subscriptions",
+      "remove_event": "Remove event",
+      "yaml_locked": "Managed in YAML",
+      "device_type": "Device type",
+      "all_types": "All types",
+      "search_devices": "Search by name or ID",
+      "uncheck_device": "Uncheck a device to clear subscriptions added here.",
+      "no_matching_devices": "No matching devices.",
+      "no_available_devices": "No devices with editable events.",
+      "attributes": "Attributes (optional)",
+      "cancel": "Cancel",
+      "apply": "Apply",
+      "add_entity": "Add entity",
+      "add_script": "Add script",
+      "edit_share": "Edit alias",
+      "remove_share": "Remove alias",
+      "remove_share_confirm": "Select Continue to remove this alias.",
+      "continue_share": "Select Continue.",
+      "empty_entities": "No exposed entities.",
+      "empty_scripts": "No exposed scripts."
+    },
     "firmware_catalog_interval": {
       "options": {
         "off": "Off",

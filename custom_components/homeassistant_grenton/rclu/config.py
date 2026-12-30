@@ -54,6 +54,7 @@ _SUBSCRIPTION = {
     vol.Required("event"): _NAME,
     vol.Optional("attributes", default=list): vol.All([_NAME], vol.Unique(), vol.Length(max=8)),
 }
+SUBSCRIPTION_ROWS = vol.Schema([_SUBSCRIPTION])
 _SETTINGS = {
     vol.Optional("enabled"): cv.boolean,
     vol.Optional("auto_start"): cv.boolean,
@@ -62,7 +63,7 @@ _SETTINGS = {
     vol.Optional("udp_port"): cv.port,
     vol.Optional("exposed_entities"): {_NAME: _EXPOSED_ENTITY},
     vol.Optional("actions"): {_NAME: _SCRIPT},
-    vol.Optional("subscriptions"): {vol.All(str, _controller): vol.Any(None, [_SUBSCRIPTION])},
+    vol.Optional("subscriptions"): {vol.All(str, _controller): vol.Any(None, SUBSCRIPTION_ROWS)},
 }
 
 

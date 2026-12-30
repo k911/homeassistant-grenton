@@ -132,7 +132,8 @@ def test_manual_flow_uses_one_native_form_with_conditional_lamel_time():
             add_visible_conditions_to_serialized_schema(result['data_schema'], fields)
             by_name = {field['name']: field for field in fields}
             assert set(by_name) == {'tilt_enabled', 'lamel_move_timeout', 'reverse_position',
-                                    'mechanical_offset', 'blinds_up_max_time', 'blinds_down_max_time'}
+                                    'mechanical_offset', 'blinds_up_max_time', 'blinds_down_max_time',
+                                    'grenton_cancel'}
             assert by_name['lamel_move_timeout']['visible'] == {'field':'tilt_enabled', 'value':True}
             hidden_schema, _ = _strip_hidden_fields(result['data_schema'], {'tilt_enabled':False})
             assert all(key.schema != 'lamel_move_timeout' for key in hidden_schema.schema)

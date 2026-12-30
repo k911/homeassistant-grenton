@@ -572,33 +572,36 @@
           "rclu_entities": "Udostępnione encje",
           "rclu_scripts": "Udostępnione skrypty"
         },
-        "description": "Wszystkie dozwolone sterowniki mają dostęp do tych samych wartości i skryptów. Ustawienia oznaczone 🔒 YAML można zmienić tylko w configuration.yaml."
+        "description": "Wszystkie dozwolone sterowniki mają dostęp do tych samych wartości i skryptów. Ustawienia oznaczone jako YAML zmienisz w pliku `configuration.yaml`."
       },
       "rclu_general": {
         "title": "Nasłuch i sterowniki",
-        "description": "Wybierz sterowniki Z-Wave, które mogą korzystać z HA, i podaj adres LAN Home Assistanta. Zmiana dostępu lub adresu przeładuje integrację.\n\n**🔒 YAML**\n\n{locked}",
+        "description": "**Porty nasłuchu**\n\n{ports}{locked}",
         "data": {
           "enabled": "Włącz RCLU",
           "auto_start": "Uruchamiaj nasłuch automatycznie",
           "listen_ip": "Adres IPv4 Home Assistanta",
           "controllers": "Dozwolone sterowniki Z-Wave"
-        }
+        },
+        "data_description": {
+          "listen_ip": "Użyj adresu w sieci lokalnej. Gdy RCLU jest włączone, zmiana adresu przeładuje integrację Grenton.",
+          "controllers": "Gdy RCLU jest włączone, zmiana listy przeładuje integrację Grenton."
+        },
+        "submit": "Zapisz"
       },
       "rclu_entities": {
         "title": "Udostępnione encje",
-        "description": "Aby dodać alias, przejdź dalej bez wybierania pozycji. Wybierz istniejący alias, aby go edytować lub usunąć.\n\n**Zarządzane tutaj**\n\n{editable}\n\n**🔒 YAML**\n\n{locked}",
         "data": {
-          "existing": "Istniejący alias",
-          "remove": "Usuń wybrany alias"
-        }
+          "share": "Działanie dla encji"
+        },
+        "submit": "Dalej"
       },
       "rclu_scripts": {
         "title": "Udostępnione skrypty",
-        "description": "Aby dodać alias, przejdź dalej bez wybierania pozycji. Wybierz istniejący alias, aby go edytować lub usunąć.\n\n**Zarządzane tutaj**\n\n{editable}\n\n**🔒 YAML**\n\n{locked}",
         "data": {
-          "existing": "Istniejący alias",
-          "remove": "Usuń wybrany alias"
-        }
+          "share": "Działanie dla skryptu"
+        },
+        "submit": "Dalej"
       },
       "rclu_target": {
         "title": "Wybierz, co udostępnić",
@@ -634,45 +637,35 @@
       },
       "rclu_events": {
         "title": "Subskrypcje zdarzeń",
-        "description": "Wybierz sterownik, aby przeglądać obiekty, albo zaznacz subskrypcje do usunięcia. Najpierw skonfiguruj dostęp w sekcji **Nasłuch i sterowniki**. Wartość null i pusta lista w YAML blokują edycję zdarzeń.\n\n{overview}",
+        "description": "Wybierz sterownik, którego subskrypcje chcesz zmienić.{locked}",
         "data": {
-          "controller": "Przeglądaj sterownik",
-          "remove_events": "Usuń subskrypcje"
+          "controller": "Sterownik Z-Wave"
         }
       },
       "rclu_objects": {
-        "title": "Wybierz obiekty",
-        "description": "**{controller}** · Wyszukaj obiekt, urządzenie, encję lub obszar. Wybierz kilka zgodnych obiektów, aby skonfigurować je razem.",
+        "title": "Subskrypcje zdarzeń",
+        "description": "### {controller}",
         "data": {
-          "objects": "Obiekty Grenton"
-        }
-      },
-      "rclu_event_types": {
-        "title": "Wybierz zdarzenia",
-        "description": "Wybierz wszystkie zdarzenia, które chcesz zachować dla **{objects}**. Ostatnie zdarzenie usuń z listy subskrypcji.\n\n**🔒 YAML**\n\n{locked}",
-        "data": {
-          "events": "Włączone zdarzenia"
-        }
-      },
-      "rclu_event_fields": {
-        "title": "Atrybuty zdarzeń",
-        "description": "**{objects}** · {events}\n\nWybierz do ośmiu krótkich atrybutów na zdarzenie lub pozostaw puste pole dla samego zdarzenia. Wybór zostanie zastosowany do wszystkich wyświetlonych obiektów."
+          "subscriptions": "Urządzenia objęte subskrypcją"
+        },
+        "submit": "Zapisz subskrypcje"
       }
     },
     "progress": {
       "check_updates_now": "Sprawdzanie katalogu interfejsów i oprogramowania sprzętowego urządzeń…",
-      "rclu_discover": "Odczytywanie obiektów i zdarzeń ze sterownika Z-Wave…"
+      "rclu_discover": "Wczytywanie listy urządzeń…"
     },
     "abort": {
       "no_firmware_checks": "Sprawdzanie aktualizacji jest niedostępne dla skonfigurowanych sterowników.",
       "update_check_unavailable": "Załaduj integrację Grenton, aby sprawdzić aktualizacje.",
       "update_check_failed": "Nie udało się sprawdzić aktualizacji.",
       "rclu_no_controller": "Nie znaleziono sterownika Z-Wave.",
+      "rclu_no_event_controller": "Najpierw zezwól sterownikowi Z-Wave na dostęp w sekcji Nasłuch i sterowniki.",
       "rclu_changed": "Ustawienia zmieniły się podczas edycji. Otwórz opcje ponownie.",
       "rclu_other_entry": "Sprawdź, czy inny wpis Grenton ma aktywny nasłuch RCLU lub sterownik o tej samej nazwie.",
       "rclu_unavailable": "Przeładuj integrację i sprawdź wybraną encję.",
-      "rclu_discovery": "Nie znaleziono obiektów ze zdarzeniami. Sprawdź połączenie ze sterownikiem, projekt i zainstalowany katalog interfejsów.",
-      "rclu_locked_events": "Wszystkimi zdarzeniami tego obiektu zarządza YAML."
+      "rclu_discovery": "Nie udało się wczytać listy urządzeń. Sprawdź połączenie ze sterownikiem i zainstalowany katalog interfejsów.",
+      "rclu_event_policy_yaml": "Subskrypcje zdarzeń wszystkich dostępnych sterowników Z-Wave określa YAML."
     },
     "error": {
       "rclu_locked": "Tym ustawieniem zarządza YAML.",
@@ -681,9 +674,8 @@
       "rclu_select": "Wybierz co najmniej jedną dostępną opcję.",
       "rclu_alias": "Sprawdź, czy aliasy są unikalne, niezarezerwowane i poprawne. Użyj do 32 liter ASCII, cyfr i podkreśleń. Nie zaczynaj od cyfry. Podaj do ośmiu różnych argumentów.",
       "rclu_missing": "Wybierz istniejącą encję wymaganego typu.",
-      "rclu_choose_controller": "Wybierz sterownik albo subskrypcje do usunięcia. Wykonaj jedną operację naraz.",
-      "rclu_incompatible": "Wybierz obiekty o zgodnych zdarzeniach, polach i bieżących subskrypcjach lub edytuj każdy osobno.",
-      "rclu_duplicate_slot": "Dwa zdarzenia mają wspólny adres. Wybierz tylko jedno.",
+      "rclu_choose_controller": "Wybierz sterownik Z-Wave.",
+      "rclu_inventory_unavailable": "Lista urządzeń jest niedostępna. Otwórz ponownie ten ekran, aby spróbować jeszcze raz.",
       "rclu_binding": "Sprawdź powiązania w katalogu i zmniejsz liczbę lub długość atrybutów, aby zmieściły się w jednej wiadomości."
     }
   },
@@ -992,6 +984,35 @@
     }
   },
   "selector": {
+    "flow_actions": {
+      "cancel": "Anuluj"
+    },
+    "rclu_editor": {
+      "empty": "Brak subskrypcji zdarzeń.",
+      "add_devices": "Dodaj urządzenia",
+      "configure_events": "Ustaw zdarzenia",
+      "add_events": "Dodaj zdarzenia",
+      "remove_device": "Usuń subskrypcje urządzenia",
+      "remove_event": "Usuń zdarzenie",
+      "yaml_locked": "Ustawienie z pliku YAML",
+      "device_type": "Typ urządzenia",
+      "all_types": "Wszystkie typy",
+      "search_devices": "Szukaj po nazwie lub identyfikatorze",
+      "uncheck_device": "Odznacz urządzenie, aby usunąć subskrypcje dodane w interfejsie.",
+      "no_matching_devices": "Brak pasujących urządzeń.",
+      "no_available_devices": "Brak urządzeń ze zdarzeniami do edycji.",
+      "attributes": "Atrybuty (opcjonalnie)",
+      "cancel": "Anuluj",
+      "apply": "Zastosuj",
+      "add_entity": "Dodaj encję",
+      "add_script": "Dodaj skrypt",
+      "edit_share": "Edytuj alias",
+      "remove_share": "Usuń alias",
+      "remove_share_confirm": "Wybierz Dalej, aby usunąć ten alias.",
+      "continue_share": "Wybierz Dalej.",
+      "empty_entities": "Brak udostępnionych encji.",
+      "empty_scripts": "Brak udostępnionych skryptów."
+    },
     "firmware_catalog_interval": {
       "options": {
         "off": "Wyłączone",

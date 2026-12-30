@@ -2,11 +2,16 @@
 
 import asyncio
 import re
+from collections import defaultdict
 from copy import deepcopy
 from typing import Any
 
 import probatio as vol
-from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import (
+    ConfigFlowContext,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -17,17 +22,21 @@ from homeassistant.helpers.service import async_get_cached_service_description
 
 from ..const import DOMAIN
 from ..domain.device_types import CLU_Z_WAVE
+from ..flow_cancel import GrentonFormCancel
+from ..frontend import async_register_scene_editor
 from .config import (
     DEFAULTS,
     SETTINGS,
+    SUBSCRIPTION_ROWS,
     UI_SETTINGS,
     editable_options,
     effective,
     zwave_names,
 )
 from .entities import LibraryVersion
+from .inventory import async_event_inventory
 from .protocol import read_value
-from .subscriptions import EventObject, bindings, event_objects, load_project
+from .subscriptions import EventObject, bindings
 
 
 def _select(labels: dict[str, str], *, multiple=False, checkboxes=False):
@@ -67,23 +76,60 @@ def _target(row: dict) -> str:
     return row["entity_id"] + (f" · {attr}" if attr else "")
 
 
-def _event_label(row: dict) -> str:
-    fields = ", ".join(row.get("attributes", []))
-    return f"{row['object']} · {row['event']}" + (f" ({fields})" if fields else "")
+@sel.SELECTORS.register("grenton_rclu_events")
+class GrentonRcluEventsSelector(sel.Selector):
+    """Edit devices and their events as one draft inside Home Assistant's form."""
+
+    selector_type = "grenton_rclu_events"
+    CONFIG_SCHEMA = vol.Schema({vol.Required("devices"): [dict]})
+
+    def __call__(self, data: Any) -> list[dict[str, Any]]:
+        return SUBSCRIPTION_ROWS(data)
 
 
-class RcluOptionsFlow(OptionsFlow):
+@sel.SELECTORS.register("grenton_rclu_shares")
+class GrentonRcluSharesSelector(sel.Selector):
+    """List the current aliases and accept an explicit action."""
+
+    selector_type = "grenton_rclu_shares"
+    CONFIG_SCHEMA = vol.Schema(
+        {
+            vol.Required("kind"): vol.In(("entities", "scripts")),
+            vol.Required("rows"): [
+                {
+                    vol.Required("alias"): str,
+                    vol.Required("target"): str,
+                    vol.Required("locked"): bool,
+                }
+            ],
+        }
+    )
+    _ACTION_SCHEMA = vol.Any(
+        {vol.Required("action"): "add"},
+        {vol.Required("action"): vol.In(("edit", "remove")), vol.Required("alias"): str},
+    )
+
+    def __call__(self, data: Any) -> dict[str, str]:
+        return self._ACTION_SCHEMA(data)
+
+
+def _by_object(rows: list[dict]) -> dict[str, list[dict]]:
+    devices = defaultdict(list)
+    for row in rows:
+        devices[row["object"]].append(row)
+    return devices
+
+
+class RcluOptionsFlow(GrentonFormCancel[ConfigFlowContext, ConfigFlowResult], OptionsFlow):
     """Keep edits in this flow until the final submission."""
 
     _discovery: asyncio.Task[dict[str, EventObject]] | None = None
+    _inventory_unavailable = False
     _editing: str | None
     _controller: str
     _base: str
     _target: str
-    _ids: list[str]
-    _events: list[str]
-    _existing: dict[str, list[str]]
-    _locked_events: set[str]
+    _objects: dict[str, EventObject]
     _preview: dict[str, str]
     _selected: list[str]
     _old: dict
@@ -133,21 +179,36 @@ class RcluOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         values = {**DEFAULTS, **self._ui, **self._yaml}
         fields: dict[Any, Any] = {}
-        locked = [
-            f"`{key}` · `{self._yaml[key]}`"
-            for key in (*UI_SETTINGS, "tcp_port", "udp_port")
-            if key in self._yaml
-        ]
+        locked = []
         for key in UI_SETTINGS:
-            if key in self._yaml:
-                continue
             value = values.get(key)
+            if key in self._yaml:
+                display = str(value).lower() if isinstance(value, bool) else value
+                locked.append(f"`{key}` · `{display}`")
+                continue
             if key in ("enabled", "auto_start"):
                 fields[vol.Required(key, default=value)] = sel.BooleanSelector()
             else:
                 fields[vol.Optional(key, description={"suggested_value": value})] = (
                     sel.TextSelector()
                 )
+
+        controller_ports = {
+            clu["name"]: int(clu["port"])
+            for clu in self.config_entry.data["interface"]["clus"]
+            if clu.get("name") and clu.get("port") is not None
+        }
+        allowed = self._fixed.keys() | set(self._ui.get("controllers", []))
+        udp_override = values.get("udp_port")
+        udp_ports = (
+            {udp_override}
+            if udp_override is not None
+            else {port for name, port in controller_ports.items() if name in allowed}
+        )
+        ports = f"TCP `{values['tcp_port']}`"
+        if udp_ports:
+            ports += " · UDP " + ", ".join(f"`{port}`" for port in sorted(udp_ports))
+
         available = {}
         runtime = getattr(self.config_entry, "runtime_data", None)
         listener = getattr(runtime, "rclu_listener", None)
@@ -158,13 +219,16 @@ class RcluOptionsFlow(OptionsFlow):
             if isinstance(entity, LibraryVersion)
         }
         for name in self._names:
-            label = name
+            fixed = name in self._fixed
+            label = f"`{name}`" if fixed else name
+            if not fixed and udp_override is None and name in controller_ports:
+                label += f" · UDP {controller_ports[name]}"
             if version := versions.get(name):
                 label += f" · {version}"
             if name in connected:
                 label += " · TCP ✓"
-            if name in self._fixed:
-                locked.append(f"`{label}`")
+            if fixed:
+                locked.append(label)
             else:
                 available[name] = label
         if available:
@@ -198,7 +262,12 @@ class RcluOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="rclu_general",
             data_schema=vol.Schema(fields),
-            description_placeholders={"locked": _lines(locked)},
+            description_placeholders={
+                "ports": ports,
+                "locked": "\n\n**🔒 YAML**\n\n" + "\n".join(f"- {line}" for line in locked)
+                if locked
+                else "",
+            },
             errors=errors,
             last_step=True,
         )
@@ -218,34 +287,41 @@ class RcluOptionsFlow(OptionsFlow):
         self._saved = self._ui.get(section, {})
         self._reserved = self._yaml.get(section, {})
         script = section == "actions"
+        self._editing = None
         errors = {}
-        if data is None and not self._saved and not self._reserved:
-            self._editing = None
-            return await self.async_step_rclu_target()
         if data is not None:
-            self._editing = data.get("existing")
-            if self._editing and self._editing not in self._saved:
-                errors["base"] = "rclu_locked"
-            elif data.get("remove"):
-                if self._editing:
-                    return self._save_aliases({})
+            choice = data.get("share")
+            if choice is None:
                 errors["base"] = "rclu_select"
-            else:
+            elif choice["action"] == "add":
                 return await self.async_step_rclu_target()
-        fields: dict[Any, Any] = {}
-        if self._saved:
-            fields[vol.Optional("existing")] = _select(
-                {k: f"{k} · {_target(v)}" for k, v in self._saved.items()}
-            )
-            fields[vol.Optional("remove", default=False)] = sel.BooleanSelector()
+            else:
+                alias = choice["alias"]
+                if alias in self._reserved:
+                    errors["base"] = "rclu_locked"
+                elif alias not in self._saved:
+                    errors["base"] = "rclu_select"
+                else:
+                    self._editing = alias
+                    if choice["action"] == "remove":
+                        return self._save_aliases({})
+                    return await self.async_step_rclu_target()
+        rows = [
+            {"alias": alias, "target": _target(row), "locked": locked}
+            for shares, locked in ((self._saved, False), (self._reserved, True))
+            for alias, row in shares.items()
+        ]
+        await async_register_scene_editor(self.hass, notify_clients=True)
         return self.async_show_form(
             step_id="rclu_scripts" if script else "rclu_entities",
-            data_schema=vol.Schema(fields),
+            data_schema=vol.Schema(
+                {
+                    vol.Optional("share"): GrentonRcluSharesSelector(
+                        {"kind": "scripts" if script else "entities", "rows": rows}
+                    )
+                }
+            ),
             errors=errors,
-            description_placeholders={
-                "locked": _lines(f"`{k}` · {_target(v)}" for k, v in self._reserved.items()),
-                "editable": _lines(f"`{k}` · {_target(v)}" for k, v in self._saved.items()),
-            },
         )
 
     def _save_aliases(self, additions: dict) -> ConfigFlowResult:
@@ -422,84 +498,65 @@ class RcluOptionsFlow(OptionsFlow):
         if runtime is None:
             return self.async_abort(reason="rclu_unavailable")
         self._runtime = runtime
-        listener = runtime.rclu_listener
-        statuses = listener.status.stats.get("subscription_status", {}) if listener else {}
-        overview, choices, removals = [], {}, {}
-        managed = self._ui.get("subscriptions", {})
-        for name in self._names:
-            fixed = self._fixed.get(name)
-            if name not in self._fixed and name not in self._ui.get("controllers", []):
-                continue
-            locked = name in self._fixed and not fixed
-            status = statuses.get(name, "—")
-            policy = "null" if fixed is None else "[]"
-            overview.append(f"`{name}` · {status}" + (f" · 🔒 YAML `{policy}`" if locked else ""))
-            overview.extend(f"🔒 YAML · {_event_label(row)}" for row in fixed or [])
-            if not locked:
-                choices[name] = name
-            for index, row in enumerate(managed.get(name, [])):
-                label = _event_label(row)
-                overview.append(label)
-                removals[f"{name}/{index}"] = f"{name} · {label}"
-        fields: dict[Any, Any] = {}
-        if choices:
-            fields[vol.Optional("controller")] = _select(choices)
-        if removals:
-            fields[vol.Optional("remove_events")] = _select(removals, multiple=True)
+        granted = self._fixed.keys() | set(self._ui.get("controllers", []))
+        controllers = [name for name in self._names if name in granted]
+        if not controllers:
+            return self.async_abort(reason="rclu_no_event_controller")
+        locked = [name for name in controllers if name in self._fixed and not self._fixed[name]]
+        choices = {name: name for name in controllers if name not in locked}
+        if not choices:
+            return self.async_abort(reason="rclu_event_policy_yaml")
+        if len(choices) == 1:
+            self._controller = next(iter(choices))
+            return await self.async_step_rclu_discover()
         errors = {}
         if user_input is not None:
             name = user_input.get("controller", "")
-            remove = set(user_input.get("remove_events", []))
-            if not choices:
-                return await self.async_step_rclu_general()
-            if remove and not name and remove <= removals.keys():
-                updated = {
-                    n: [row for i, row in enumerate(rows) if f"{n}/{i}" not in remove]
-                    for n, rows in managed.items()
-                }
-                return self._save({**self._ui, "subscriptions": updated})
-            if name in choices and not remove:
+            if name in choices:
                 self._controller = name
                 return await self.async_step_rclu_discover()
             errors["base"] = "rclu_choose_controller"
         return self.async_show_form(
             step_id="rclu_events",
-            data_schema=vol.Schema(fields),
+            data_schema=vol.Schema({vol.Required("controller"): _select(choices)}),
             errors=errors,
-            description_placeholders={"overview": _lines(overview)},
+            description_placeholders={
+                "locked": "\n\n" + _lines(f"🔒 YAML · `{name}`" for name in locked) if locked else "",
+            },
         )
-
-    async def _discover(self) -> dict[str, EventObject]:
-        apis = [
-            api
-            for api in self._runtime.coordinator._apis.values()
-            if api.clu.name == self._controller and api.clu.device_type == CLU_Z_WAVE
-        ]
-        if len(apis) != 1 or not self._runtime.interface_catalog:
-            raise ValueError("Missing or ambiguous CLU")
-        self._clu_id = apis[0].clu.id
-        catalog = await self._runtime.interface_catalog.async_load_installed()
-        if catalog is None:
-            raise ValueError("No installed interface catalog")
-        source, report = await load_project(apis[0])
-        return await self.hass.async_add_executor_job(event_objects, source, report, catalog)
 
     async def async_step_rclu_discover(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         if self._discovery is None:
-            self._discovery = self.hass.async_create_task(self._discover(), "Grenton event objects")
-        if not self._discovery.done():
-            return self.async_show_progress(
-                step_id="rclu_discover",
-                progress_action="rclu_discover",
-                progress_task=self._discovery,
+            apis = [
+                api for api in self._runtime.coordinator._apis.values()
+                if api.clu.name == self._controller and api.clu.device_type == CLU_Z_WAVE
+            ]
+            if len(apis) != 1:
+                return self.async_abort(reason="rclu_discovery")
+            self._event_api = apis[0]
+            self._event_inventory = async_event_inventory(self.hass, self.config_entry)
+            cached = self._event_inventory.cached(self._event_api)
+            if cached is not None:
+                self._objects = cached
+                return await self.async_step_rclu_objects()
+            self._discovery = self.hass.async_create_task(
+                self._event_inventory.async_objects(self._event_api), "Grenton event objects"
             )
-        return self.async_show_progress_done(next_step_id="rclu_objects")
+        elif self._discovery.done():
+            return self.async_show_progress_done(next_step_id="rclu_objects")
+        return self.async_show_progress(
+            step_id="rclu_discover",
+            progress_action="rclu_discover",
+            progress_task=self._discovery,
+        )
 
-    def _object_labels(self) -> dict[str, str]:
-        """One choice per object, searchable by its associated HA entities and areas."""
-        labels = {key: list(dict.fromkeys([obj.label, key])) for key, obj in self._objects.items()}
+    def _object_labels(self) -> dict[str, tuple[str, str]]:
+        """Keep the display name short and make associated names searchable."""
+        search = {key: [obj.label, key] for key, obj in self._objects.items()}
+        names = {key: obj.label for key, obj in self._objects.items()}
+        device_names = {}
         devices = dr.async_get(self.hass)
         entities = er.async_get(self.hass)
         areas = ar.async_get(self.hass)
@@ -517,134 +574,88 @@ class RcluOptionsFlow(OptionsFlow):
             area = areas.async_get_area(area_id) if area_id else None
             state = self.hass.states.get(eid)
             for src in getattr(entity, "read_sources", []):
-                if src.clu_id == self._clu_id and src.object_name in labels:
-                    labels[src.object_name].extend(
-                        v
-                        for v in (
-                            area and area.name,
-                            device and (device.name_by_user or device.name),
-                            state and state.name,
-                            eid,
-                        )
-                        if v
-                    )
-        return {key: " · ".join(dict.fromkeys(parts)) for key, parts in labels.items()}
+                if src.clu_id != self._event_api.clu.id or src.object_name not in search:
+                    continue
+                name = device and (device.name_by_user or device.name)
+                if name:
+                    device_names.setdefault(src.object_name, name)
+                search[src.object_name].extend(
+                    value for value in (area and area.name, name, state and state.name, eid)
+                    if value
+                )
+        return {
+            key: (device_names.get(key, names[key]), " · ".join(dict.fromkeys(parts)))
+            for key, parts in search.items()
+        }
 
     async def async_step_rclu_objects(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        assert self._discovery is not None
-        try:
-            self._objects: dict[str, EventObject] = self._discovery.result()
-        except OSError, ValueError, asyncio.CancelledError:
-            return self.async_abort(reason="rclu_discovery")
-        if not self._objects:
-            return self.async_abort(reason="rclu_discovery")
-        errors = {}
-        if user_input is not None:
-            selected = list(dict.fromkeys(user_input["objects"]))
-            if not selected or not set(selected) <= self._objects.keys():
-                errors["base"] = "rclu_select"
-            else:
-                self._ids = selected
-                self._object = self._objects[selected[0]]
-                self._rows = self._ui.get("subscriptions", {}).get(self._controller, [])
-                self._locked_rows = self._fixed.get(self._controller) or []
+        subscriptions = self._ui.get("subscriptions", {})
+        original = subscriptions.get(self._controller, [])
+        locked = _by_object(self._fixed.get(self._controller) or [])
+        if self._discovery is not None:
+            try:
+                self._objects = self._discovery.result()
+            except OSError, ValueError, asyncio.CancelledError:
+                if not original and not locked:
+                    return self.async_abort(reason="rclu_discovery")
+                self._objects = {}
+                self._inventory_unavailable = True
+            self._discovery = None
 
-                def signature(key):
-                    obj = self._objects[key]
-                    saved = {r["event"]: r["attributes"] for r in self._rows if r["object"] == key}
-                    locked = {r["event"] for r in self._locked_rows if r["object"] == key}
-                    return obj.events, obj.fields, saved, locked
+        saved = _by_object(original)
+        draft = original
+        errors = {"base": "rclu_inventory_unavailable"} if self._inventory_unavailable else {}
+        if user_input is not None and "subscriptions" in user_input:
+            draft = user_input["subscriptions"]
+            if draft == original:
+                return self._save(self._ui)
+            additions = {
+                key: rows for key, rows in _by_object(draft).items()
+                if any(row not in saved.get(key, []) for row in rows)
+            }
+            if additions and self._event_inventory.cached(self._event_api) is not self._objects:
+                return self.async_abort(reason="rclu_changed")
+            try:
+                for key, rows in additions.items():
+                    bindings([*locked.get(key, []), *rows], self._objects)
+                return self._save({
+                    **self._ui,
+                    "subscriptions": {**subscriptions, self._controller: draft},
+                })
+            except ValueError, vol.Invalid:
+                errors["base"] = "rclu_binding"
 
-                first = signature(selected[0])
-                if any(signature(key) != first for key in selected[1:]):
-                    errors["base"] = "rclu_incompatible"
-                else:
-                    self._existing = first[2]
-                    self._locked_events = first[3]
-                    return await self.async_step_rclu_event_types()
+        labels = self._object_labels()
+        devices = []
+        for key in sorted(self._objects.keys() | locked.keys() | saved.keys()):
+            obj = self._objects.get(key)
+            label, search = labels.get(key, (key, key))
+            devices.append({
+                "id": key,
+                "label": label,
+                "search": search,
+                "type": obj.device_type if obj else None,
+                "events": [{"name": name, "slot": slot} for name, slot in obj.events.items()]
+                if obj else [],
+                "attributes": list(obj.fields) if obj else [],
+                "locked": [
+                    {"event": row["event"], "attributes": row["attributes"]}
+                    for row in locked.get(key, [])
+                ],
+            })
+        await async_register_scene_editor(self.hass, notify_clients=True)
         return self.async_show_form(
             step_id="rclu_objects",
             data_schema=vol.Schema(
                 {
-                    vol.Required("objects"): _select(self._object_labels(), multiple=True),
+                    vol.Optional(
+                        "subscriptions", default=draft, description={"suggested_value": draft}
+                    ): GrentonRcluEventsSelector({"devices": devices}),
                 }
             ),
             description_placeholders={"controller": self._controller},
-            errors=errors,
-        )
-
-    async def async_step_rclu_event_types(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        locked_slots = {self._object.events.get(k) for k in self._locked_events}
-        available = {
-            name: name for name, slot in self._object.events.items() if slot not in locked_slots
-        }
-        errors = {}
-        if not available:
-            return self.async_abort(reason="rclu_locked_events")
-        if user_input is not None:
-            selected = user_input.get("events", [])
-            if not selected or not set(selected) <= available.keys():
-                errors["base"] = "rclu_select"
-            elif len({self._object.events[k] for k in selected}) != len(selected):
-                errors["base"] = "rclu_duplicate_slot"
-            else:
-                self._events = selected
-                return await self.async_step_rclu_event_fields()
-        return self.async_show_form(
-            step_id="rclu_event_types",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        "events", default=[k for k in self._existing if k in available]
-                    ): _select(available, multiple=True, checkboxes=True),
-                }
-            ),
-            description_placeholders={
-                "objects": ", ".join(self._ids),
-                "locked": _lines(
-                    _event_label(r) for r in self._locked_rows if r["object"] in self._ids
-                ),
-            },
-            errors=errors,
-        )
-
-    async def async_step_rclu_event_fields(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        fields = {k: k for k in self._object.fields}
-        errors = {}
-        if user_input is not None:
-            rows = [r for r in self._rows if r["object"] not in self._ids]
-            rows.extend(
-                {"object": key, "event": event, "attributes": user_input.get(event, [])}
-                for key in self._ids
-                for event in self._events
-            )
-            try:
-                bindings([*self._locked_rows, *rows], self._objects)
-                updated = {**self._ui.get("subscriptions", {}), self._controller: rows}
-                return self._save({**self._ui, "subscriptions": updated})
-            except ValueError, vol.Invalid:
-                errors["base"] = "rclu_binding"
-        return self.async_show_form(
-            step_id="rclu_event_fields",
-            data_schema=vol.Schema(
-                {
-                    vol.Optional(k, default=self._existing.get(k, [])): _select(
-                        fields, multiple=True
-                    )
-                    for k in self._events
-                    if fields
-                }
-            ),
-            description_placeholders={
-                "objects": ", ".join(self._ids),
-                "events": ", ".join(self._events),
-            },
             errors=errors,
             last_step=True,
         )

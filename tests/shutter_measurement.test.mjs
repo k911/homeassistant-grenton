@@ -11,7 +11,7 @@ class Element {
   append(...children) { this.children.push(...children); }
   setAttribute(name, value) { (this.attributes ??= {})[name] = value; }
   addEventListener(name, callback) { this.listeners[name] = callback; }
-  fire(name) { if (!this.disabled) this.listeners[name]?.(); }
+  fire(name, event) { if (!this.disabled) this.listeners[name]?.(event); }
 }
 
 function timer({ language = "en", elapsed = 0, direction = "up", segment = null, segmentStarted = 0 } = {}) {
@@ -91,19 +91,30 @@ test("disconnecting clears the interval and reconnecting keeps the elapsed time"
   assert.equal(view.intervals.size, 1);
 });
 
-test("Cancel submits one native flow transition with no frontend timing result", async () => {
+test("Cancel submits one widget subentry flow transition with no frontend timing result", async () => {
   const view = timer();
   view.tick(27321);
   view.cancel().fire("click");
   view.cancel().fire("click");
   assert.equal(view.calls.length, 1);
   assert.equal(view.calls[0][0], "POST");
-  assert.equal(view.calls[0][1], "config/config_entries/options/flow/flow123");
+  assert.equal(view.calls[0][1], "config/config_entries/subentries/flow/flow123");
   assert.deepEqual(JSON.parse(JSON.stringify(view.calls[0][2])), { measurement: "cancel" });
   assert.equal(view.events[0].type, "flow-update");
   assert.equal(view.events[0].bubbles, true);
   assert.equal(view.events[0].composed, true);
   assert.deepEqual(await view.events[0].detail.stepPromise, { type: "abort" });
+});
+
+test("Enter on Cancel does not submit the enclosing form", () => {
+  const view = timer();
+  let stopped = 0;
+  const stopPropagation = () => stopped++;
+  view.cancel().fire("keydown", { key: "Tab", stopPropagation });
+  assert.equal(stopped, 0);
+  view.cancel().fire("keydown", { key: "Enter", stopPropagation });
+  assert.equal(stopped, 1);
+  assert.equal(view.calls.length, 0);
 });
 
 test("a disabled timer cannot submit Cancel", () => {

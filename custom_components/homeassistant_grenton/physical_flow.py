@@ -101,7 +101,7 @@ class PhysicalDeviceSelection:
                 ],
             ))
             if allow_removal:
-                fields[vol.Optional(CONF_REMOVE_DESELECTED, default=False)] = BooleanSelector()
+                fields[vol.Optional(CONF_REMOVE_DESELECTED, default=True)] = BooleanSelector()
         if user_input is not None:
             warning = "physical_invalid_selection"
         return {"data_schema": vol.Schema(fields), "errors": {"base": warning} if warning else None}

@@ -14,15 +14,19 @@ Open **Settings → Devices & services → Grenton → Configure → RCLU (exper
 
 1. In **Listener and controllers**, select the controllers that may access HA. Enter HA's LAN IPv4 address, enable RCLU and save. HA automatically uses TCP 2001 and each controller's UDP service port unless overridden in YAML. Adding a controller initially leaves its event handlers alone.
 2. [Install the library](#install-the-library-on-each-clu) in Object Manager. Check the version on the controller's device page. **HA_RCLU** shows the listener status and controls.
-3. In **Exposed entities**, search for an HA entity. **Main state** is selected by default. Choose any additional readable attributes. Review the values and give each its own Lua alias. For example, expose `light.desk` as `desk` and its brightness as `desk_brightness`. Read them with `HA.Get("desk")` and `HA.Get("desk_brightness")`. A preview of `nil` means the CLU cannot currently read the value. For a climate entity you can deselect the text state and expose the numeric temperature instead.
-4. In **Exposed scripts**, select an individual HA script. Give it an alias and optionally select or enter up to eight argument names in call order. Leave the response key empty to queue the script. See [optional script results](#optional-script-results) for requests that need a reply.
-5. In **Event subscriptions**, select a controller to read its project and match its physical objects against the installed interface catalog. Search by object name or ID, or by an associated HA entity, device or area. Select one or more objects, choose the events to keep, then select optional attributes for each event. Bulk editing requires matching events, fields and current subscriptions. Check for `confirmed` in the subscription overview or **Listener status**.
+3. In **Exposed entities**, select **Add entity** and search for an HA entity. **Main state** is selected by default. Choose any additional readable attributes. Review the values and give each its own Lua alias. For example, expose `light.desk` as `desk` and its brightness as `desk_brightness`. Read them with `HA.Get("desk")` and `HA.Get("desk_brightness")`. A preview of `nil` means the CLU cannot currently read the value. For a climate entity you can deselect the text state and expose the numeric temperature instead.
+4. In **Exposed scripts**, select **Add script** and choose an HA script. Give it an alias and optionally select or enter up to eight argument names in call order. Leave the response key empty to queue the script. See [optional script results](#optional-script-results) for requests that need a reply.
+5. In **Event subscriptions**, choose a controller if you have more than one. Select **Add devices** to search and filter the inventory by device group. Use **One Wire** for sensors, **One Wire Hub** for hubs, and **LED** for either RGBW module variant and its channels. Use **Configure events** on each device to choose events and optional attributes. Select **Save subscriptions** to send the changes. Check for `confirmed` in **Listener status**.
 
-To add another value or script, leave **Existing alias** empty. To change one, select its alias. To stop exposing it, select **Remove the selected alias**. Every controller allowed on the listener shares the exposed values and scripts.
+To change an existing exposure, select **Edit** beside its alias. To stop exposing it, select **Remove** and choose **Continue** to confirm. Every controller allowed on the listener shares the exposed values and scripts.
 
 Value and script changes apply immediately. Event edits resynchronize the affected controller when the listener is running. Enabling or disabling RCLU, changing controller access or changing the LAN address reloads the Grenton entry. **Start listener automatically** applies at the next startup or reload.
 
-To remove events, use **Remove subscriptions** without selecting a controller to browse. Removing the last managed subscription sends an empty list to clear forwarding. Wait for confirmation before revoking controller access.
+Home Assistant loads each allowed controller's event inventory when RCLU starts and refreshes it after a detected controller restart. Opening the editor and changing subscriptions reuse that inventory.
+
+For One Wire sensors declared only in the controller project, RCLU offers the events and attributes shared by the supported One Wire catalog profiles.
+
+To clear a device's UI subscriptions, uncheck it in **Add devices**, apply the selection, and select **Save subscriptions**. You can also remove individual events from the list. Removing the last managed subscription sends an empty list to clear forwarding. Wait for confirmation before revoking controller access.
 
 ### Combine YAML with the UI
 

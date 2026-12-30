@@ -20,6 +20,7 @@ from .config import (
     zwave_names,
 )
 from .entities import SERVICE, ListenerButton, ListenerRunning, library_entities
+from .inventory import async_event_inventory
 from .listener import Listener
 
 _LOGGER = logging.getLogger(__name__)
@@ -90,9 +91,7 @@ async def async_attach(hass: HomeAssistant, entry: GrentonConfigEntry) -> None:
     if hass.services.has_service(DOMAIN, SERVICE):
         _LOGGER.error("An RCLU listener is already configured")
         return
-    listener = Listener(hass, apis, settings, entry.entry_id)
-    if any(subscriptions.values()) and runtime.interface_catalog:
-        listener.catalog = await runtime.interface_catalog.async_load_installed()
+    listener = Listener(hass, apis, settings, entry.entry_id, async_event_inventory(hass, entry))
     runtime.rclu_listener = listener
     status = listener.status
     runtime.clu_entities.extend(
@@ -183,10 +182,6 @@ def track_options(entry: GrentonConfigEntry) -> None:
             host for host, api in listener.apis.items()
             if old["subscriptions"][api.clu.name] != settings["subscriptions"][api.clu.name]
         ]
-        if changed and runtime.interface_catalog:
-            listener.catalog = await runtime.interface_catalog.async_load_installed()
-            if listener.closed or listener.settings is not settings:
-                return
         if listener.endpoint:
             for host in changed:
                 listener.endpoint.refresh_subscription(host)
