@@ -4,7 +4,7 @@ Start with an existing Grenton entry in Home Assistant (HA). Configure the liste
 
 The startup script worked on a Z-Wave CLU running 5.17.06. If you use a GATE HTTP, check the [gateway limitation](#http-gateway-limitation) before you start.
 
-**Home Assistant listens on the configured LAN address.** By default HA opens TCP 2001 and the UDP service port of each selected CLU, normally 1234. Limit access to the selected controllers on your trusted LAN. Keep these ports closed to the internet. If you ran the standalone probe, [remove it first](#migration-from-earlier-setups).
+**Home Assistant listens on the configured LAN address.** By default HA opens TCP 2001 and the UDP service port of each selected CLU, normally 1234. Limit access to the selected controllers on your trusted LAN. Keep these ports closed to the internet.
 
 ## Configure Home Assistant
 
@@ -112,7 +112,7 @@ Open the physical CLU under **Settings → Devices & services → Grenton**. Wit
 | Unknown | Unknown | The variable contains an unexpected value. Check the library source. |
 | Unavailable | Unavailable | Check the CLU connection and the time of the last successful poll. |
 
-**Installed** checks whether the running library reported a version. A saved script that never ran looks the same as a missing script. If you upgraded, your existing version sensor keeps its entity ID, which may still contain `ha_rclu`.
+**Installed** checks whether the running library reported a version. A saved script that never ran looks the same as a missing script.
 
 If the CLU prints `RCLU invalid address`, check that `address` is a String in Object Manager and contains four decimal octets without leading zeros. The generated `USER.LUA` should contain `function HAIntegrationLib(address,diagnostics)`. An empty parameter list discards both arguments, even when the startup call passes them correctly. Correct the parameters and publish again.
 
@@ -245,15 +245,3 @@ script:
 - At the next planned CLU restart, check that its TCP connection returns. If you configured events, wait for subscription confirmation. If you enabled **Debug log capture**, check that logging resumes. With multiple CLUs, check that the others stay connected.
 - At the next HA restart, expect `listening` with the default `auto_start: true`. With `auto_start: false`, expect `stopped` until you press **Start listener**.
 - To test a listener outage, choose a time when all connected CLUs can tolerate an interruption. Stop the listener and try a manual read. Expect a timeout. Start the listener and repeat the read without restarting the CLU.
-
-## Migration from earlier setups
-
-If your library used a numeric address, replace its body, change the `address` parameter to String and update the startup call. Update all callers to use `HA.Get`, `HA.Action` and `HA.RegisterEvent` in the same project upload. The experimental version still reads `0.1.0`, so verify the update with a manual `HA.Get` call.
-
-If you ran the standalone probe, stop it before enabling RCLU. Remove its `grenton_rclu_probe:` configuration and sensor platform. Retire the probe dashboard and remove the old probe calls from startup.
-
-Remove `clu_ips` and replace each IP key under `subscriptions` with its imported controller name. For a controller that only needs reads and actions, use `null`. An empty list `[]` asks HA to clear the managed callbacks on that CLU.
-
-If you used the earlier domain groups, replace them with a flat alias map before restarting HA. For example, move `salon` out of the `switch` group and set its value to `switch.salon_socket`. Replace each entry in an old `attributes` list with its own alias and singular `attribute`.
-
-Check the configuration, restart HA and [verify the setup](#verify-the-setup).
