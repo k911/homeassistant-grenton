@@ -249,7 +249,6 @@
           "title": "Pozycja początkowa",
           "description": "Roleta powinna być już całkowicie zamknięta. Jeśli nie jest, wybierz „Zamknij roletę”.",
           "menu_options": {
-            "shutter_position_up": "Otwórz roletę",
             "shutter_position_down": "Zamknij roletę",
             "shutter_edge_ready": "Dalej",
             "shutter_cancel": "Anuluj"
@@ -260,7 +259,6 @@
           "description": "Roleta powinna być już całkowicie otwarta. Jeśli nie jest, wybierz „Otwórz roletę”.",
           "menu_options": {
             "shutter_position_up": "Otwórz roletę",
-            "shutter_position_down": "Zamknij roletę",
             "shutter_edge_ready": "Dalej",
             "shutter_cancel": "Anuluj"
           }
@@ -269,9 +267,7 @@
           "title": "Pozycja początkowa",
           "description": "Przed rozpoczęciem pomiaru roleta musi być całkowicie zamknięta.",
           "menu_options": {
-            "shutter_position_up": "Otwórz roletę",
             "shutter_position_down": "Zamknij roletę",
-            "shutter_edge_ready": "Dalej",
             "shutter_cancel": "Anuluj"
           }
         },
@@ -280,8 +276,6 @@
           "description": "Przed rozpoczęciem pomiaru roleta musi być całkowicie otwarta.",
           "menu_options": {
             "shutter_position_up": "Otwórz roletę",
-            "shutter_position_down": "Zamknij roletę",
-            "shutter_edge_ready": "Dalej",
             "shutter_cancel": "Anuluj"
           }
         },
@@ -403,6 +397,10 @@
         "discover_devices": {
           "title": "Wykrywanie urządzeń"
         },
+        "discovery_summary": {
+          "title": "Wyniki wykrywania urządzeń",
+          "description": "Brak urządzeń do wyboru. Zatwierdź, aby zapisać odczytane informacje o sterownikach i zmiennych."
+        },
         "select_devices": {
           "title": "Wybierz urządzenia",
           "description": "Zaznacz urządzenia, z których ma korzystać Home Assistant.",
@@ -411,7 +409,7 @@
             "remove_deselected": "Usuń odznaczone urządzenia"
           },
           "data_description": {
-            "remove_deselected": "Usuwa odznaczone moduły i ich encje z Home Assistant."
+            "remove_deselected": "Zapis usuwa z Home Assistanta wszystkie odznaczone urządzenia z tej listy i ich encje. Dotyczy to także urządzeń, które były już odznaczone. Wyłącz tę opcję, aby je zachować jako wyłączone."
           }
         },
         "clu_read_settings": {
@@ -475,15 +473,20 @@
         "discover_devices": "Wykrywanie urządzeń podłączonych do sterowników CLU."
       },
       "error": {
-        "physical_catalog_unavailable": "Nie udało się pobrać katalogu interfejsów. Możesz kontynuować konfigurację widżetów i sterowników, a wykrywanie urządzeń ponowić później.",
+        "physical_catalog_unavailable": "Home Assistant nie mógł wczytać katalogu interfejsów. Uruchom wykrywanie ponownie, aby wyszukać moduły.",
         "physical_cached_catalog_unavailable": "Podczas wykrywania nie udało się wczytać katalogu interfejsów. Możesz skonfigurować zapisane lub wcześniej wykryte urządzenia.",
-        "physical_controller_unavailable": "Nie udało się odczytać inwentarza lub plików projektu z niektórych CLU. Możesz kontynuować z urządzeniami z listy.",
+        "physical_controller_unavailable": "Home Assistant nie mógł odczytać danych z niektórych CLU. Sprawdź połączenie z nimi i uruchom wykrywanie ponownie, aby odświeżyć listę.",
         "physical_invalid_selection": "Wybierz urządzenia z listy.",
         "invalid_configuration": "Wybierz poprawne opcje i wprowadź poprawne wartości.",
         "cannot_apply_configuration": "Nie udało się zapisać ustawień. Sprawdź połączenie i wprowadzone wartości."
       },
       "abort": {
-        "physical_discovery_skipped": "Pominięto wykrywanie urządzeń. Zapisany wybór pozostał bez zmian.",
+        "physical_discovery_skipped": "Home Assistant nie mógł wczytać katalogu interfejsów. Uruchom wykrywanie urządzeń ponownie.",
+        "physical_discovery_failed": "Nie udało się ukończyć wykrywania. Sprawdź połączenie ze sterownikami CLU i uruchom wykrywanie ponownie.",
+        "physical_discovery_in_progress": "Wykrywanie urządzeń nadal trwa. Po jego zakończeniu ponownie otwórz Konfiguruj urządzenia.",
+        "physical_no_devices_found": "Home Assistant nie znalazł obsługiwanych urządzeń. Sprawdź projekt CLU przed ponownym wykrywaniem.",
+        "physical_discovery_information_saved": "Zapisano informacje o sterownikach i zmiennych.",
+        "physical_selection_changed": "Lista zapisanych urządzeń zmieniła się podczas konfiguracji. Otwórz konfigurację ponownie, aby ją sprawdzić.",
         "physical_no_cached_devices": "Uruchom wykrywanie, aby utworzyć listę urządzeń.",
         "no_clu_variables": "Nie wykryto zmiennych na tym sterowniku CLU."
       }
@@ -533,7 +536,6 @@
       "physical_invalid_selection": "Wybierz urządzenia z listy."
     },
     "abort": {
-      "reconfigure_successful": "Interfejs został pomyślnie odświeżony.",
       "wrong_interface": "Pobrany interfejs należy do innej instalacji niż ta, która jest rekonfigurowana."
     }
   },
@@ -678,14 +680,14 @@
       "rclu_alias": "Sprawdź, czy aliasy są unikalne, niezarezerwowane i poprawne. Użyj do 32 liter ASCII, cyfr i podkreśleń. Nie zaczynaj od cyfry. Podaj do ośmiu różnych argumentów.",
       "rclu_missing": "Wybierz istniejącą encję wymaganego typu.",
       "rclu_choose_controller": "Wybierz sterownik Z-Wave.",
-      "rclu_inventory_unavailable": "Lista urządzeń jest niedostępna. Otwórz ponownie ten ekran, aby spróbować jeszcze raz.",
+      "rclu_inventory_unavailable": "Lista urządzeń jest niedostępna. Otwórz ponownie ten ekran lub przejdź do Wyszukaj i konfiguruj urządzenia → Uruchom wykrywanie urządzeń.",
       "rclu_binding": "Sprawdź powiązania w katalogu i zmniejsz liczbę lub długość atrybutów, aby zmieściły się w jednej wiadomości."
     }
   },
   "services": {
     "rclu_listener": {
       "name": "Zarządzaj nasłuchem RCLU",
-      "description": "Steruj nasłuchem skonfigurowanym w sekcji grenton.rclu pliku configuration.yaml. Wymaga uprawnień administratora.",
+      "description": "Steruj nasłuchem RCLU. Wymaga uprawnień administratora.",
       "fields": {
         "command": {
           "name": "Polecenie",
@@ -1012,7 +1014,7 @@
       "edit_share": "Edytuj alias",
       "remove_share": "Usuń alias",
       "remove_share_confirm": "Wybierz Dalej, aby usunąć ten alias.",
-      "continue_share": "Wybierz Dalej.",
+      "continue_share": "Wybierz Dalej, aby wskazać, co udostępnić.",
       "empty_entities": "Brak udostępnionych encji.",
       "empty_scripts": "Brak udostępnionych skryptów."
     },
@@ -1454,7 +1456,6 @@
       "elapsed": "Czas pomiaru",
       "cancel": "Anuluj",
       "slat_elapsed": "Ruch lameli",
-      "travel_elapsed": "Przejazd rolety",
       "travel_elapsed_up": "Przejazd rolety w górę",
       "travel_elapsed_down": "Przejazd rolety w dół"
     },

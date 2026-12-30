@@ -21,7 +21,7 @@ from ..domain.api.clu import GrentonCluApi
 from ..telnet_logging import LOG_LOGGER_NAME
 from .inventory import EventInventory
 from .protocol import FRAME_SIZE, decode, dispatch
-from .subscriptions import watch
+from .subscriptions import SubscriptionState, watch
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -128,15 +128,18 @@ class Listener:
         self.lock = asyncio.Lock()
         self.endpoint: Endpoint | None = None
         self.timer: asyncio.TimerHandle | None = None
+        self.subscription_states: dict[str, SubscriptionState] = {}
         self.closed = False
         self.receipts = _Receipts(self)
 
     def controller_restarted(self, clu_id: str) -> None:
-        if self.closed or self.endpoint is None:
+        if self.closed:
             return
         for host, api in self.apis.items():
             if api.clu.id == clu_id:
-                self.endpoint.refresh_subscription(host)
+                self.subscription_states.pop(host, None)
+                if self.endpoint is not None:
+                    self.endpoint.refresh_subscription(host)
                 return
 
     async def start(self, minutes: int = 0) -> None:
@@ -324,8 +327,9 @@ class Endpoint:
                 }
                 listener.status.record(message)
 
+        state = listener.subscription_states.setdefault(host, SubscriptionState())
         self.registrations[host] = listener.hass.async_create_background_task(
-            watch(api, rows, listener.inventory, wake, report),
+            watch(api, rows, listener.inventory, wake, report, state),
             f"Grenton RCLU events {host}",
         )
 

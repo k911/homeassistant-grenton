@@ -4,7 +4,7 @@
 
 [![GitHub release](https://img.shields.io/github/v/release/k911/homeassistant-grenton?style=for-the-badge)](https://github.com/k911/homeassistant-grenton/releases)
 
-Control Grenton lights, switches, shutters and thermostats in Home Assistant. Import widgets from a Grenton Object Manager mobile interface and choose which supported TF-BUS and Z-WAVE modules to add from your CLUs.
+Control Grenton lights, switches, shutters and thermostats in Home Assistant. Import widgets from a Grenton Object Manager mobile interface and choose which supported TF-BUS, Z-Wave and One Wire devices to add from your CLUs.
 
 ![Home Assistant dashboard with Grenton lights, multisensor readings and a door contact](assets/dashboard.png)
 
@@ -48,11 +48,11 @@ If you change widgets or their bindings in Object Manager, use **⋮ → Reconfi
 
 ## Discover physical devices
 
-From the Grenton integration page, choose **Discover and configure devices → Configure devices** to open the latest inventory. Choose **Run device discovery** to refresh it manually. The checklist shows devices with at least one supported native entity, including those whose entities are all disabled.
+From the Grenton integration page, choose **Discover and configure devices → Configure devices** to open the cached device list. Choose **Run device discovery** to refresh it. The checklist shows devices with at least one supported native entity, including those whose entities are all disabled.
 
-Uncheck a module and save to remove it and its entities from Home Assistant. Clear **Remove deselected devices** before saving to disable unchecked modules and keep their entities.
+**Remove deselected devices** is on by default. Saving removes every unchecked device shown in the list and its entities from Home Assistant, including devices that were already unchecked. Turn the option off before saving to keep unchecked devices disabled.
 
-Grenton reads `CONFIG.JSON` and `OM.LUA` in the background when the integration starts and after a detected CLU restart. Physical discovery and rCLU share this inventory, including supported One Wire sensors declared in the CLU project. Grenton keeps the saved selection for an unreachable CLU. When the interface catalog cannot be downloaded and no cached copy exists, setup shows a warning and continues with widgets and controllers.
+Grenton reads `CONFIG.JSON` and `OM.LUA` in the background when the integration starts and after a detected CLU restart. Physical discovery and RCLU share this inventory. Supported One Wire sensors declared only in the CLU project expose read-only attributes. Grenton keeps the saved selection for an unreachable CLU. When the interface catalog cannot be downloaded and no cached copy exists, setup shows a warning and continues with widgets and controllers.
 
 Module names include the catalog model when available, as in `TF-BUS IO_MODULE_DIN_8 330010841`. A matched module exposes readable attributes as sensors and verified writable attributes as switches, numbers or selects. Optional attributes start disabled. For newer TF-BUS hardware revisions, discovery can use the newest matching descriptor for the same hardware type, firmware type and firmware API.
 
@@ -135,7 +135,7 @@ Choose **Discover and configure devices → Configure CLU** and select a control
 - **Connection and polling** changes its polling interval, which defaults to 60 seconds. Temperatures and Gate HTTP values use polling. Other supported values use realtime updates where possible. Shorter polling intervals increase network traffic.
 - **Edit variables** changes the display name, type and read mode of a discovered variable. Booleans appear as switches. Other types appear as sensors. Enable new variables from Home Assistant's entity settings when you need them.
 
-The integration reads variable declarations from each CLU's Object Manager project. Use **Run devices discovery** after changing the project to refresh the list.
+The integration reads variable declarations from each CLU's Object Manager project. Use **Run device discovery** after changing the project to refresh the list.
 
 Leave **Initial subscription ID** at its default unless troubleshooting a subscription conflict. Each controller has its own polling and subscription settings.
 

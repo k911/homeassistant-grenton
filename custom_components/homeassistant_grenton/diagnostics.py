@@ -18,11 +18,11 @@ from .domain.api.firmware_catalog import (
 from .domain.clu import GrentonClu
 from .domain.module_inventory import (
     CluModule,
-    ModuleBus,
     inventory_firmware,
     inventory_number,
 )
 from .domain.native_discovery import (
+    NativeModuleBus,
     NativeModuleRecord,
     interface_container,
     native_methods,
@@ -41,7 +41,7 @@ _HARDWARE_FIELDS: tuple[Literal["hardware_type", "hardware_revision", "firmware_
 
 
 class InventoryDiagnostics(TypedDict):
-    bus: ModuleBus
+    bus: NativeModuleBus
     model: str | None
     hardware_type: int | None
     hardware_revision: int | None

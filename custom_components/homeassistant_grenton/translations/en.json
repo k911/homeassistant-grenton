@@ -249,7 +249,6 @@
           "title": "Starting position",
           "description": "The shutter should now be fully closed. If it is not, choose Close shutter.",
           "menu_options": {
-            "shutter_position_up": "Open shutter",
             "shutter_position_down": "Close shutter",
             "shutter_edge_ready": "Continue",
             "shutter_cancel": "Cancel"
@@ -260,7 +259,6 @@
           "description": "The shutter should now be fully open. If it is not, choose Open shutter.",
           "menu_options": {
             "shutter_position_up": "Open shutter",
-            "shutter_position_down": "Close shutter",
             "shutter_edge_ready": "Continue",
             "shutter_cancel": "Cancel"
           }
@@ -269,9 +267,7 @@
           "title": "Starting position",
           "description": "The shutter must be fully closed before starting the measurement.",
           "menu_options": {
-            "shutter_position_up": "Open shutter",
             "shutter_position_down": "Close shutter",
-            "shutter_edge_ready": "Continue",
             "shutter_cancel": "Cancel"
           }
         },
@@ -280,8 +276,6 @@
           "description": "The shutter must be fully open before starting the measurement.",
           "menu_options": {
             "shutter_position_up": "Open shutter",
-            "shutter_position_down": "Close shutter",
-            "shutter_edge_ready": "Continue",
             "shutter_cancel": "Cancel"
           }
         },
@@ -403,6 +397,10 @@
         "discover_devices": {
           "title": "Discover physical devices"
         },
+        "discovery_summary": {
+          "title": "Device discovery results",
+          "description": "There are no devices to select. Submit to save the controller and variable information found during discovery."
+        },
         "select_devices": {
           "title": "Select physical devices",
           "description": "Select the devices you want Home Assistant to use.",
@@ -411,7 +409,7 @@
             "remove_deselected": "Remove deselected devices"
           },
           "data_description": {
-            "remove_deselected": "Remove unchecked modules and their entities from Home Assistant."
+            "remove_deselected": "Saving removes all unchecked devices shown here and their entities, including devices that were already unchecked. Turn this off to keep them disabled."
           }
         },
         "clu_read_settings": {
@@ -475,15 +473,20 @@
         "discover_devices": "Discovering devices connected to your CLUs."
       },
       "error": {
-        "physical_catalog_unavailable": "Could not download the interface catalog. You can continue with widgets and controllers and try physical device discovery later.",
+        "physical_catalog_unavailable": "Home Assistant could not load the interface catalog. Run device discovery again to look for modules.",
         "physical_cached_catalog_unavailable": "Home Assistant could not load the interface catalog. You can configure saved or previously discovered devices.",
-        "physical_controller_unavailable": "Some CLU inventories or project files could not be read. You can continue with the devices shown.",
+        "physical_controller_unavailable": "Home Assistant could not read some CLUs. Check their connection and run device discovery again to refresh the list.",
         "physical_invalid_selection": "Select devices from the list.",
         "invalid_configuration": "Select valid options and enter valid values.",
         "cannot_apply_configuration": "Could not save settings. Check the connection and entered values."
       },
       "abort": {
-        "physical_discovery_skipped": "Physical device discovery was skipped. Your saved selection is unchanged.",
+        "physical_discovery_skipped": "Home Assistant could not load the interface catalog. Run device discovery again.",
+        "physical_discovery_failed": "Device discovery could not finish. Check your CLU connections and run device discovery again.",
+        "physical_discovery_in_progress": "Device discovery is still running. Reopen Configure devices once it finishes.",
+        "physical_no_devices_found": "Home Assistant found no supported physical devices. Check the CLU project before running device discovery again.",
+        "physical_discovery_information_saved": "Controller and variable information saved.",
+        "physical_selection_changed": "The saved device list changed while this form was open. Reopen device configuration to review it.",
         "physical_no_cached_devices": "Run device discovery to build the device list.",
         "no_clu_variables": "No variables were discovered on this CLU."
       }
@@ -533,7 +536,6 @@
       "physical_invalid_selection": "Select devices from the list."
     },
     "abort": {
-      "reconfigure_successful": "Interface refreshed successfully.",
       "wrong_interface": "The fetched interface belongs to a different installation than the one being reconfigured."
     }
   },
@@ -678,14 +680,14 @@
       "rclu_alias": "Check for duplicate or reserved aliases and invalid names. Use up to 32 ASCII letters, digits and underscores. Do not start with a digit. Use up to eight distinct arguments.",
       "rclu_missing": "Select an existing entity of the requested type.",
       "rclu_choose_controller": "Choose a Z-Wave controller.",
-      "rclu_inventory_unavailable": "Device inventory is unavailable. Reopen this screen to retry.",
+      "rclu_inventory_unavailable": "Device inventory is unavailable. Reopen this screen or go to Discover and configure devices → Run device discovery.",
       "rclu_binding": "Check the catalog bindings and reduce the number or length of the attributes to fit one message."
     }
   },
   "services": {
     "rclu_listener": {
       "name": "Manage RCLU listener",
-      "description": "Control the listener configured under grenton.rclu in configuration.yaml. Requires administrator access.",
+      "description": "Control the RCLU listener. Requires administrator access.",
       "fields": {
         "command": {
           "name": "Command",
@@ -1012,7 +1014,7 @@
       "edit_share": "Edit alias",
       "remove_share": "Remove alias",
       "remove_share_confirm": "Select Continue to remove this alias.",
-      "continue_share": "Select Continue.",
+      "continue_share": "Select Continue to choose what to expose.",
       "empty_entities": "No exposed entities.",
       "empty_scripts": "No exposed scripts."
     },
@@ -1454,7 +1456,6 @@
       "elapsed": "Elapsed time",
       "cancel": "Cancel",
       "slat_elapsed": "Slat movement",
-      "travel_elapsed": "Shutter travel",
       "travel_elapsed_up": "Shutter travel up",
       "travel_elapsed_down": "Shutter travel down"
     },

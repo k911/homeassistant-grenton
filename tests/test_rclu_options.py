@@ -17,7 +17,7 @@ from custom_components.homeassistant_grenton.config_flow import GrentonConfigFlo
 from custom_components.homeassistant_grenton.discovery.inventory import (
     cached_device_discovery,
 )
-from custom_components.homeassistant_grenton.discovery.physical import PhysicalDiscovery
+from custom_components.homeassistant_grenton.discovery.physical import CluInventoryScan, PhysicalDiscovery
 from custom_components.homeassistant_grenton.domain.clu import GrentonClu
 from custom_components.homeassistant_grenton.integration_config import RuntimeData
 from custom_components.homeassistant_grenton.interface_updates import CatalogStatus
@@ -395,11 +395,7 @@ def test_device_search_and_multiple_subscriptions(tmp_path):
         with (
             patch(
                 "custom_components.homeassistant_grenton.discovery.inventory.async_scan_clu_inventory",
-                AsyncMock(return_value=SimpleNamespace(
-                    physical=PhysicalDiscovery(),
-                    source=SOURCE,
-                    report={**REPORT, "sn": BENCH["serialNumber"]},
-                )),
+                AsyncMock(return_value=CluInventoryScan(PhysicalDiscovery(), Mock())),
             ),
             patch(
                 "custom_components.homeassistant_grenton.rclu.subscriptions.event_objects",

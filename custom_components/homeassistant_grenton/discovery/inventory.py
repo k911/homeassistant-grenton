@@ -6,7 +6,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
 
 from homeassistant.core import HomeAssistant, callback
@@ -24,12 +24,14 @@ from .physical import (
     async_discover_physical_devices,
     async_scan_clu_inventory,
 )
+from .variables import CluVariableInventory, async_collect_clu_variables
 
 if TYPE_CHECKING:
     from ..rclu.subscriptions import EventObject
 
 _LOGGER = logging.getLogger(__name__)
 _RETAINED = f"{DOMAIN}_retained_controller_inventory"
+type _ManualRefresh = tuple[Path | None, dict[str, CluVariableInventory]]
 
 
 @dataclass(frozen=True)
@@ -68,7 +70,7 @@ class ControllerInventory:
         self._physical: dict[str, PhysicalDiscovery] = {}
         self._events: dict[str, dict[str, EventObject]] = {}
         self._tasks: dict[str, asyncio.Task[_Survey]] = {}
-        self._manual: asyncio.Task[Path | None] | None = None
+        self._manual: asyncio.Task[_ManualRefresh] | None = None
         self.closed = False
         installed = catalog.data.installed if catalog else None
         for clu_id, stored in tuple(retained.items()):
@@ -105,7 +107,10 @@ class ControllerInventory:
         return survey.events
 
     def cached_discovery(self) -> PhysicalDiscovery:
-        discovered = PhysicalDiscovery()
+        discovered = PhysicalDiscovery(in_progress=(
+            any(not task.done() for task in self._tasks.values())
+            or (self._manual is not None and not self._manual.done())
+        ))
         for result in self._physical.values():
             discovered.modules.update(result.modules)
             discovered.profiles.update(result.profiles)
@@ -116,16 +121,20 @@ class ControllerInventory:
                 discovered.warning = result.warning
         return discovered
 
-    async def async_refresh(self, previous: dict[str, NativeModuleRecord]) -> PhysicalDiscovery:
-        if self._manual is None:
+    async def async_refresh(
+        self, previous: dict[str, NativeModuleRecord], interface: dict[str, Any],
+    ) -> PhysicalDiscovery:
+        if self._manual is None or self._manual.done():
             self._manual = self._hass.async_create_background_task(
-                self._refresh_all(), "Refresh Grenton controller inventory"
+                self._refresh_all(interface), "Refresh Grenton controller inventory"
             )
             self._manual.add_done_callback(self._refreshed)
-        catalog = await asyncio.shield(self._manual)
+        catalog, variables = await asyncio.shield(self._manual)
         result = self.cached_discovery()
         if catalog is None:
             result.warning = "physical_catalog_unavailable"
+            result.variables = variables
+            result.profiles.clear()
         elif unchecked := {
             key: module for key, module in previous.items()
             if key not in result.modules and key not in result.unsupported_modules
@@ -135,15 +144,15 @@ class ControllerInventory:
             ))
         return result
 
-    async def _refresh_all(self) -> Path | None:
+    async def _refresh_all(self, interface: dict[str, Any]) -> _ManualRefresh:
         pending = dict(self._tasks)
-        if self._catalog is None:
-            return None
         try:
-            catalog = await self._catalog.async_ensure_catalog()
+            catalog = await self._catalog.async_ensure_catalog() if self._catalog is not None else None
         except CATALOG_ERRORS as error:
             _LOGGER.debug("Could not load the Grenton interface catalog (%s)", error)
-            return None
+            catalog = None
+        if catalog is None:
+            return None, await async_collect_clu_variables(self._hass, interface, {})
 
         async def refresh(clu_id: str) -> None:
             task = self._tasks.get(clu_id) or pending.get(clu_id) or self._scan_task(clu_id, catalog)
@@ -152,9 +161,9 @@ class ControllerInventory:
                 await self._await_scan(clu_id, self._scan_task(clu_id, catalog), catalog)
 
         await asyncio.gather(*(refresh(clu_id) for clu_id in self._apis))
-        return catalog
+        return catalog, {}
 
-    def _refreshed(self, task: asyncio.Task[Path | None]) -> None:
+    def _refreshed(self, task: asyncio.Task[_ManualRefresh]) -> None:
         if self._manual is task:
             self._manual = None
 
@@ -209,13 +218,11 @@ class ControllerInventory:
             _LOGGER.debug("Could not scan CLU %s inventory (%s)", api.clu.id, error)
             return _Survey(catalog, PhysicalDiscovery(warning="physical_controller_unavailable"))
         events = None
-        if scan.source is not None and scan.report is not None:
+        if scan.project is not None:
             from ..rclu.subscriptions import event_objects
 
             try:
-                events = await self._hass.async_add_executor_job(
-                    event_objects, scan.source, scan.report, catalog,
-                )
+                events = await self._hass.async_add_executor_job(event_objects, scan.project)
             except (OSError, ValueError) as error:
                 _LOGGER.debug("Could not match CLU %s events (%s)", api.clu.id, error)
         return _Survey(catalog, scan.physical, events)
@@ -303,4 +310,4 @@ async def async_refresh_device_inventory(
     inventory = async_controller_inventory(hass, entry)
     if inventory.closed:
         return await async_discover_physical_devices(hass, entry.data["interface"], previous)
-    return await inventory.async_refresh(previous)
+    return await inventory.async_refresh(previous, entry.data["interface"])

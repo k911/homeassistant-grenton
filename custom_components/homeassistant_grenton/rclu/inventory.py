@@ -21,6 +21,10 @@ class EventInventory:
     def cached(self, api: GrentonCluApi) -> dict[str, EventObject] | None:
         return self._inventory.cached_events(api.clu.id)
 
+    @callback
+    def invalidate(self, api: GrentonCluApi) -> None:
+        self._inventory.controller_restarted(api.clu.id)
+
     async def async_objects(self, api: GrentonCluApi) -> dict[str, EventObject]:
         return await self._inventory.async_events(api.clu.id)
 

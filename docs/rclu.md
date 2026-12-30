@@ -12,7 +12,7 @@ The startup script worked on a Z-Wave CLU running 5.17.06. If you use a GATE HTT
 
 Open **Settings → Devices & services → Grenton → Configure → RCLU (experimental)** on an entry with a Z-Wave controller. You can complete setup without editing YAML.
 
-1. In **Listener and controllers**, select the controllers that may access HA. Enter HA's LAN IPv4 address, enable RCLU and save. HA automatically uses TCP 2001 and each controller's UDP service port unless overridden in YAML. Adding a controller initially leaves its event handlers alone.
+1. In **Listener and controllers**, select the controllers that may access HA. Enter HA's LAN IPv4 address, enable RCLU and save. **Listener ports** shows the read-only port settings. HA uses TCP 2001 and each allowed controller's UDP service port unless you override them in YAML. Adding a controller initially leaves its event handlers alone.
 2. [Install the library](#install-the-library-on-each-clu) in Object Manager. Check the version on the controller's device page. **HA_RCLU** shows the listener status and controls.
 3. In **Exposed entities**, select **Add entity** and search for an HA entity. **Main state** is selected by default. Choose any additional readable attributes. Review the values and give each its own Lua alias. For example, expose `light.desk` as `desk` and its brightness as `desk_brightness`. Read them with `HA.Get("desk")` and `HA.Get("desk_brightness")`. A preview of `nil` means the CLU cannot currently read the value. For a climate entity you can deselect the text state and expose the numeric temperature instead.
 4. In **Exposed scripts**, select **Add script** and choose an HA script. Give it an alias and optionally select or enter up to eight argument names in call order. Leave the response key empty to queue the script. See [optional script results](#optional-script-results) for requests that need a reply.
@@ -22,7 +22,7 @@ To change an existing exposure, select **Edit** beside its alias. To stop exposi
 
 Value and script changes apply immediately. Event edits resynchronize the affected controller when the listener is running. Enabling or disabling RCLU, changing controller access or changing the LAN address reloads the Grenton entry. **Start listener automatically** applies at the next startup or reload.
 
-Grenton builds a shared device inventory in the background when the integration starts and after a detected CLU restart. Physical device discovery and rCLU reuse it. **Discover and configure devices → Run device discovery** refreshes it manually.
+Grenton builds a device inventory in the background when the integration starts and after a detected CLU restart. Physical discovery and RCLU share it. Run **Discover and configure devices → Run device discovery** after changing a project if its controller stays online.
 
 For One Wire sensors declared only in the controller project, RCLU offers the events and attributes shared by the supported One Wire catalog profiles.
 
@@ -140,7 +140,7 @@ subscriptions:
   CLU_Z_WAVE_2: null
 ```
 
-HA checks the version directly before registration. It reads the project and module inventory, then finds the event and attribute indexes in the catalog. Unknown objects, ambiguous entries and unreadable fields block the update for that CLU. Omit `attributes` to send just the event. Use up to eight short field names and values per message.
+HA checks the library version on the CLU before registering events. It uses the shared device inventory to look up event and attribute indexes. Unknown objects, ambiguous entries and unreadable fields block the update for that CLU. Omit `attributes` to send just the event. Use up to eight short field names and values per message.
 
 HA stages the full set before switching callbacks. A TCP reconnect triggers a fresh check. HA also checks every 30 seconds after confirmation to detect a CLU reboot. The listener activity shows the result. Events before registration are lost. Stopping HA leaves the CLU callbacks installed until the next successful update or CLU restart.
 

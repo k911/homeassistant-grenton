@@ -100,16 +100,3 @@ def imported_arguments(call_type: str, value: str) -> list[dict[str, Any]]:
     if call_type in ("SCRIPT", "METHOD"):
         return [imported_lua_argument(part) for part in split_lua_arguments(value)]
     return []
-
-
-def arguments_to_ui(arguments: Any) -> list[dict[str, Any]]:
-    """Restore the type picker and its selected input for every argument row."""
-    return [
-        {
-            "argument": {
-                "active_choice": item["type"],
-                item["type"]: "nil" if item["type"] == "nil" else item["value"],
-            }
-        }
-        for item in normalize_arguments(arguments)
-    ]

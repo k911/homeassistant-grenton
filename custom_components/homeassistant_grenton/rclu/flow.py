@@ -556,7 +556,7 @@ class RcluOptionsFlow(GrentonFormCancel[ConfigFlowContext, ConfigFlowResult], Op
         """Keep the display name short and make associated names searchable."""
         search = {key: [obj.label, key] for key, obj in self._objects.items()}
         names = {key: obj.label for key, obj in self._objects.items()}
-        device_names = {}
+        device_names: dict[str, str] = {}
         devices = dr.async_get(self.hass)
         entities = er.async_get(self.hass)
         areas = ar.async_get(self.hass)

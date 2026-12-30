@@ -75,6 +75,7 @@ class ModuleInventory:
 
     buses: frozenset[ModuleBus]
     modules: list[InventoryModule]
+    reported_serials: frozenset[int]
 
     def firmware_records(self) -> list[CluModule]:
         records: list[CluModule] = []
@@ -98,9 +99,13 @@ class ModuleInventory:
 def parse_module_inventory(report: Mapping[str, object]) -> ModuleInventory:
     buses = module_records(report)
     modules: list[InventoryModule] = []
+    reported_serials: set[int] = set()
     for bus, records in buses.items():
         for record in records:
             value = record.get("sn")
+            # Reported identities block project-only fallback even for unusable records.
+            if (number := inventory_number(value)) is not None:
+                reported_serials.add(number)
             if type(value) not in (str, int):
                 continue
             serial = str(value)
@@ -119,4 +124,8 @@ def parse_module_inventory(report: Mapping[str, object]) -> ModuleInventory:
 
     # OM.LUA addresses a module by serial alone, including across bus types.
     counts = Counter(module["serial"] for module in modules)
-    return ModuleInventory(frozenset(buses), [module for module in modules if counts[module["serial"]] == 1])
+    return ModuleInventory(
+        frozenset(buses),
+        [module for module in modules if counts[module["serial"]] == 1],
+        frozenset(reported_serials),
+    )

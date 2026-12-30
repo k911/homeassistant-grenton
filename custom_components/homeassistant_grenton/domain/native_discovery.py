@@ -4,7 +4,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Literal, NotRequired, TypedDict
 from xml.etree import ElementTree as ET
@@ -84,11 +84,41 @@ def _describe_object(obj: dict[str, str], labels: dict[str, set[str]]) -> Projec
     }
 
 
+@dataclass
+class _VariableDeclarations:
+    types: dict[str, str] = field(default_factory=dict)
+    has_table: bool = False
+    error: str | None = None
+
+    def observe(self, line: str) -> None:
+        if self.error is not None:
+            return
+        if match := _VARIABLE_TYPE.fullmatch(line):
+            name, kind = match["name"], match["type"]
+            if self.types.setdefault(name, kind) != kind:
+                self.error = f"Conflicting types for variable {name!r} in OM.LUA"
+        elif _VARIABLE_TABLE.fullmatch(line):
+            self.has_table = True
+
+    def result(self) -> dict[str, str]:
+        if self.error is not None:
+            raise ValueError(self.error)
+        if not self.types and not self.has_table:
+            raise ValueError("Object Manager variable declarations are unavailable in OM.LUA")
+        return self.types
+
+
 @dataclass(frozen=True)
 class ProjectDeclarations:
     objects: list[dict[str, str]]
     labels: dict[str, set[str]]
     modules: dict[str, set[tuple[int, int]]]
+    _variables: _VariableDeclarations | None = None
+
+    def variables(self) -> dict[str, str]:
+        if self._variables is None:
+            raise ValueError("Object Manager variable declarations are unavailable in OM.LUA")
+        return self._variables.result()
 
     def objects_on_module(self, module: str) -> list[ProjectObject]:
         return [
@@ -113,10 +143,11 @@ def source_text(source: bytes) -> str:
         return source.decode("cp1250", errors="replace")
 
 
-def read_project(source: bytes) -> ProjectDeclarations:
+def read_project(source: bytes, *, include_variables: bool = False) -> ProjectDeclarations:
     objects: list[dict[str, str]] = []
     labels: dict[str, set[str]] = {}
     modules: dict[str, set[tuple[int, int]]] = {}
+    variables = _VariableDeclarations() if include_variables else None
     for line in active_source_lines(source):
         if match := _OBJECT.fullmatch(line):
             objects.append(match.groupdict())
@@ -126,23 +157,17 @@ def read_project(source: bytes) -> ProjectDeclarations:
             modules.setdefault(match["id"], set()).add((
                 lua_number(match["serial"]), lua_number(match["hardware"]),
             ))
-    return ProjectDeclarations(objects, labels, modules)
+        elif variables is not None:
+            variables.observe(line)
+    return ProjectDeclarations(objects, labels, modules, variables)
 
 
 def project_variables(source: bytes) -> dict[str, str]:
     """Read Object Manager variable names and types from a generated project."""
-    variables: dict[str, str] = {}
-    has_table = False
+    variables = _VariableDeclarations()
     for line in active_source_lines(source):
-        if match := _VARIABLE_TYPE.fullmatch(line):
-            name, kind = match["name"], match["type"]
-            if variables.setdefault(name, kind) != kind:
-                raise ValueError(f"Conflicting types for variable {name!r} in OM.LUA")
-        elif _VARIABLE_TABLE.fullmatch(line):
-            has_table = True
-    if not variables and not has_table:
-        raise ValueError("Object Manager variable declarations are unavailable in OM.LUA")
-    return variables
+        variables.observe(line)
+    return variables.result()
 
 
 def find_object(source: bytes, query: str, *, all_objects: bool = False) -> tuple[dict[str, object], list[ProjectObject]]:
@@ -215,24 +240,15 @@ def objects_for_device(project: ProjectDeclarations, device: Mapping[str, object
 
 
 def project_one_wire_sensors(
-    project: ProjectDeclarations, report: Mapping[str, object],
-    wanted: set[str] | None = None,
+    project: ProjectDeclarations, reported_serials: frozenset[int], unique_ids: set[str],
 ) -> dict[str, ProjectObject]:
     """Match one unambiguous sensor input per project-only One Wire module."""
     module_names = {
         obj["module"] for obj in project.objects
-        if (wanted is None or obj["id"] in wanted)
-        and lua_number(obj["class"]) == _ONE_WIRE_CLASS and lua_number(obj["channel"]) == 0
+        if lua_number(obj["class"]) == _ONE_WIRE_CLASS and lua_number(obj["channel"]) == 0
     }
     if not module_names:
         return {}
-    # A reported serial owns its binding even when its records are invalid or duplicated.
-    reported = {
-        inventory_number(record.get("sn"))
-        for records in module_records(report).values()
-        for record in records
-    }
-    keys = Counter(obj["id"] for obj in project.objects)
     module_numbers = Counter(int(module.removeprefix("mm_")) for module in project.modules)
     sensors: dict[str, ProjectObject] = {}
     for module in sorted(module_names):
@@ -242,14 +258,14 @@ def project_one_wire_sensors(
             continue
         serial_number = int(serial)
         if (
-            hardware != ONE_WIRE_HARDWARE or serial_number == 0 or serial_number in reported
+            hardware != ONE_WIRE_HARDWARE or serial_number == 0 or serial_number in reported_serials
             or module_numbers[serial_number] != 1
         ):
             continue
         objects = project.objects_on_module(module)
         if len(objects) == 1:
             obj = objects[0]
-            if len(obj["id"]) <= 32 and keys[obj["id"]] == 1:
+            if len(obj["id"]) <= 32 and obj["id"] in unique_ids:
                 sensors[serial] = obj
     return sensors
 
@@ -368,10 +384,6 @@ def module_catalog(
         generic_zwave | newer_tfbus | objects, models,
         _shared_one_wire_descriptor(objects) if include_project_one_wire else None,
     )
-
-
-def catalog_objects(catalog: Path, devices: Iterable[Mapping[str, object]]) -> dict[HardwareProfile, ObjectProfiles]:
-    return module_catalog(catalog, devices).objects
 
 
 def catalog_model(catalog: ModuleCatalog, device: Mapping[str, object]) -> str | None:
@@ -502,7 +514,7 @@ def _shared_one_wire_descriptor(profiles: dict[HardwareProfile, ObjectProfiles])
         ET.SubElement(event_list, "event", name=name, address=str(address))
     feature_list = ET.SubElement(interface, "features")
     for name, attributes in (features or {}).items():
-        ET.SubElement(feature_list, "feature", name=name, get="true", set="false", **attributes)
+        ET.SubElement(feature_list, "feature", {"name": name, "get": "true", "set": "false", **attributes})
     return CatalogObject(", ".join(descriptors), ONE_WIRE_MODEL, 1, element)
 
 

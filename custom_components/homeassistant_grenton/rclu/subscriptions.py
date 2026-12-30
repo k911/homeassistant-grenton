@@ -5,23 +5,15 @@ from __future__ import annotations
 import asyncio
 import re
 import secrets
-from collections import Counter
 from dataclasses import dataclass
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 from xml.etree.ElementTree import Element
 
+from ..discovery.project_inventory import ProjectInventory
 from ..domain.api.clu import GrentonCluApi
 from ..domain.api.clu_messages.base import GrentonCluApiRequest, GrentonCluApiResponse
-from ..domain.module_inventory import parse_module_inventory
 from ..domain.native_discovery import (
-    hardware_profile,
     interface_container,
-    module_catalog,
-    native_object,
-    objects_for_device,
-    project_one_wire_sensors,
-    read_project,
     readable_features,
     unique_interface_indexes,
 )
@@ -44,6 +36,13 @@ class EventObject:
     device_type: str | None = None
 
 
+@dataclass
+class SubscriptionState:
+    """Remember marker changes after a successful registration."""
+
+    marker: str | None = None
+
+
 def _interface_indexes(element: Element) -> tuple[dict[str, int], dict[str, int]]:
     interface = interface_container(element)
     events = unique_interface_indexes(
@@ -55,58 +54,27 @@ def _interface_indexes(element: Element) -> tuple[dict[str, int], dict[str, int]
     return events, fields
 
 
-def event_objects(
-    source: bytes, report: dict[str, object], catalog: Path, wanted: set[str] | None = None
-) -> dict[str, EventObject]:
-    """Use exactly the same project and catalog matching for the picker and registration."""
-    project = read_project(source)
-    devices = parse_module_inventory(report).modules
-    keys = Counter(obj["id"] for obj in project.objects)
-    modules = {obj["module"] for obj in project.objects if wanted is None or obj["id"] in wanted}
-    devices = [d for d in devices if f"mm_{d['serial']}" in modules]
-    one_wire_sensors = project_one_wire_sensors(project, report, wanted)
-    descriptors = module_catalog(catalog, devices, include_project_one_wire=bool(one_wire_sensors))
-    profiles = descriptors.objects
+def event_objects(project: ProjectInventory) -> dict[str, EventObject]:
+    """Keep every matched object with events, including objects without HA entities."""
     interfaces = {}
-    for device in devices:
-        profile = hardware_profile(device)
-        if profile is None or profile not in profiles:
-            continue
-        try:
-            objects = objects_for_device(project, device)
-        except ValueError:
-            continue
-        channels = Counter((obj["class"], obj["channel"]) for obj in objects)
-        for obj in objects:
-            if (
-                (wanted is not None and obj["id"] not in wanted)
-                or not _NAME.fullmatch(obj["id"])
-                or keys[obj["id"]] != 1
-                or channels[obj["class"], obj["channel"]] != 1
-            ):
+    for member in project.modules:
+        for obj, native in member.bindings:
+            if not _NAME.fullmatch(obj["id"]):
                 continue
-            if native := native_object(profiles[profile], obj):
-                events, fields = _interface_indexes(native.element)
-                if events:
-                    interfaces[obj["id"]] = EventObject(
-                        obj["name"] or obj["id"], events, fields,
-                        native.element.get("name") or native.model,
-                    )
-    if one_wire := descriptors.one_wire_sensor:
+            events, fields = _interface_indexes(native.element)
+            if events:
+                interfaces[obj["id"]] = EventObject(
+                    obj["name"] or obj["id"], events, fields,
+                    native.element.get("name") or native.model,
+                )
+    if one_wire := project.one_wire_descriptor:
         events, fields = _interface_indexes(one_wire.element)
         if events:
-            for obj in one_wire_sensors.values():
+            for obj in project.one_wire_sensors.values():
                 interfaces[obj["id"]] = EventObject(
                     obj["name"] or obj["id"], events, fields, one_wire.element.get("name"),
                 )
     return interfaces
-
-
-def resolve(
-    rows: list[dict[str, Any]], source: bytes, report: dict[str, object], catalog: Path
-) -> list[str]:
-    objects = event_objects(source, report, catalog, {row["object"] for row in rows})
-    return bindings(rows, objects)
 
 
 def bindings(rows: list[dict], interfaces: dict[str, EventObject]) -> list[str]:
@@ -162,6 +130,7 @@ async def sync(
     rows: list[dict],
     inventory: EventInventory,
     token: str,
+    state: SubscriptionState,
 ) -> str:
     """Only a live, compatible version reply permits registration."""
     version = await _query(api, _VERSION_QUERY)
@@ -171,9 +140,14 @@ async def sync(
         return f"requires HAIntegrationLib {LIBRARY_VERSION}"
     marker = await _query(api, _COMMIT_QUERY)
     if marker == token:
+        state.marker = token
         return "confirmed"
     if marker != "nil" and not re.fullmatch(r"v1_[a-f0-9]{16}", marker):
         raise OSError("Unrecognized subscription marker")
+    if state.marker is not None and marker != state.marker:
+        # A reboot or library reload can clear the marker before uptime detects it.
+        state.marker = marker
+        inventory.invalidate(api)
 
     binding_calls = bindings(rows, await inventory.async_objects(api)) if rows else []
 
@@ -188,6 +162,7 @@ async def sync(
             raise OSError("Registration unconfirmed")
     if await _query(api, _COMMIT_QUERY) != token:
         raise OSError("No matching commit marker")
+    state.marker = token
     return "confirmed"
 
 
@@ -197,6 +172,7 @@ async def watch(
     inventory: EventInventory,
     wake: asyncio.Event,
     record,
+    state: SubscriptionState,
 ) -> None:
     """Monitor one CLU while the listener is enabled, including UDP-only peers."""
     token = "v1_" + secrets.token_hex(8)
@@ -205,7 +181,7 @@ async def watch(
     while True:
         wake.clear()
         try:
-            status = await sync(api, rows, inventory, token)
+            status = await sync(api, rows, inventory, token, state)
             delay = 30 if status == "confirmed" else min(delay * 2, 30)
         except ValueError as err:
             status = f"configuration error: {err}"

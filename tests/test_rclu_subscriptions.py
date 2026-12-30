@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import probatio as vol
 import pytest
@@ -10,6 +10,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from test_clu_scripts import make_entry
 
+from custom_components.homeassistant_grenton.discovery import (
+    physical,
+    project_inventory,
+)
 from custom_components.homeassistant_grenton.discovery.inventory import (
     ControllerInventory,
     async_controller_inventory,
@@ -19,8 +23,14 @@ from custom_components.homeassistant_grenton.discovery.inventory import (
 from custom_components.homeassistant_grenton.discovery.physical import (
     CluInventoryScan,
     PhysicalDiscovery,
+    module_identifier,
 )
+from custom_components.homeassistant_grenton.domain import native_discovery
 from custom_components.homeassistant_grenton.domain.clu import GrentonClu
+from custom_components.homeassistant_grenton.domain.module_inventory import (
+    parse_module_inventory,
+)
+from custom_components.homeassistant_grenton.domain.native_discovery import read_project
 from custom_components.homeassistant_grenton.integration_config import RuntimeData
 from custom_components.homeassistant_grenton.interface_updates import CatalogStatus
 from custom_components.homeassistant_grenton.rclu import subscriptions as sub
@@ -73,11 +83,17 @@ def test_subscription_config():
             settings(rows)
 
 
+def _event_objects(source, report, catalog):
+    project = project_inventory.analyze_project_inventory(read_project(source), parse_module_inventory(report), catalog)
+    return sub.event_objects(project)
+
+
 def test_catalog(tmp_path):
     path = tmp_path / "module_new.xml"
     path.write_text(XML)
-    assert sub.event_objects(SOURCE, REPORT, tmp_path)["Blind"].device_type == "DOU"
-    assert sub.resolve([ROW], SOURCE, REPORT, tmp_path) == [
+    objects = _event_objects(SOURCE, REPORT, tmp_path)
+    assert objects["Blind"].device_type == "DOU"
+    assert sub.bindings([ROW], objects) == [
         '"Blind","OnStop",4,"Position",7'
     ]
     for row in (
@@ -86,14 +102,14 @@ def test_catalog(tmp_path):
         {**ROW, "object": "Missing"},
     ):
         with pytest.raises(ValueError):
-            sub.resolve([row], SOURCE, REPORT, tmp_path)
+            sub.bindings([row], objects)
     with pytest.raises(ValueError):
-        sub.resolve([ROW], SOURCE + SOURCE, REPORT, tmp_path)
+        sub.bindings([ROW], _event_objects(SOURCE + SOURCE, REPORT, tmp_path))
     path.write_text(
         XML.replace("</events>", '<event name="OnStop" address="2"/></events>')
     )
     with pytest.raises(ValueError):
-        sub.resolve([ROW], SOURCE, REPORT, tmp_path)
+        sub.bindings([ROW], _event_objects(SOURCE, REPORT, tmp_path))
 
 
 def write_one_wire_catalog(tmp_path):
@@ -131,7 +147,7 @@ def write_one_wire_catalog(tmp_path):
 def test_project_one_wire_sensor_uses_only_slots_shared_across_versions(tmp_path):
     write_one_wire_catalog(tmp_path)
     report = {"tfbusDevices": [], "zwaveDevices": []}
-    found = sub.event_objects(ONE_WIRE_SOURCE, report, tmp_path)
+    found = _event_objects(ONE_WIRE_SOURCE, report, tmp_path)
     assert found == {
         "Probe": sub.EventObject(
             "Floor probe",
@@ -141,14 +157,14 @@ def test_project_one_wire_sensor_uses_only_slots_shared_across_versions(tmp_path
         )
     }
     row = {"object": "Probe", "event": "OnValueChange", "attributes": ["Value"]}
-    assert sub.resolve([row], ONE_WIRE_SOURCE, report, tmp_path) == [
+    assert sub.bindings([row], found) == [
         '"Probe","OnValueChange",0,"Value",0'
     ]
 
     report["tfbusDevices"] = [
         {"sn": 101, "hwType": 255, "hwVer": 1, "fwType": 40, "fwApiVer": 1},
     ]
-    exact = sub.event_objects(ONE_WIRE_SOURCE, report, tmp_path)["Probe"]
+    exact = _event_objects(ONE_WIRE_SOURCE, report, tmp_path)["Probe"]
     assert exact.events == {
         "OnChange": 0, "OnRise": 1, "OnLower": 2, "OnConnect": 4, "OnConflicting": 8,
     }
@@ -165,19 +181,20 @@ def test_project_one_wire_sensor_requires_unambiguous_project_and_complete_catal
         ONE_WIRE_SOURCE.replace(b'mm_101', b'mm_0').replace(b'0x65', b'0'),
         ONE_WIRE_SOURCE.replace(b', 0, "Probe"', b', 1, "Probe"'),
     ):
-        assert sub.event_objects(source, {}, tmp_path) == {}
+        assert _event_objects(source, {}, tmp_path) == {}
     for report in (
         {"tfbusDevices": [{"sn": "00101", "hwVer": "invalid"}]},
         {"tfbusDevices": [{"sn": 101}], "zwaveDevices": [{"sn": "101"}]},
     ):
-        assert sub.event_objects(ONE_WIRE_SOURCE, report, tmp_path) == {}
+        assert _event_objects(ONE_WIRE_SOURCE, report, tmp_path) == {}
     (tmp_path / "module_one_wire_28_3.xml").unlink()
-    assert sub.event_objects(ONE_WIRE_SOURCE, {}, tmp_path) == {}
+    assert _event_objects(ONE_WIRE_SOURCE, {}, tmp_path) == {}
 
 
 def test_sync(tmp_path, monkeypatch):
     (tmp_path / "module_new.xml").write_text(XML)
-    inventory = AsyncMock(return_value=CluInventoryScan(PhysicalDiscovery(), SOURCE, REPORT))
+    project = project_inventory.analyze_project_inventory(read_project(SOURCE), parse_module_inventory(REPORT), tmp_path)
+    inventory = AsyncMock(return_value=CluInventoryScan(PhysicalDiscovery(), project))
     monkeypatch.setattr(
         "custom_components.homeassistant_grenton.discovery.inventory.async_scan_clu_inventory", inventory
     )
@@ -206,12 +223,13 @@ async def exercise(tmp_path, inventory):
     )
     inventory_cache = ControllerInventory(hass, catalog, {api.clu.id: api}, {})
     cache = EventInventory(inventory_cache)
+    state = sub.SubscriptionState()
 
     async def run(*values):
         calls.clear()
         assert not replies
         replies.extend(values)
-        return await sub.sync(api, [ROW], cache, TOKEN)
+        return await sub.sync(api, [ROW], cache, TOKEN, state)
 
     version = "0.1.0"
     assert sub.LIBRARY_VERSION == version
@@ -230,18 +248,35 @@ async def exercise(tmp_path, inventory):
         await run(*stage, "true", "true", None)
     assert await run(version, TOKEN) == "confirmed"
     assert len(calls) == 2
+    inventory.assert_awaited_once()
     # A reboot clears the volatile token while the library version stays identical.
+    (tmp_path / "module_new.xml").write_text(
+        XML.replace('address="4"', 'address="9"').replace('index="7"', 'index="8"')
+    )
+    project = project_inventory.analyze_project_inventory(
+        read_project(SOURCE), parse_module_inventory(REPORT), tmp_path,
+    )
+    inventory.return_value = CluInventoryScan(PhysicalDiscovery(), project)
     assert await run(*stage, "true", "true", "true", TOKEN) == "confirmed"
     assert calls[4:7] == [
         f'HAEventSync("begin","{TOKEN}")',
-        f'HAEventSync("bind","{TOKEN}","Blind","OnStop",4,"Position",7)',
+        f'HAEventSync("bind","{TOKEN}","Blind","OnStop",9,"Position",8)',
         f'HAEventSync("commit","{TOKEN}")',
     ]
+    assert inventory.await_count == 2
+    assert await run(version, TOKEN) == "confirmed"
+    assert len(calls) == 2
+    assert inventory.await_count == 2
+
+    foreign = "v1_1122334455667788"
+    changed = [version, foreign, version, foreign]
     with pytest.raises(OSError):
-        await run(*stage, "true", "true", "true", "nil")
+        await run(*changed, "true", "true", "true", "nil")
+    assert inventory.await_count == 3
+    assert await run(*changed, "true", "true", "true", TOKEN) == "confirmed"
     assert await run(version, TOKEN) == "confirmed"
     assert not any(c.startswith("HAEventSync") for c in calls)
-    inventory.assert_awaited_once()
+    assert inventory.await_count == 3
     inventory_cache.close()
     await hass.async_stop()
 
@@ -255,7 +290,7 @@ def test_offline_controller_and_entry_reload_keep_cached_physical_choices(tmp_pa
             async_ensure_catalog=AsyncMock(return_value=tmp_path),
         )
         api = SimpleNamespace(clu=GrentonClu("bench", "45", "Bench", HOST, 1234), encryption=None)
-        entry = make_entry()
+        entry = make_entry(interface={"clus": []})
 
         def reattach():
             entry.runtime_data = RuntimeData(
@@ -266,9 +301,9 @@ def test_offline_controller_and_entry_reload_keep_cached_physical_choices(tmp_pa
         module = {"clu_id": api.clu.id, "bus": "TF-BUS"}
         complete_buses = {api.clu.id: frozenset({"TF-BUS"})}
         scan = AsyncMock(side_effect=[
-            CluInventoryScan(PhysicalDiscovery(modules={"blind": module}, complete_buses=complete_buses), SOURCE, REPORT),
-            CluInventoryScan(PhysicalDiscovery(warning="physical_controller_unavailable"), None, None),
-            CluInventoryScan(PhysicalDiscovery(complete_buses=complete_buses), SOURCE, REPORT),
+            CluInventoryScan(PhysicalDiscovery(modules={"blind": module}, complete_buses=complete_buses), None),
+            CluInventoryScan(PhysicalDiscovery(warning="physical_controller_unavailable"), None),
+            CluInventoryScan(PhysicalDiscovery(complete_buses=complete_buses), None),
         ])
         monkeypatch.setattr(
             "custom_components.homeassistant_grenton.discovery.inventory.async_scan_clu_inventory", scan
@@ -290,6 +325,21 @@ def test_offline_controller_and_entry_reload_keep_cached_physical_choices(tmp_pa
         assert offline.modules == first.modules
         assert not offline.complete_buses
 
+        variables = {"bench": {"sn": "45", "variables": {"Enabled": "boolean"}}}
+        read_variables = AsyncMock(return_value=variables)
+        monkeypatch.setattr(
+            "custom_components.homeassistant_grenton.discovery.inventory.async_collect_clu_variables",
+            read_variables,
+        )
+        catalog.async_ensure_catalog.side_effect = OSError("Catalog offline")
+        no_catalog = await async_refresh_device_inventory(hass, entry, {})
+        assert no_catalog.warning == "physical_catalog_unavailable"
+        assert no_catalog.modules == first.modules
+        assert no_catalog.variables == variables
+        read_variables.assert_awaited_once_with(hass, entry.data["interface"], {})
+        assert scan.await_count == 2
+        catalog.async_ensure_catalog.side_effect = None
+
         absent = await async_refresh_device_inventory(hass, entry, {})
         assert not absent.modules
         assert absent.complete_buses == complete_buses
@@ -300,7 +350,19 @@ def test_offline_controller_and_entry_reload_keep_cached_physical_choices(tmp_pa
 
 
 def test_event_inventory_reuses_physical_prefetch_and_reloads_after_restart(tmp_path, monkeypatch):
-    (tmp_path / "module_new.xml").write_text(XML)
+    (tmp_path / "module_new.xml").write_text(XML.replace(
+        "</firmware>",
+        '<object class="25" count="1" name="BUTTON"><interface>'
+        '<events><event address="6" name="OnClick"/></events>'
+        '</interface></object></firmware>',
+    ))
+    source = SOURCE + (
+        b'mm_124 = OBJECT:new(2, 124, 30, "abcd")\n'
+        b'Button = OBJECT:new(25, mm_124, 0, "Button")\n'
+        b'_type = {}\n_type["Occupied"] = "boolean"\n'
+    )
+    module, = REPORT["tfbusDevices"]
+    report = {**REPORT, "tfbusDevices": [module, {**module, "sn": 124}]}
 
     async def exercise_cache():
         hass = HomeAssistant(str(tmp_path))
@@ -316,27 +378,33 @@ def test_event_inventory_reuses_physical_prefetch_and_reloads_after_restart(tmp_
             async_ensure_catalog=ensure_catalog,
         )
         api = SimpleNamespace(clu=GrentonClu("bench", "45", "Bench", HOST, 1234), encryption=None)
-        entry = make_entry()
+        entry = make_entry(interface={"clus": []})
         entry.runtime_data = RuntimeData(
             SimpleNamespace(_apis={api.clu.id: api}), [], interface_catalog=catalog,
         )
         started = asyncio.Event()
         release = asyncio.Event()
-        physical = PhysicalDiscovery(complete_buses={api.clu.id: frozenset({"TF-BUS"})})
 
-        async def download(_hass, _clu, _encryption, _catalog):
+        async def download(_clu, _encryption):
             started.set()
             await release.wait()
-            return CluInventoryScan(physical, SOURCE, REPORT)
+            return report
 
-        scan = AsyncMock(side_effect=download)
-        monkeypatch.setattr(
-            "custom_components.homeassistant_grenton.discovery.inventory.async_scan_clu_inventory", scan
-        )
+        read_report = AsyncMock(side_effect=download)
+        read_source = AsyncMock(return_value=source)
+        parse_report = Mock(wraps=parse_module_inventory)
+        parse_source = Mock(wraps=native_discovery.active_source_lines)
+        load_catalog = Mock(wraps=project_inventory.module_catalog)
+        monkeypatch.setattr(physical, "read_controller_inventory", read_report)
+        monkeypatch.setattr(physical, "async_read_clu_project", read_source)
+        monkeypatch.setattr(physical, "parse_module_inventory", parse_report)
+        monkeypatch.setattr(native_discovery, "active_source_lines", parse_source)
+        monkeypatch.setattr(project_inventory, "module_catalog", load_catalog)
         shared = async_controller_inventory(hass, entry)
         shared.prefetch()
         cache = async_event_inventory(hass, entry)
         await asyncio.wait_for(started.wait(), 1)
+        assert cached_device_discovery(entry).in_progress
         cancelled = asyncio.create_task(cache.async_objects(api))
         waiting = asyncio.create_task(cache.async_objects(api))
         cancelled_manual = asyncio.create_task(async_refresh_device_inventory(hass, entry, {}))
@@ -351,16 +419,31 @@ def test_event_inventory_reuses_physical_prefetch_and_reloads_after_restart(tmp_
         release.set()
         first = await asyncio.wait_for(waiting, 1)
         refreshed = await asyncio.wait_for(manual, 1)
-        assert refreshed.complete_buses == physical.complete_buses
+        assert not refreshed.in_progress
+        assert refreshed.complete_buses == {api.clu.id: {"TF-BUS", "1-Wire"}}
+        assert set(refreshed.modules) == {module_identifier(api.clu.id, "TF-BUS", "123")}
+        assert refreshed.variables[api.clu.id] == {"sn": "45", "variables": {"Occupied": "boolean"}}
+        assert set(first) == {"Blind", "Button"}
+        assert first["Button"].events == {"OnClick": 6}
+        assert first["Button"].fields == {}
         assert await cache.async_objects(api) is first
-        scan.assert_awaited_once_with(hass, api.clu, api.encryption, tmp_path)
+        read_report.assert_awaited_once_with(api.clu, api.encryption)
+        read_source.assert_awaited_once_with(api.clu, api.encryption)
+        parse_report.assert_called_once_with(report)
+        parse_source.assert_called_once_with(source)
+        assert load_catalog.call_count == 1
 
+        read_source.return_value = source + b'_type["Occupied"] = "number"\n'
         async_dispatcher_send(hass, clu_restart_signal(entry.entry_id), api.clu.id)
         assert cache.cached(api) is None
         second = await cache.async_objects(api)
         assert second == first
         assert second is not first
-        assert scan.await_count == 2
+        restarted = cached_device_discovery(entry)
+        assert restarted.modules == refreshed.modules
+        assert restarted.variables == {}
+        assert read_report.await_count == read_source.await_count == 2
+        assert parse_report.call_count == parse_source.call_count == load_catalog.call_count == 2
         await entry._async_process_on_unload(hass)
         await hass.async_stop()
 
@@ -376,8 +459,8 @@ def test_listener_restart_monitor(tmp_path, monkeypatch):
         calls = []
         checked = asyncio.Event()
 
-        async def sample(api, rows, inventory, token):
-            calls.append(token)
+        async def sample(api, rows, inventory, token, state):
+            calls.append((token, state))
             checked.set()
             return "waiting" if len(calls) == 1 else "confirmed"
 
@@ -389,6 +472,7 @@ def test_listener_restart_monitor(tmp_path, monkeypatch):
             hass=hass,
             settings=settings([ROW]),
             inventory=None,
+            subscription_states={},
             apis={HOST: SimpleNamespace(clu=SimpleNamespace(name="Bench", port=1234))},
             status=SimpleNamespace(stats={}, record=log.append),
         )
@@ -402,9 +486,16 @@ def test_listener_restart_monitor(tmp_path, monkeypatch):
         await asyncio.wait_for(checked.wait(), 1)
         assert len(calls) == 2 and calls[0] == calls[1]
         assert log[-1].endswith("confirmed")
+        checked.clear()
+        endpoint.refresh_subscription(HOST)
+        await asyncio.wait_for(checked.wait(), 1)
+        assert calls[2][0] != calls[1][0]
+        assert calls[2][1] is calls[1][1]
+        (replacement,) = endpoint.registrations.values()
         endpoint.close()
-        await asyncio.gather(task, return_exceptions=True)
+        await asyncio.gather(task, replacement, return_exceptions=True)
         assert task.cancelled()
+        assert replacement.cancelled()
         await hass.async_stop()
 
     asyncio.run(monitor())

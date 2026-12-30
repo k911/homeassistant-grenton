@@ -31,9 +31,6 @@ from custom_components.homeassistant_grenton.domain.api.clu_messages.action impo
 )
 from custom_components.homeassistant_grenton.domain.clu import GrentonClu
 from custom_components.homeassistant_grenton.entities.clu.clu import GrentonCluEntity
-from custom_components.homeassistant_grenton.domain.scene_arguments import (
-    arguments_to_ui,
-)
 from custom_components.homeassistant_grenton.integration_config import RuntimeData
 from custom_components.homeassistant_grenton.sensor import (
     async_setup_entry as setup_sensors,
@@ -147,16 +144,14 @@ def test_discovered_clu_devices_and_real_entity_device_target_routing(tmp_path):
             "run_script",
             {
                 "script": "Evening",
-                "arguments": arguments_to_ui(
-                    [
-                        {"type": "string", "value": 'room "A"'},
-                        {"type": "number", "value": 0},
-                        {"type": "float", "value": 0.75},
-                        {"type": "boolean", "value": False},
-                        {"type": "nil", "value": None},
-                        {"type": "lua", "value": "other.value"},
-                    ]
-                ),
+                "arguments": [
+                    {"argument": {"active_choice": "string", "string": 'room "A"'}},
+                    {"argument": {"active_choice": "number", "number": 0}},
+                    {"argument": {"active_choice": "float", "float": 0.75}},
+                    {"argument": {"active_choice": "boolean", "boolean": False}},
+                    {"argument": {"active_choice": "nil", "nil": "nil"}},
+                    {"argument": {"active_choice": "lua", "lua": "other.value"}},
+                ],
             },
             target={"entity_id": entity.entity_id},
             blocking=True,

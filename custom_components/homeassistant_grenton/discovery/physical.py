@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -13,25 +12,23 @@ from homeassistant.core import HomeAssistant
 
 from ..domain.clu import GrentonClu
 from ..domain.encryption import GrentonEncryption
-from ..domain.module_inventory import InventoryModule, parse_module_inventory
+from ..domain.module_inventory import ModuleInventory, parse_module_inventory
 from ..domain.native_discovery import (
     ONE_WIRE_BUS,
     ONE_WIRE_HARDWARE,
     ONE_WIRE_MODEL,
     NativeModuleBus,
     NativeModuleRecord,
-    catalog_model,
     has_native_entities,
     module_catalog,
     native_object_bindings,
-    objects_for_device,
-    project_one_wire_sensors,
     read_project,
 )
 from ..dto.clu import GrentonCluDto
 from ..dto.encryption import GrentonEncryptionDto
 from ..firmware.inventory import CluProfile, clu_profile, read_controller_inventory
 from ..interface_updates import CATALOG_ERRORS, async_get_interface_catalog
+from .project_inventory import ProjectInventory, analyze_project_inventory
 from .variables import (
     CluVariableInventory,
     async_collect_clu_variables,
@@ -63,6 +60,7 @@ class PhysicalDiscovery:
     warning: str | None = None
     variables: dict[str, CluVariableInventory] = field(default_factory=dict)
     unsupported_modules: set[str] = field(default_factory=set)
+    in_progress: bool = False
 
     def candidates(self, previous: dict[str, NativeModuleRecord]) -> dict[str, NativeModuleRecord]:
         candidates = dict(self.modules)
@@ -79,33 +77,23 @@ class PhysicalDiscovery:
 @dataclass(frozen=True)
 class CluInventoryScan:
     physical: PhysicalDiscovery
-    source: bytes | None
-    report: dict[str, object] | None
+    project: ProjectInventory | None
 
 
 def _bind_modules(
-    clu: GrentonClu, devices: list[InventoryModule], project_source: bytes, catalog: Path,
-    report: dict[str, object] | None = None,
+    clu: GrentonClu, project: ProjectInventory,
 ) -> tuple[dict[str, NativeModuleRecord], set[str]]:
-    project = read_project(project_source)
-    one_wire_sensors = project_one_wire_sensors(project, report) if report is not None else {}
-    descriptors = module_catalog(catalog, devices, include_project_one_wire=bool(one_wire_sensors))
-    name_counts = Counter(obj["id"] for obj in project.objects)
     modules: dict[str, NativeModuleRecord] = {}
     unsupported: set[str] = set()
-    for device in devices:
-        serial, bus = device["serial"], device["bus"]
-        identifier = module_identifier(clu.id, bus, serial)
-        try:
-            objects = objects_for_device(project, device)
-        except ValueError:
-            _LOGGER.debug("Could not match module %s to the saved CLU project", serial)
+    for member in project.modules:
+        device = member.device
+        identifier = module_identifier(clu.id, device["bus"], device["serial"])
+        if not has_native_entities(member.bindings):
             unsupported.add(identifier)
             continue
-        channels = Counter((obj["class"], obj["channel"]) for obj in objects)
-        module = NativeModuleRecord(
-            bus=bus,
-            serial=serial,
+        modules[identifier] = NativeModuleRecord(
+            bus=device["bus"],
+            serial=device["serial"],
             hardware_type=device["hardware_type"],
             hardware_revision=device["hardware_revision"],
             firmware_type=device["firmware_type"],
@@ -115,19 +103,16 @@ def _bind_modules(
             clu_id=clu.id,
             clu_serial=clu.serial_number,
             present=True,
-            model=catalog_model(descriptors, device),
-            objects=[
-                obj for obj in objects
-                if name_counts[obj["id"]] == 1 and channels[obj["class"], obj["channel"]] == 1
-            ],
+            model=member.model,
+            objects=member.objects,
         )
-        if has_native_entities(native_object_bindings(descriptors, module)):
-            modules[identifier] = module
-        else:
-            unsupported.add(identifier)
-    for serial, obj in one_wire_sensors.items():
+    descriptor = project.one_wire_descriptor
+    for serial, obj in project.one_wire_sensors.items():
         identifier = module_identifier(clu.id, ONE_WIRE_BUS, serial)
-        record = NativeModuleRecord(
+        if descriptor is None or not has_native_entities([(obj, descriptor)]):
+            unsupported.add(identifier)
+            continue
+        modules[identifier] = NativeModuleRecord(
             bus=ONE_WIRE_BUS,
             serial=serial,
             hardware_type=ONE_WIRE_HARDWARE,
@@ -142,10 +127,6 @@ def _bind_modules(
             model=ONE_WIRE_MODEL,
             objects=[obj],
         )
-        if has_native_entities(native_object_bindings(descriptors, record)):
-            modules[identifier] = record
-        else:
-            unsupported.add(identifier)
     return modules, unsupported
 
 
@@ -157,13 +138,29 @@ def _unsupported_saved_modules(catalog: Path, modules: dict[str, NativeModuleRec
     }
 
 
+def _discover_project(
+    clu: GrentonClu, source: bytes, inventory: ModuleInventory | None, catalog: Path,
+) -> CluInventoryScan:
+    discovered = PhysicalDiscovery()
+    if inventory is None:
+        variables = read_variable_inventory(clu, source)
+        project = None
+    else:
+        declarations = read_project(source, include_variables=True)
+        variables = read_variable_inventory(clu, declarations)
+        project = analyze_project_inventory(declarations, inventory, catalog)
+        discovered.modules, discovered.unsupported_modules = _bind_modules(clu, project)
+    if variables is not None:
+        discovered.variables[clu.id] = variables
+    return CluInventoryScan(discovered, project)
+
+
 async def async_scan_clu_inventory(
     hass: HomeAssistant, clu: GrentonClu, encryption: GrentonEncryption, catalog: Path,
 ) -> CluInventoryScan:
     """Use one read of the controller report and project for native discovery."""
-    discovered = PhysicalDiscovery()
     inventory = None
-    report: dict[str, object] | None
+    profile = None
     try:
         async with asyncio.timeout(12):
             report = await read_controller_inventory(clu, encryption)
@@ -171,37 +168,30 @@ async def async_scan_clu_inventory(
                 raise ValueError("Unexpected controller serial")
             inventory = parse_module_inventory(report)
     except (OSError, ValueError) as error:
-        report = None
         _LOGGER.debug("Could not discover modules on CLU %s (%s)", clu.id, error)
     else:
         try:
-            discovered.profiles[clu.id] = clu_profile(clu, report, modules=inventory)
+            profile = clu_profile(clu, report, modules=inventory)
         except (KeyError, ValueError):
             pass
 
     source = await async_read_clu_project(clu, encryption)
-    if source is not None:
-        if variables := await hass.async_add_executor_job(read_variable_inventory, clu, source):
-            discovered.variables[clu.id] = variables
+    scan = (
+        await hass.async_add_executor_job(_discover_project, clu, source, inventory, catalog)
+        if source is not None else CluInventoryScan(PhysicalDiscovery(), None)
+    )
+    discovered = scan.physical
+    if profile is not None:
+        discovered.profiles[clu.id] = profile
+        for module in discovered.modules.values():
+            module["read_at"] = profile["read_at"]
     if inventory is None or (inventory.modules and source is None):
         discovered.warning = "physical_controller_unavailable"
     else:
         discovered.complete_buses[clu.id] = inventory.buses
-        if source is not None:
+        if scan.project is not None:
             discovered.complete_buses[clu.id] |= {ONE_WIRE_BUS}
-            discovered.modules, discovered.unsupported_modules = await hass.async_add_executor_job(
-                _bind_modules, clu, inventory.modules, source, catalog, report,
-            )
-            if profile := discovered.profiles.get(clu.id):
-                for module in discovered.modules.values():
-                    module["read_at"] = profile["read_at"]
-    return CluInventoryScan(discovered, source, report)
-
-
-async def _scan_clu(
-    hass: HomeAssistant, clu: GrentonClu, encryption: GrentonEncryption, catalog: Path,
-) -> PhysicalDiscovery:
-    return (await async_scan_clu_inventory(hass, clu, encryption, catalog)).physical
+    return scan
 
 
 async def async_discover_physical_devices(
@@ -221,9 +211,10 @@ async def async_discover_physical_devices(
 
     encryption = GrentonEncryption.from_dto(GrentonEncryptionDto.model_validate(interface["encryption"]))
     discovered = PhysicalDiscovery()
-    for result in await asyncio.gather(*(
-        _scan_clu(hass, clu, encryption, catalog) for clu in clus
+    for scan in await asyncio.gather(*(
+        async_scan_clu_inventory(hass, clu, encryption, catalog) for clu in clus
     )):
+        result = scan.physical
         discovered.modules.update(result.modules)
         discovered.profiles.update(result.profiles)
         discovered.variables.update(result.variables)

@@ -756,6 +756,10 @@ class GrentonRcluEvents extends GrentonRcluEditor {
 
   _render() {
     const parent = this._container();
+    parent.addEventListener("keydown", (event) => {
+      // Enter activates the focused control while the surrounding HA form also listens for it.
+      if (event.key === "Enter") event.stopPropagation();
+    });
     const devices = this._devices();
     const rowsByDevice = new Map();
     for (const row of this._rows()) {

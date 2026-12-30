@@ -591,7 +591,7 @@ off. Successful negotiation resumes capture. A timeout turns capture off and
 logs a warning.
 
 Received lines use the dedicated logger
-`custom_components.homeassistant_grenton.clu_logs`. Each record identifies the
+`custom_components.grenton.clu_logs`. Each record identifies the
 CLU by name and ID and preserves the native timestamp and severity. Untagged
 lines use INFO. All native levels, including DEBUG, are enabled on this logger
 while at least one stream is active; its previous level is restored after the

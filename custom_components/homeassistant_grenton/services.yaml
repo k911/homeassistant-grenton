@@ -65,7 +65,7 @@ run_script:
 
 rclu_listener:
   name: Manage RCLU listener
-  description: Control the listener configured under grenton.rclu in configuration.yaml. Requires administrator access.
+  description: Control the RCLU listener. Requires administrator access.
   fields:
     command:
       name: Command

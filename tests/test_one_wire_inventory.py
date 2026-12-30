@@ -55,8 +55,7 @@ def test_project_one_wire_sensor_survives_reload_without_firmware_or_writes(tmp_
             scan = await async_scan_clu_inventory(hass, clu, Mock(), tmp_path)
             read_inventory.assert_awaited_once()
             read_project.assert_awaited_once()
-            assert scan.source == ONE_WIRE_SOURCE
-            assert scan.report == report
+            assert scan.project is not None
             assert scan.physical.profiles[clu.id]["modules"] == []
 
             identifier = module_identifier(clu.id, ONE_WIRE_BUS, "101")
@@ -72,7 +71,7 @@ def test_project_one_wire_sensor_survives_reload_without_firmware_or_writes(tmp_
                 name: (int(index), element.get("set"))
                 for index, name, element in readable_features(definition.element)
             }
-            events = event_objects(ONE_WIRE_SOURCE, report, tmp_path)["Probe"]
+            events = event_objects(scan.project)["Probe"]
             assert fields == {name: (index, "false") for name, index in events.fields.items()}
 
             coordinator = Mock()
@@ -88,19 +87,22 @@ def test_project_one_wire_sensor_survives_reload_without_firmware_or_writes(tmp_
 
             read_project.return_value = None
             unreadable = await async_scan_clu_inventory(hass, clu, Mock(), tmp_path)
-            assert unreadable.source is None
+            assert unreadable.project is None
             assert unreadable.physical.candidates(persisted)[identifier]["present"]
 
             read_project.return_value = b""
             removed = await async_scan_clu_inventory(hass, clu, Mock(), tmp_path)
             assert removed.physical.candidates(persisted)[identifier]["present"] is False
 
-            read_project.return_value = ONE_WIRE_SOURCE
+            read_project.return_value = ONE_WIRE_SOURCE + b'_type["LivingRoom"] = "number"\n'
             read_inventory.return_value = {**report, "sn": "different"}
             wrong_controller = await async_scan_clu_inventory(hass, clu, Mock(), tmp_path)
-            assert wrong_controller.report is None
+            assert wrong_controller.project is None
             assert wrong_controller.physical.modules == {}
             assert wrong_controller.physical.candidates(persisted)[identifier]["present"]
+            assert wrong_controller.physical.variables[clu.id] == {
+                "sn": clu.serial_number, "variables": {"LivingRoom": "number"},
+            }
 
             (tmp_path / "module_one_wire_28_3.xml").unlink()
             assert load_native_definitions(tmp_path, persisted, {}) == ({}, {})

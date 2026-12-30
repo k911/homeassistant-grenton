@@ -1,19 +1,19 @@
 # Release notes
 
-## Unreleased
-
-- Configure RCLU for CLU Z-Wave from **Grenton → Configure**. Search physical objects before choosing events, preview exposed entity values, and allow individual Home Assistant scripts. Settings supplied by YAML remain visible and read-only.
-
 ## 0.6.0
 
-Requires Home Assistant **2026.11.0 or newer**. Restart Home Assistant after updating.
+Requires Home Assistant **2026.11.0 or newer**. Restart Home Assistant and refresh your browser after updating.
 
 ### RCLU (experimental)
 
-- Add experimental bidirectional RCLU communication so Grenton controllers can read configured Home Assistant entity states and attributes, trigger configured Home Assistant scripts (with optional boolean or numeric responses), and deliver native Grenton events to Home Assistant over TCP and UDP.
-- Configure RCLU under `grenton.rclu` in `configuration.yaml`. Home Assistant exposes an `HA_RCLU` device with listener status, running state, and start/stop controls, plus the `grenton.rclu_listener` admin service.
-- Add per-controller **HAIntegrationLib** version and installation status entities, and support automatic syncing of configured event subscriptions after listener startup and controller restarts.
-- Document setup and the companion Lua library in the [RCLU setup guide](docs/rclu.md) and [`docs/HAIntegrationLib.lua`](docs/HAIntegrationLib.lua).
+- Set up RCLU for CLU Z-Wave under **Grenton → Configure → RCLU (experimental)**. See the listener ports, search for devices to subscribe to their events, preview exposed entity values, and choose which scripts controllers may run. Edit YAML-managed settings under `grenton.rclu` in `configuration.yaml`.
+- Allowed controllers can send device events, read exposed Home Assistant states and attributes, and run exposed scripts that can return a number or a boolean. The `HA_RCLU` device shows listener status and start and stop controls. Administrators can also use `grenton.rclu_listener`.
+- Grenton reports the **HAIntegrationLib** version and installation status on each controller. It syncs event subscriptions at listener startup and after controller restarts. Install the companion Lua library by following the [RCLU setup guide](docs/rclu.md).
+
+### Physical device discovery
+
+- Open **Configure devices** to use the cached device list, or choose **Run device discovery** to refresh it. Grenton builds the inventory in the background at startup and after a detected CLU restart. Both device discovery and RCLU use this list, which includes supported One Wire sensors declared in the controller project.
+- **Remove deselected devices** is now on by default. Saving removes unchecked devices shown in the list and their entities from Home Assistant, including devices that were already unchecked. Turn the option off before saving to keep those devices disabled.
 
 ### Diagnostics and Telnet logging
 

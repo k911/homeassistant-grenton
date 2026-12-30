@@ -96,6 +96,26 @@ function check(node, value) { node.checked = value; node.fire("change"); }
 function dialog(widget) { return find(widget.shadowRoot, (child) => child.tag === "dialog"); }
 function plain(value) { return JSON.parse(JSON.stringify(value)); }
 
+function keydown(target, key) {
+  const event = {
+    key,
+    stopped: false,
+    prevented: false,
+    stopPropagation() { this.stopped = true; },
+    preventDefault() { this.prevented = true; },
+  };
+  for (let node = target; node && !event.stopped; node = node.parent) {
+    node.listeners.keydown?.(event);
+  }
+  return event;
+}
+
+function pressEnter(button) {
+  assert.equal(button.type, "button");
+  assert.equal(keydown(button, "Enter").prevented, false);
+  button.fire("click");
+}
+
 test("the picker starts empty and stages only devices explicitly checked across filters", () => {
   const widget = editor([output, otherInput]);
   click(widget.shadowRoot, "Add devices");
@@ -243,6 +263,47 @@ test("device rows preserve their disclosure state when configuring events", () =
   action(widget, "toggle:DIN1").fire("click");
   assert.equal(action(widget, "toggle:DIN1").attributes["aria-expanded"], "true");
   assert.deepEqual(widget.emitted, []);
+});
+
+test("Enter activates event-list controls without submitting the enclosing HA form", () => {
+  const editable = { object: "DIN1", event: "OnHold", attributes: [] };
+  const other = { object: "POW2", event: "OnChange", attributes: [] };
+  const widget = editor([input, output], [editable, other]);
+  const form = new Element("step-flow-form");
+  form.append(widget.shadowRoot);
+  const outerKeys = [];
+  form.addEventListener("keydown", ({ key }) => outerKeys.push(key));
+
+  const disclosure = action(widget, "toggle:DIN1");
+  assert.equal(keydown(disclosure, "Tab").prevented, false);
+  assert.deepEqual(outerKeys.splice(0), ["Tab"]);
+  pressEnter(disclosure);
+  assert.equal(action(widget, "toggle:DIN1").attributes["aria-expanded"], "false");
+  pressEnter(action(widget, "device:DIN1"));
+  let popup = dialog(widget);
+  assert.equal(popup.open, true);
+  pressEnter(find(popup, (node) => node.tag === "button" && node.textContent === "Apply"));
+  assert.equal(dialog(widget), undefined);
+  assert.equal(action(widget, "toggle:DIN1").attributes["aria-expanded"], "false");
+  assert.deepEqual(widget.emitted, []);
+
+  pressEnter(action(widget, "toggle:DIN1"));
+  pressEnter(action(widget, "remove-event:DIN1:OnHold"));
+  pressEnter(action(widget, "remove-device:POW2"));
+  assert.deepEqual(plain(widget.emitted), [[other], []]);
+  assert.match(widget.shadowRoot.textContent, /OnClick🔒/);
+
+  const add = action(widget, "devices");
+  widget.shadowRoot.activeElement = add;
+  pressEnter(add);
+  popup = dialog(widget);
+  const search = find(popup, (node) => node.type === "search");
+  assert.equal(keydown(search, "Enter").prevented, false);
+  assert.equal(keydown(search, "Escape").prevented, false);
+  popup.close();
+  assert.ok(add.focused);
+  assert.deepEqual(outerKeys, []);
+  assert.deepEqual(plain(widget.emitted), [[other], []]);
 });
 
 test("entity and script rows offer explicit actions and show YAML ownership", () => {
